@@ -7,6 +7,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  maskBankAccount,
+  maskBankCode,
+  maskIdCard,
   normalizeUserIds,
   normalizeUserListQuery,
   normalizeUserPayload,
@@ -22,22 +25,112 @@ describe('normalizeUserPayload', () => {
       username: 'lin_zhi',
       password: '123456',
       nickname: '',
+      position: '',
+      // 没传 = 不修改（局部编辑靠这个语义保住已保存的涉密信息）
+      bankName: undefined,
+      bankAccount: undefined,
+      bankCode: undefined,
+      idCard: undefined,
       email: '',
       mobile: '',
       motto: '',
       gender: 'unknown',
       status: 'enable',
       departmentId: 0,
+      departmentIds: [],
       roleIds: [],
     });
   });
 
-  it('部门 id 只接受正整数，其它一律收敛到「未分配」', () => {
+  it('职位去首尾空格，超长直接拒绝', () => {
+    expect(normalizeUserPayload({ position: '  项目经理  ' }, UPDATE).position).toBe('项目经理');
+    expect(normalizeUserPayload({ position: 123 }, UPDATE).position).toBe('');
+    expect(() => normalizeUserPayload({ position: 'x'.repeat(51) }, UPDATE)).toThrow(/职位/);
+  });
+
+  it('银行字段去首尾空格，各自按列宽拒绝超长值', () => {
+    const input = normalizeUserPayload(
+      { bankName: '  工商银行XX支行 ', bankAccount: ' 6222021234567890 ', bankCode: ' 102100099996 ' },
+      UPDATE,
+    );
+    expect(input.bankName).toBe('工商银行XX支行');
+    expect(input.bankAccount).toBe('6222021234567890');
+    expect(input.bankCode).toBe('102100099996');
+    expect(normalizeUserPayload({ bankName: 123, bankAccount: 123, bankCode: 123 }, UPDATE)).toMatchObject({
+      bankName: '',
+      bankAccount: '',
+      bankCode: '',
+    });
+    expect(() => normalizeUserPayload({ bankName: 'x'.repeat(101) }, UPDATE)).toThrow(/开户行名称/);
+    expect(() => normalizeUserPayload({ bankAccount: 'x'.repeat(51) }, UPDATE)).toThrow(/工资银行账号/);
+    expect(() => normalizeUserPayload({ bankCode: 'x'.repeat(21) }, UPDATE)).toThrow(/银行行号/);
+  });
+
+  it('银行字段：没传表示不修改，传空串才是清空', () => {
+    const untouched = normalizeUserPayload({}, UPDATE);
+    expect(untouched.bankName).toBeUndefined();
+    expect(untouched.bankAccount).toBeUndefined();
+    expect(untouched.bankCode).toBeUndefined();
+    expect(normalizeUserPayload({ bankAccount: '' }, UPDATE).bankAccount).toBe('');
+  });
+
+  it('脱敏值不能被当成新账号写回库里', () => {
+    expect(() => normalizeUserPayload({ bankAccount: '**** **** **** 0123' }, UPDATE)).toThrow(/掩码/);
+    expect(() => normalizeUserPayload({ bankCode: '********9996' }, UPDATE)).toThrow(/掩码/);
+    // 列表里的身份证是掩码，原样回传会把真号覆盖成一串星号。
+    expect(() => normalizeUserPayload({ idCard: '110101********1234' }, UPDATE)).toThrow(/掩码/);
+  });
+
+  it('身份证号：没传表示不修改，传空串才是清空，18 位以外拒绝', () => {
+    expect(normalizeUserPayload({}, UPDATE).idCard).toBeUndefined();
+    expect(normalizeUserPayload({ idCard: '' }, UPDATE).idCard).toBe('');
+    expect(normalizeUserPayload({ idCard: ' 11010119900307123x ' }, UPDATE).idCard).toBe(
+      '11010119900307123X',
+    );
+    expect(() => normalizeUserPayload({ idCard: '11010119900307123' }, UPDATE)).toThrow(/身份证/);
+  });
+
+  it('银行账号与行号脱敏只留后 4 位，长度本身也不暴露', () => {
+    expect(maskBankAccount('6222021234567890123')).toBe('**** **** **** 0123');
+    expect(maskBankAccount('1234')).toBe('****');
+    expect(maskBankAccount('')).toBe('');
+    expect(maskBankCode('102100099996')).toBe('********9996');
+    expect(maskBankCode('12')).toBe('****');
+    expect(maskBankCode('')).toBe('');
+  });
+
+  it('身份证号脱敏保留前 6 后 4，中间整段隐去', () => {
+    expect(maskIdCard('110101199003071234')).toBe('110101********1234');
+    expect(maskIdCard('')).toBe('');
+    expect(maskIdCard('123')).toBe('****');
+  });
+
+  it('项目 id 只接受正整数，其它一律收敛到「未分配」', () => {
     expect(normalizeUserPayload({ departmentId: 5 }, UPDATE).departmentId).toBe(5);
     expect(normalizeUserPayload({ departmentId: '7' }, UPDATE).departmentId).toBe(7);
     expect(normalizeUserPayload({ departmentId: -3 }, UPDATE).departmentId).toBe(0);
     expect(normalizeUserPayload({ departmentId: 'x' }, UPDATE).departmentId).toBe(0);
     expect(normalizeUserPayload({}, UPDATE).departmentId).toBe(0);
+  });
+
+  it('多选项目：去重、去非法值，主项目取第一项', () => {
+    const input = normalizeUserPayload(
+      { departmentIds: [3, '5', 3, 0, -1, 'x'] },
+      UPDATE,
+    );
+    expect(input.departmentIds).toEqual([3, 5]);
+    expect(input.departmentId).toBe(3);
+  });
+
+  it('多选项目优先于单值 departmentId，空数组表示未分配', () => {
+    expect(normalizeUserPayload({ departmentIds: [], departmentId: 8 }, UPDATE)).toMatchObject({
+      departmentId: 0,
+      departmentIds: [],
+    });
+    expect(normalizeUserPayload({ departmentIds: [2, 4], departmentId: 8 }, UPDATE)).toMatchObject({
+      departmentId: 2,
+      departmentIds: [2, 4],
+    });
   });
 
   it('性别只认 unknown / male / female，其它值落到保密', () => {

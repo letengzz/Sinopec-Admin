@@ -28,6 +28,12 @@ import { canOperateRole, listRoleRows } from './role-service';
 import { hashPassword, PASSWORD_MIN_LENGTH } from './password';
 import { parseRules, ruleIdsToNumbers, type AdminContext } from './rbac';
 import { nowSeconds, TOKEN_TYPE_ADMIN, TOKEN_TYPE_ADMIN_REFRESH } from './token';
+import {
+  decryptSecret,
+  decryptSecretSafe,
+  encryptSecret,
+  isEncryptedSecret,
+} from '../security/secret-crypto';
 
 export const GENDERS = ['unknown', 'male', 'female'] as const;
 export type Gender = (typeof GENDERS)[number];
@@ -44,6 +50,9 @@ const USERNAME_MAX = 20;
 const USERNAME_PATTERN = /^[A-Za-z0-9_-]+$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_PATTERN = /^[0-9+\-() ]{5,20}$/;
+/** 18 位身份证号：前 17 位数字，最后一位数字或 X（统一大写后存）。 */
+/** 身份证号：18 位，最后一位可为 X。导入与单条编辑共用这一条规则。 */
+export const ID_CARD_PATTERN = /^\d{17}[\dX]$/;
 const MAX_BATCH = 100;
 
 interface UserDbRow extends RowDataPacket {
@@ -51,9 +60,15 @@ interface UserDbRow extends RowDataPacket {
   username: string;
   department_id: number;
   nickname: string;
+  position: string;
+  bank_name: string;
+  bank_account: string;
+  bank_code: string;
   avatar: string;
   email: string;
   mobile: string;
+  /** 身份证号：钉钉考勤导入按「姓名 + 身份证号」匹配账号 */
+  id_card: string;
   motto: string;
   gender: string;
   status: string;
@@ -76,15 +91,88 @@ export interface UserRoleBrief {
   name: string;
 }
 
+/**
+ * 涉密字段与「密文用途标记」的对应关系。
+ *
+ * 标记会作为 AAD 参与认证：库里的密文被挪到别的列（比如把身份证粘到账号上）
+ * 就解不开。集中放在这里，读写两侧不可能用错。
+ */
+export const SECRET_FIELDS = {
+  bankName: 'user.bank_name',
+  bankAccount: 'user.bank_account',
+  bankCode: 'user.bank_code',
+  idCard: 'user.id_card',
+} as const;
+
+/**
+ * 银行账号脱敏：只留后 4 位，长度本身也不暴露。
+ * `6222021234567890123` → `**** **** **** 0123`
+ */
+export function maskBankAccount(value: string): string {
+  const text = value.trim();
+  if (!text) return '';
+  if (text.length <= 4) return '****';
+  return `**** **** **** ${text.slice(-4)}`;
+}
+
+/** 银行行号脱敏：同样只留后 4 位（`102100099996` → `********9996`）。 */
+export function maskBankCode(value: string): string {
+  const text = value.trim();
+  if (!text) return '';
+  if (text.length <= 4) return '****';
+  return `${'*'.repeat(Math.min(8, text.length - 4))}${text.slice(-4)}`;
+}
+
+/**
+ * 身份证号脱敏：保留前 6 位（地区码）和后 4 位，中间固定 8 个星。
+ *
+ * 前 6 位本身不足以定位到人，但能让核对的人确认「是不是同一个人」；
+ * 出生日期段整段隐去 —— 那是身份证里最有价值的部分。
+ */
+export function maskIdCard(value: string): string {
+  const text = value.trim();
+  if (!text) return '';
+  if (text.length < 10) return '****';
+  return `${text.slice(0, 6)}********${text.slice(-4)}`;
+}
+
+/**
+ * 解密一个涉密列。解不开时返回空串 ——
+ * 一条坏数据不该让整页列表 500，但也不会把密文当明文显示出去。
+ */
+function readSecret(value: unknown, field: string): string {
+  return decryptSecretSafe(value, field);
+}
+
+/** 写库前统一加密。已经是密文的原样返回，避免重复加密（迁移/回写场景）。 */
+function writeSecret(value: string, field: string): string {
+  if (value === '' || isEncryptedSecret(value)) return value;
+  return encryptSecret(value, field);
+}
+
 export interface UserListItem {
   id: number;
   username: string;
+  /** 主项目：数据范围按它判定（也是列表里第一个项目） */
   departmentId: number;
+  /** 主项目 + 额外勾选的项目，主项目排第一 */
+  departmentIds: number[];
+  /** 所有项目的名称，按显示顺序拼接 */
   departmentName: string;
   nickname: string;
+  /** 职位，未填 = 空串 */
+  position: string;
+  /** 开户行名称（明文，用于识别工资卡） */
+  bankName: string;
+  /** 工资银行账号，**接口一律返回脱敏值**；完整值需走「查看完整」单条接口 */
+  bankAccount: string;
+  /** 银行行号，**接口一律返回脱敏值** */
+  bankCode: string;
   avatar: string;
   email: string;
   mobile: string;
+  /** 身份证号，**接口一律返回脱敏值**（密文落库，展示与回填都只走「查看完整」接口） */
+  idCard: string;
   motto: string;
   gender: string;
   status: string;
@@ -156,16 +244,27 @@ export function normalizeUserListQuery(raw: unknown): UserListQuery {
 function toListItem(
   row: UserDbRow,
   departmentName: string,
+  departmentIds: number[],
 ): Omit<UserListItem, 'roles' | 'isSuper' | 'operable' | 'self'> {
   return {
     id: row.id,
     username: row.username,
     departmentId: Number(row.department_id ?? 0),
+    departmentIds,
     departmentName,
     nickname: row.nickname,
+    position: row.position ?? '',
+    // 开户行名称要用来辨认「哪张卡」，所以在服务端解密后照常展示；
+    // 账号、行号、身份证一律只给脱敏值 —— 前端从来没拿到过明文，
+    // 截图、抓包、浏览器缓存都不会成为泄露途径。
+    bankName: readSecret(row.bank_name, SECRET_FIELDS.bankName),
+    bankAccount: maskBankAccount(readSecret(row.bank_account, SECRET_FIELDS.bankAccount)),
+    bankCode: maskBankCode(readSecret(row.bank_code, SECRET_FIELDS.bankCode)),
     avatar: row.avatar,
     email: row.email,
     mobile: row.mobile,
+    // 身份证号同样涉密：列表只给掩码，编辑回填走「查看完整」接口。
+    idCard: maskIdCard(readSecret(row.id_card, SECRET_FIELDS.idCard)),
     motto: row.motto,
     gender: normalizeGender(row.gender),
     status: row.status,
@@ -238,7 +337,7 @@ export async function assertUsersInScope(
         departmentId: Number(row.department_id ?? 0),
       })
     ) {
-      throw new ApiError('只能操作本部门及下级部门的账号');
+      throw new ApiError('只能操作本项目及下级项目的账号');
     }
   }
 }
@@ -279,8 +378,12 @@ export async function buildUserListConditions(
       where.push('1 = 0');
     } else {
       const ids = collectDepartmentIds(departments, query.departmentId);
-      where.push('`department_id` IN (?)');
-      params.push(ids);
+      // 选了项目 A 时，主项目是 A 的人要出现，额外归属 A 的人也要出现。
+      // 数据范围条件仍然独立生效，所以这只会「在本范围内收窄」，不会越界。
+      where.push(
+        '(`department_id` IN (?) OR `id` IN (SELECT `user_id` FROM `user_department` WHERE `department_id` IN (?)))',
+      );
+      params.push(ids, ids);
     }
   }
   if (query.status) {
@@ -340,7 +443,7 @@ export async function listUsers(
       totalScope?.params ?? [],
     ),
     pool.query<UserDbRow[]>(
-      `SELECT \`id\`,\`username\`,\`department_id\`,\`nickname\`,\`avatar\`,\`email\`,\`mobile\`,\`motto\`,\`gender\`,\`status\`,
+      `SELECT \`id\`,\`username\`,\`department_id\`,\`nickname\`,\`position\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
               \`login_failure\`,\`last_login_time\`,\`last_login_ip\`,\`create_time\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC
@@ -350,12 +453,19 @@ export async function listUsers(
   ]);
 
   const accessMap = await loadAccessMap(rows.map((row) => row.id));
+  const projectMap = await loadUserDepartments(rows.map((row) => row.id));
 
   return {
     list: rows.map((row) => {
       const access = accessMap.get(row.id) ?? [];
+      const primary = Number(row.department_id ?? 0);
+      // 主项目放第一，映射表里的其余项目接在后面；两者可能重复，去重后再取名。
+      const ids = [...new Set([primary, ...(projectMap.get(row.id) ?? [])])].filter((id) => id > 0);
+      const names = ids
+        .map((id) => departmentNames.get(id))
+        .filter((name): name is string => Boolean(name));
       return {
-        ...toListItem(row, departmentNames.get(Number(row.department_id ?? 0)) ?? ''),
+        ...toListItem(row, names.join('、'), ids),
         roles: access.map((item) => ({ id: item.role_id, name: item.name })),
         isSuper: isSuperAccess(access),
         operable: canOperateAccount(context, access),
@@ -375,6 +485,10 @@ export const MAX_EXPORT_ROWS = 5000;
 export interface UserExportRow {
   username: string;
   nickname: string;
+  position: string;
+  bankName: string;
+  bankAccount: string;
+  bankCode: string;
   email: string;
   mobile: string;
   gender: Gender;
@@ -407,7 +521,7 @@ export async function listUsersForExport(
       params,
     ),
     pool.query<UserDbRow[]>(
-      `SELECT \`id\`,\`username\`,\`department_id\`,\`nickname\`,\`avatar\`,\`email\`,\`mobile\`,\`motto\`,\`gender\`,\`status\`,
+      `SELECT \`id\`,\`username\`,\`department_id\`,\`nickname\`,\`position\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
               \`login_failure\`,\`last_login_time\`,\`last_login_ip\`,\`create_time\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC
@@ -419,15 +533,27 @@ export async function listUsersForExport(
   const truncated = rawRows.length > MAX_EXPORT_ROWS;
   const rows = truncated ? rawRows.slice(0, MAX_EXPORT_ROWS) : rawRows;
   const accessMap = await loadAccessMap(rows.map((row) => row.id));
+  const projectMap = await loadUserDepartments(rows.map((row) => row.id));
 
   return {
     rows: rows.map((row) => ({
       username: row.username,
       nickname: row.nickname,
+      position: row.position ?? '',
+      bankName: readSecret(row.bank_name, SECRET_FIELDS.bankName),
+      // 导出是文件，落地后不受系统管控，同样只给脱敏值。
+      bankAccount: maskBankAccount(readSecret(row.bank_account, SECRET_FIELDS.bankAccount)),
+      bankCode: maskBankCode(readSecret(row.bank_code, SECRET_FIELDS.bankCode)),
       email: row.email,
       mobile: row.mobile,
       gender: normalizeGender(row.gender),
-      departmentName: departmentNames.get(Number(row.department_id ?? 0)) ?? '',
+      departmentName: [
+        ...new Set([Number(row.department_id ?? 0), ...(projectMap.get(row.id) ?? [])]),
+      ]
+        .filter((id) => id > 0)
+        .map((id) => departmentNames.get(id))
+        .filter((name): name is string => Boolean(name))
+        .join('、'),
       roleNames: (accessMap.get(row.id) ?? []).map((item) => item.name).join('、'),
       status: row.status,
       createTime: Number(row.create_time ?? 0),
@@ -484,20 +610,47 @@ export interface UserPayload {
   /** 空串 = 不修改密码（仅编辑时允许） */
   password: string;
   nickname: string;
+  /** 职位，可为空，最多 50 个字符 */
+  position: string;
+  /**
+   * 开户行名称 / 工资银行账号 / 银行行号。
+   *
+   * `undefined` = 本次不修改（「分配角色」「分配项目」这类局部编辑就这样传），
+   * `''` = 显式清空。分开这两种状态，局部编辑才不会把银行资料误抹掉，
+   * 前端也不必为了改角色而把完整账号再回传一遍。
+   */
+  bankName?: string;
+  bankAccount?: string;
+  bankCode?: string;
+  /**
+   * 身份证号。与银行字段同一套语义：`undefined` = 不修改，`''` = 清空。
+   *
+   * 列表接口只返回掩码，编辑回填要另调「查看完整」接口；如果这次没取到原文
+   * （比如请求失败），前端就不带这个字段，服务端保留原值而不是写进一串星号。
+   */
+  idCard?: string;
   email: string;
   mobile: string;
   motto: string;
   /** unknown 保密 / male 男 / female 女 */
   gender: Gender;
   status: string;
-  /** 0 = 未分配 */
+  /** 主项目：0 = 未分配；取 departmentIds 的第一项，兼容只传 departmentId 的老调用方 */
   departmentId: number;
+  /** 一个账号可归属多个项目；空数组 = 未分配 */
+  departmentIds: number[];
   /** 至少一个：角色是唯一的权限来源 */
   roleIds: number[];
 }
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+/** 银行字段专用：没传 = 不改；传了（含空串）= 按传入值覆盖。 */
+function optionalText(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  return asText(value);
 }
 
 /**
@@ -512,12 +665,31 @@ export function normalizeUserPayload(
   const username = asText(body.username);
   const password = typeof body.password === 'string' ? body.password : '';
   const nickname = asText(body.nickname);
+  const position = asText(body.position);
+  const bankName = optionalText(body.bankName);
+  const bankAccount = optionalText(body.bankAccount);
+  const bankCode = optionalText(body.bankCode);
   const email = asText(body.email);
   const mobile = asText(body.mobile);
+  // 与银行字段一致：没传 = 不改。列表只回掩码，把掩码当新值写回去等于抹掉真号。
+  const idCard = optionalText(body.idCard)?.toUpperCase();
   const motto = asText(body.motto);
   const gender = normalizeGender(body.gender);
   const status = body.status === 'disable' ? 'disable' : 'enable';
-  const departmentId = Math.max(0, Number(body.departmentId ?? 0) || 0);
+  // 新表单传 departmentIds（多选）；老调用方 / Excel 导入仍只传 departmentId。
+  const rawDepartments = Array.isArray(body.departmentIds)
+    ? body.departmentIds
+    : body.departmentId === undefined
+      ? []
+      : [body.departmentId];
+  const departmentIds = [
+    ...new Set(
+      rawDepartments
+        .map((item) => Number(item))
+        .filter((id) => Number.isInteger(id) && id > 0),
+    ),
+  ];
+  const departmentId = departmentIds[0] ?? 0;
 
   if (options.requireUsername) {
     if (username.length < USERNAME_MIN || username.length > USERNAME_MAX) {
@@ -536,10 +708,32 @@ export function normalizeUserPayload(
   }
 
   if (nickname.length > 50) throw new ApiError('昵称不能超过 50 个字符');
+  if (position.length > 50) throw new ApiError('职位不能超过 50 个字符');
+  if (bankName !== undefined && bankName.length > 100) {
+    throw new ApiError('开户行名称不能超过 100 个字符');
+  }
+  if (bankAccount !== undefined && bankAccount.length > 50) {
+    throw new ApiError('工资银行账号不能超过 50 个字符');
+  }
+  if (bankCode !== undefined && bankCode.length > 20) {
+    throw new ApiError('银行行号不能超过 20 个字符');
+  }
+  // 把列表里的脱敏值原样回传时直接拒绝：否则真实账号会被 `****` 覆盖。
+  if (bankAccount !== undefined && bankAccount.includes('*')) {
+    throw new ApiError('工资银行账号不能包含掩码字符，请填写完整账号');
+  }
+  if (bankCode !== undefined && bankCode.includes('*')) {
+    throw new ApiError('银行行号不能包含掩码字符，请填写完整行号');
+  }
   if (email && (!EMAIL_PATTERN.test(email) || email.length > 100)) {
     throw new ApiError('邮箱格式不正确');
   }
   if (mobile && !MOBILE_PATTERN.test(mobile)) throw new ApiError('手机号格式不正确');
+  // 掩码值必须拒绝：`150102********1234` 通过 format 校验会把真号覆盖掉。
+  if (idCard !== undefined && idCard.includes('*')) {
+    throw new ApiError('身份证号不能包含掩码字符，请填写完整号码');
+  }
+  if (idCard && !ID_CARD_PATTERN.test(idCard)) throw new ApiError('身份证号格式不正确（18 位）');
   if (motto.length > 255) throw new ApiError('签名不能超过 255 个字符');
 
   const roleIds = [
@@ -554,12 +748,18 @@ export function normalizeUserPayload(
     username,
     password,
     nickname,
+    position,
+    bankName,
+    bankAccount,
+    bankCode,
     email,
     mobile,
+    idCard,
     motto,
     gender,
     status,
     departmentId,
+    departmentIds,
     roleIds,
   };
 }
@@ -598,29 +798,67 @@ async function resolveRoles(context: AdminContext, input: UserPayload): Promise<
 }
 
 /**
- * 部门必须真实、启用，且落在当前登录账号的数据范围内。
+ * 所有项目都必须真实、启用，且落在当前登录账号的数据范围内。
  *
- * 非超管不允许新建「无部门」账号，也不允许把人调到范围外：那样等于
+ * 非超管不允许新建「无项目」账号，也不允许把人调到范围外：那样等于
  * 用一次编辑把账号从自己可见范围里抹掉（或者塞进别人的范围里）。
+ * 多选时逐项校验，任何一项越界都整单拒绝，不做「部分成功」。
  */
-async function resolveDepartment(
+async function resolveDepartments(
   context: AdminContext,
   input: UserPayload,
   target?: { id: number; departmentId: number },
-): Promise<number> {
+): Promise<number[]> {
   const scope: DepartmentScope = await resolveDepartmentScope(context);
-  assertDepartmentAssignable(scope, input.departmentId, target);
-  if (input.departmentId === 0) return 0;
+  if (input.departmentIds.length === 0) {
+    // 只有「本来就没项目的本人」才允许在编辑里保留 0（见 assertDepartmentAssignable）。
+    assertDepartmentAssignable(scope, 0, target);
+    return [];
+  }
+  for (const id of input.departmentIds) assertDepartmentAssignable(scope, id);
 
   const pool = getPool();
-  const [rows] = await pool.query<Array<{ status: number } & RowDataPacket>>(
-    'SELECT `status` FROM `department` WHERE `id` = ? LIMIT 1',
-    [input.departmentId],
+  const [rows] = await pool.query<Array<{ id: number; status: number } & RowDataPacket>>(
+    'SELECT `id`,`status` FROM `department` WHERE `id` IN (?)',
+    [input.departmentIds],
   );
-  const dept = rows[0];
-  if (!dept) throw new ApiError('所属部门不存在');
-  if (dept.status !== 1) throw new ApiError('该部门已停用，请选择其它部门');
-  return input.departmentId;
+  const byId = new Map(rows.map((row) => [Number(row.id), row]));
+  for (const id of input.departmentIds) {
+    const dept = byId.get(id);
+    if (!dept) throw new ApiError(`所属项目不存在：${id}`);
+    if (dept.status !== 1) throw new ApiError(`项目已停用，请选择其它项目：${id}`);
+  }
+  return input.departmentIds;
+}
+
+/** 账号 ↔ 项目 映射整份重写：与 syncRoles 同样的「先删后插」口径。 */
+async function syncDepartments(
+  connection: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
+  userId: number,
+  departmentIds: readonly number[],
+): Promise<void> {
+  await connection.query('DELETE FROM `user_department` WHERE `user_id` = ?', [userId]);
+  if (departmentIds.length === 0) return;
+  await connection.query('INSERT INTO `user_department` (`user_id`,`department_id`) VALUES ?', [
+    departmentIds.map((id) => [userId, id]),
+  ]);
+}
+
+/** 一批账号的全部项目：主项目放第一，映射表按 department_id 排序接在后面。 */
+async function loadUserDepartments(ids: readonly number[]): Promise<Map<number, number[]>> {
+  const map = new Map<number, number[]>();
+  if (ids.length === 0) return map;
+  const pool = getPool();
+  const [rows] = await pool.query<Array<{ user_id: number; department_id: number } & RowDataPacket>>(
+    'SELECT `user_id`,`department_id` FROM `user_department` WHERE `user_id` IN (?) ORDER BY `department_id` ASC',
+    [ids],
+  );
+  for (const row of rows) {
+    const list = map.get(Number(row.user_id)) ?? [];
+    list.push(Number(row.department_id));
+    map.set(Number(row.user_id), list);
+  }
+  return map;
 }
 
 async function assertUsernameFree(username: string, exceptId?: number): Promise<void> {
@@ -650,7 +888,7 @@ async function syncRoles(
 export async function createUser(context: AdminContext, input: UserPayload): Promise<number> {
   await assertUsernameFree(input.username);
   const roleIds = await resolveRoles(context, input);
-  const departmentId = await resolveDepartment(context, input);
+  const departments = await resolveDepartments(context, input);
 
   const pool = getPool();
   const connection = await pool.getConnection();
@@ -659,13 +897,19 @@ export async function createUser(context: AdminContext, input: UserPayload): Pro
     const ts = nowSeconds();
     const password = await hashPassword(input.password);
     const [result] = await connection.query<ResultSetHeader>(
-      'INSERT INTO `user` (`username`,`department_id`,`nickname`,`email`,`mobile`,`motto`,`gender`,`password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO `user` (`username`,`department_id`,`nickname`,`position`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       [
         input.username,
-        departmentId,
+        departments[0] ?? 0,
         input.nickname || input.username,
+        input.position,
+        // 涉密字段一律密文落库：这一层是「库被拿走」时的最后一道防线。
+        writeSecret(input.bankName ?? '', SECRET_FIELDS.bankName),
+        writeSecret(input.bankAccount ?? '', SECRET_FIELDS.bankAccount),
+        writeSecret(input.bankCode ?? '', SECRET_FIELDS.bankCode),
         input.email,
         input.mobile,
+        writeSecret(input.idCard ?? '', SECRET_FIELDS.idCard),
         input.motto,
         input.gender,
         password,
@@ -675,6 +919,7 @@ export async function createUser(context: AdminContext, input: UserPayload): Pro
       ],
     );
     await syncRoles(connection, result.insertId, roleIds);
+    await syncDepartments(connection, result.insertId, departments);
     await connection.commit();
     return result.insertId;
   } catch (error) {
@@ -739,7 +984,7 @@ export async function updateUser(
   }
 
   const roleIds = await resolveRoles(context, input);
-  const departmentId = await resolveDepartment(context, input, {
+  const departments = await resolveDepartments(context, input, {
     id,
     departmentId: Number(row.department_id ?? 0),
   });
@@ -761,8 +1006,9 @@ export async function updateUser(
   try {
     await connection.beginTransaction();
     const params: unknown[] = [
-      departmentId,
+      departments[0] ?? 0,
       input.nickname,
+      input.position,
       input.email,
       input.mobile,
       input.motto,
@@ -770,18 +1016,32 @@ export async function updateUser(
       input.status,
     ];
     let sql =
-      'UPDATE `user` SET `department_id`=?,`nickname`=?,`email`=?,`mobile`=?,`motto`=?,`gender`=?,`status`=?,';
+      'UPDATE `user` SET `department_id`=?,`nickname`=?,`position`=?,`email`=?,`mobile`=?,`motto`=?,`gender`=?,`status`=?';
+
+    // 涉密字段：没传就保留原值。「分配角色 / 分配项目」是局部编辑，
+    // 不能因为没带这些字段就把已保存的工资卡和身份证抹掉。
+    for (const [column, value, field] of [
+      ['bank_name', input.bankName, SECRET_FIELDS.bankName],
+      ['bank_account', input.bankAccount, SECRET_FIELDS.bankAccount],
+      ['bank_code', input.bankCode, SECRET_FIELDS.bankCode],
+      ['id_card', input.idCard, SECRET_FIELDS.idCard],
+    ] as const) {
+      if (value === undefined) continue;
+      sql += `,\`${column}\`=?`;
+      params.push(writeSecret(value, field));
+    }
 
     if (input.password) {
       // 改密码顺手把失败计数清掉：否则「密码错误 5 次」的旧记录还会继续锁人。
-      sql += '`password`=?,`login_failure`=0,';
+      sql += ',`password`=?,`login_failure`=0';
       params.push(await hashPassword(input.password));
     }
-    sql += '`update_time`=? WHERE `id`=?';
+    sql += ',`update_time`=? WHERE `id`=?';
     params.push(nowSeconds(), id);
 
     await connection.query(sql, params);
     await syncRoles(connection, id, roleIds);
+    await syncDepartments(connection, id, departments);
     await connection.commit();
   } catch (error) {
     await connection.rollback();
@@ -792,6 +1052,42 @@ export async function updateUser(
 
   // 停用或换了密码，都要让已签发的 token 立即失效。
   if (input.status === 'disable' || input.password) await revokeTokens([id]);
+}
+
+export interface UserBankInfo {
+  bankName: string;
+  bankAccount: string;
+  bankCode: string;
+  /** 身份证号：编辑回填用，与银行资料同属「查看完整」范畴 */
+  idCard: string;
+}
+
+/**
+ * 按需读取单个账号的完整涉密资料。
+ *
+ * 列表 / 详情 / 导出一律脱敏，只有明确点「查看完整」或打开编辑弹窗时才走这里，
+ * 并且仍然要求「目标在当前数据范围内、且权限不高于自己」——脱敏不是给越权开后门。
+ * 接口是 POST，框架会把它连同请求人与时间一起写进操作日志。
+ *
+ * 注意：这里是**唯一**会把明文送到前端的地方，接口侧还有频控兜底，
+ * 防止有人用脚本按 id 逐个把全库资料拉一遍。
+ */
+export async function getUserBankInfo(context: AdminContext, id: number): Promise<UserBankInfo> {
+  const { row, access } = await loadTarget(id);
+  await assertUsersInScope(context, [row]);
+  assertOperable(context, access);
+  try {
+    return {
+      // 这里用严格解密：列表可以「一条坏数据只是显示为空」，但「查看完整」
+      // 必须给出结论 —— 解不开就明说，别让人以为这个人没填过工资卡。
+      bankName: decryptSecret(row.bank_name, SECRET_FIELDS.bankName),
+      bankAccount: decryptSecret(row.bank_account, SECRET_FIELDS.bankAccount),
+      bankCode: decryptSecret(row.bank_code, SECRET_FIELDS.bankCode),
+      idCard: decryptSecret(row.id_card, SECRET_FIELDS.idCard),
+    };
+  } catch {
+    throw new ApiError('涉密资料解密失败，请检查服务端 SENSITIVE_DATA_KEY 配置是否与加密时一致');
+  }
 }
 
 /** 清掉这些账号的登录态。停用/改密之后不踢下线，等于没生效。 */
@@ -891,6 +1187,7 @@ export async function deleteUsers(context: AdminContext, ids: readonly number[])
   try {
     await connection.beginTransaction();
     await connection.query('DELETE FROM `user_role` WHERE `user_id` IN (?)', [targetIds]);
+    await connection.query('DELETE FROM `user_department` WHERE `user_id` IN (?)', [targetIds]);
     await connection.query('DELETE FROM `token` WHERE `type` IN (?,?) AND `user_id` IN (?)', [
       TOKEN_TYPE_ADMIN,
       TOKEN_TYPE_ADMIN_REFRESH,

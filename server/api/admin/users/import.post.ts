@@ -16,6 +16,7 @@ import {
   normalizeImportStrategies,
   parseUserImportFile,
   prepareUserImport,
+  resolveImportDefaultPassword,
 } from '../../../utils/auth/user-import';
 
 /** multipart 里取一个文本字段。字段缺失时返回 undefined，交给 normalize 走默认值。 */
@@ -46,14 +47,18 @@ export default defineAdminHandler(
       onUsername: textField(parts, 'onUsername'),
       onEmail: textField(parts, 'onEmail'),
       onMobile: textField(parts, 'onMobile'),
-      defaultStatus: textField(parts, 'defaultStatus'),
     });
 
-    const rawRows = parseUserImportFile(file.data);
-    const { preview, rows } = await prepareUserImport(context, rawRows, strategies);
-    if (mode === 'parse') return ok({ mode, fileName, strategies, preview });
+    const { rows: rawRows, ignoredColumns } = parseUserImportFile(file.data);
+    const { preview, rows } = await prepareUserImport(context, rawRows);
+    // 初始口令是「全批统一」的，操作人必须知道它才能告知这批人。
+    // 响应落日志前会按 `password` 关键字脱敏（见 admin-log.ts），不会进审计表。
+    const defaultPassword = resolveImportDefaultPassword();
+    if (mode === 'parse') {
+      return ok({ mode, fileName, strategies, preview, ignoredColumns, defaultPassword });
+    }
 
     const outcome = await applyUserImport(rows, strategies);
-    return ok({ mode, fileName, strategies, preview, outcome });
+    return ok({ mode, fileName, strategies, preview, ignoredColumns, defaultPassword, outcome });
   },
 );

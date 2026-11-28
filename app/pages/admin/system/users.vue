@@ -1,15 +1,15 @@
 <script setup lang="ts">
 /**
- * 用户管理：左侧部门树 + 右侧账号列表。
+ * 用户管理：左侧项目树 + 右侧账号列表。
  *
  * 四条边界，代码里都能找到对应实现：
- *   1. 账号 = 部门 + 一组角色，没有「类型」。谁能看什么只由角色决定；
+ *   1. 账号 = 多个项目 + 一组角色，没有「类型」。谁能看什么只由角色决定；
  *   2. 「能不能动这一行」由服务端算（`operable`），前端照抄 —— 同级不能管同级，
  *      超管只有超管能动，自己不能删自己/停用自己；
  *   3. 重置密码、停用、删除都会让该账号的 token 立即失效（服务端做），前端只提示；
  *   4. 左树的节点只是**筛选条件**：可见范围由服务端按登录账号的
- *      「本部门 + 子部门」强制裁剪（超管不限），前端传什么都不能越界；
- *      非超管时根节点文案与部门列表都同步成自己的范围。
+ *      「本项目 + 子项目」强制裁剪（超管不限），前端传什么都不能越界；
+ *      非超管时根节点文案与项目列表都同步成自己的范围。
  *
  * 列表是服务端分页 + 服务端搜索：数据量一旦上千，前端过滤会先卡在「拉全量」上。
  * 表格用**固定列**：序号 / 昵称 / 操作钉在两侧，中间几列横向滚动 ——
@@ -57,11 +57,13 @@ import {
   fetchDepartments,
   fetchLogs,
   fetchRoles,
+  fetchUserBankInfo,
   fetchUserImportTemplate,
   fetchUsers,
   importUsers,
   resetUserPassword,
   setUsersStatus,
+  type UserBankInfo,
   type UserPayload,
 } from '../../../services/permission';
 import type {
@@ -97,11 +99,11 @@ const limit = ref(10);
 const keyword = ref('');
 const status = ref<'' | 'enable' | 'disable'>('');
 const gender = ref<'' | 'unknown' | 'male' | 'female'>('');
-/** 全库账号总数（不带任何筛选）：部门树根节点专用，不随筛选变化。 */
+/** 全库账号总数（不带任何筛选）：项目树根节点专用，不随筛选变化。 */
 const allTotal = ref(0);
 const selection = ref<UserItem[]>([]);
 
-/** 左侧树：全部部门（id 0）作为根，下面挂真实的组织树。 */
+/** 左侧树：全部项目（id 0）作为根，下面挂真实的组织树。 */
 const departments = ref<DepartmentItem[]>([]);
 const deptKeyword = ref('');
 const departmentId = ref(0);
@@ -120,13 +122,37 @@ const form = reactive({
   username: '',
   password: '',
   nickname: '',
+  position: '',
+  bankName: '',
+  bankAccount: '',
+  bankCode: '',
   email: '',
   mobile: '',
+  idCard: '',
   motto: '',
   gender: 'unknown' as 'unknown' | 'male' | 'female',
   status: 'enable',
-  departmentId: 0,
+  departmentIds: [] as number[],
   roles: [] as number[],
+});
+
+/**
+ * 银行信息默认脱敏：列表 / 详情只有 `**** **** **** 1234`。
+ * 完整值只在「查看完整」和打开编辑弹窗时单条拉取，接口会记操作日志。
+ */
+const bankLoading = ref(false);
+const bankLoaded = ref(false);
+const bankLoadFailed = ref(false);
+const bankRevealVisible = ref(false);
+const bankRevealLoading = ref(false);
+const bankRevealTarget = ref<UserItem | null>(null);
+const bankRevealData = ref<UserBankInfo | null>(null);
+
+/** 三个银行输入框共用的提示：加载中 / 拉取失败时告诉人「留空会保留原值」。 */
+const bankPlaceholder = computed(() => {
+  if (bankLoading.value) return t('auth.user.bankLoading');
+  if (bankLoadFailed.value) return t('auth.user.bankKeepHint');
+  return '';
 });
 
 const detailVisible = ref(false);
@@ -139,10 +165,10 @@ const assignTarget = ref<UserItem | null>(null);
 const assignRoles = ref<number[]>([]);
 const assignSubmitting = ref(false);
 
-/** 分配部门：与分配角色一样，走编辑接口但只改 departmentId。 */
+/** 分配项目：与分配角色一样，走编辑接口但只改项目归属（可多选）。 */
 const deptAssignVisible = ref(false);
 const deptAssignTarget = ref<UserItem | null>(null);
-const deptAssignId = ref(0);
+const deptAssignIds = ref<number[]>([]);
 const deptAssignSubmitting = ref(false);
 
 const passwordVisible = ref(false);
@@ -166,6 +192,10 @@ const importParsing = ref(false);
 const importSubmitting = ref(false);
 const importPreview = ref<UserImportPreview | null>(null);
 const importOutcome = ref<UserImportOutcome | null>(null);
+/** 老模板里存在、但不再生效的列（密码 / 角色 / 状态）。 */
+const importIgnoredColumns = ref<string[]>([]);
+/** 新建账号统一使用的初始口令，导入后要告知这批人。 */
+const importDefaultPassword = ref('');
 /** 结果块在预览表下面，抽屉里通常已经滚到看不见了 —— 出结果后主动滚过去。 */
 const importResultRef = ref<HTMLElement | null>(null);
 const exporting = ref(false);
@@ -174,7 +204,6 @@ const importStrategies = reactive<UserImportStrategies>({
   onUsername: 'skip',
   onEmail: 'skip',
   onMobile: 'skip',
-  defaultStatus: 'enable',
 });
 
 /** 预览行的五种结论：新增 / 修改 / 跳过 / 触发停止导入 / 数据异常。 */
@@ -221,7 +250,7 @@ const dialogTitle = computed(() =>
   editingId.value ? t('auth.user.edit') : t('auth.user.add'),
 );
 
-/** 扁平部门 → 树。父级缺失的节点按顶级处理，避免一次错数据让整棵树消失。 */
+/** 扁平项目 → 树。父级缺失的节点按顶级处理，避免一次错数据让整棵树消失。 */
 function buildDeptTree(rows: readonly DepartmentItem[]): DepartmentNode[] {
   const nodes = new Map<number, DepartmentNode>();
   for (const row of rows) nodes.set(row.id, { ...row, children: [] });
@@ -242,7 +271,7 @@ function buildDeptTree(rows: readonly DepartmentItem[]): DepartmentNode[] {
   sort(roots);
 
   /**
-   * 节点数字 = 自己 + 所有下级部门的人数，和列表「点部门（含子部门）」的筛选口径一致。
+   * 节点数字 = 自己 + 所有下级项目的人数，和列表「点项目（含子项目）」的筛选口径一致。
    * 这是组织树的静态统计，不受搜索/状态/性别筛选影响。
    */
   const sumMembers = (node: DepartmentNode): number => {
@@ -253,10 +282,10 @@ function buildDeptTree(rows: readonly DepartmentItem[]): DepartmentNode[] {
   return roots;
 }
 
-/** 非超管的「全部」其实只是本部门及下级，文案不能骗人。 */
+/** 非超管的「全部」其实只是本项目及下级，文案不能骗人。 */
 const isScoped = computed(() => !permissionStore.isSuper);
 
-/** 树的根节点 id 固定 0 —— 点它就是取消部门筛选。 */
+/** 树的根节点 id 固定 0 —— 点它就是取消项目筛选。 */
 const deptTree = computed<DepartmentNode[]>(() => [
   {
     id: 0,
@@ -324,6 +353,15 @@ const rules = computed<FormRules>(() => ({
       trigger: 'blur',
     },
   ],
+  idCard: [
+    {
+      validator: (_rule: unknown, value: string, callback: (error?: Error) => void) => {
+        if (!value || /^\d{17}[\dXx]$/.test(value)) return callback();
+        return callback(new Error(t('auth.user.idCardHint')));
+      },
+      trigger: 'blur',
+    },
+  ],
 }));
 
 const passwordRules = computed<FormRules>(() => ({
@@ -359,18 +397,18 @@ async function load(): Promise<void> {
   }
 }
 
-/** 左树数据：进页面就拉一次，之后只在增删改部门后才需要刷新。 */
+/** 左树数据：进页面就拉一次，之后只在增删改项目后才需要刷新。 */
 async function loadDepartments(): Promise<void> {
   try {
     const result = await fetchDepartments();
     departments.value = result.list;
   } catch {
-    // 没有部门管理权限时不打断用户列表：树里只剩「全部部门」。
+    // 没有项目管理权限时不打断用户列表：树里只剩「全部项目」。
     departments.value = [];
   }
 }
 
-/** 角色与部门只在打开弹窗时取：没有这些权限的人也能正常浏览账号列表。 */
+/** 角色与项目只在打开弹窗时取：没有这些权限的人也能正常浏览账号列表。 */
 async function ensureRoleOptions(): Promise<void> {
   if (roleOptions.value.length > 0) return;
   try {
@@ -436,6 +474,20 @@ function rowIndex(index: number): number {
   return (page.value - 1) * limit.value + index + 1;
 }
 
+/** 表单里的项目数组：兼容老接口只回 departmentId 的情况。 */
+function projectIdsOf(row: UserItem): number[] {
+  if (Array.isArray(row.departmentIds) && row.departmentIds.length > 0) return [...row.departmentIds];
+  return row.departmentId > 0 ? [row.departmentId] : [];
+}
+
+/** 新增账号默认预选左树当前项目；非超管站在根节点时退回自己的项目。 */
+function defaultProjectIds(): number[] {
+  const id = isScoped.value
+    ? (departmentId.value || permissionStore.adminInfo?.departmentId || 0)
+    : departmentId.value;
+  return id > 0 ? [id] : [];
+}
+
 function openCreate(): void {
   editingId.value = null;
   editingSelf.value = false;
@@ -443,21 +495,72 @@ function openCreate(): void {
     username: '',
     password: '',
     nickname: '',
+    position: '',
+    bankName: '',
+    bankAccount: '',
+    bankCode: '',
     email: '',
     mobile: '',
+    idCard: '',
     motto: '',
     gender: 'unknown' as const,
     status: 'enable',
-    // 在某个部门下点「新增账号」时，默认就落在这个部门里 —— 少一次选择。
-    // 非超管站在根节点(0)时退回自己部门：服务端不允许把新账号建成「未分配」。
-    departmentId: isScoped.value
-      ? (departmentId.value || permissionStore.adminInfo?.departmentId || 0)
-      : departmentId.value,
+    // 在某个项目下点「新增账号」时，默认就落在这个项目里 —— 少一次选择。
+    departmentIds: defaultProjectIds(),
     roles: [],
   });
+  // 新建账号没有历史银行资料，空值可以直接提交。
+  bankLoading.value = false;
+  bankLoaded.value = true;
+  bankLoadFailed.value = false;
   dialogVisible.value = true;
   void ensureRoleOptions();
   void nextTick(() => formRef.value?.clearValidate());
+}
+
+/**
+ * 弹窗关闭后立刻抹掉明文。
+ *
+ * `destroy-on-close` 只销毁 DOM，`form` 这个响应式对象还在内存里；
+ * 不清掉的话，关掉弹窗之后打开控制台仍能把刚才的工资卡读出来。
+ */
+function clearSensitiveForm(): void {
+  form.bankName = '';
+  form.bankAccount = '';
+  form.bankCode = '';
+  form.idCard = '';
+  bankLoaded.value = false;
+  bankLoadFailed.value = false;
+}
+
+/**
+ * 编辑时单条取完整涉密资料（银行三件 + 身份证）。
+ *
+ * 列表里只有脱敏值，直接回填会把 `****` 当成新账号存回去 —— 所以这里必须
+ * 走「查看完整」接口。取不到就把字段留空并且**不随编辑提交**，
+ * 服务端对「未传」的涉密字段保持原值。
+ */
+async function loadBankForEdit(id: number): Promise<void> {
+  bankLoading.value = true;
+  bankLoaded.value = false;
+  bankLoadFailed.value = false;
+  try {
+    const info = await fetchUserBankInfo(id);
+    // 请求返回前用户可能已经关掉弹窗又打开了别人，别把资料填错人。
+    if (editingId.value !== id) return;
+    form.bankName = info.bankName;
+    form.bankAccount = info.bankAccount;
+    form.bankCode = info.bankCode;
+    form.idCard = info.idCard ?? '';
+    bankLoaded.value = true;
+  } catch (error) {
+    if (editingId.value === id) {
+      bankLoadFailed.value = true;
+      ElMessage.warning((error as Error).message);
+    }
+  } finally {
+    if (editingId.value === id) bankLoading.value = false;
+  }
 }
 
 function openEdit(raw: unknown): void {
@@ -468,17 +571,25 @@ function openEdit(raw: unknown): void {
     username: row.username,
     password: '',
     nickname: row.nickname,
+    position: row.position ?? '',
+    // 列表里是脱敏值，先清空，等「查看完整」接口回来再填。
+    bankName: '',
+    bankAccount: '',
+    bankCode: '',
     email: row.email,
     mobile: row.mobile,
+    // 身份证同理：列表只给掩码，等查看接口回来再回填。
+    idCard: '',
     motto: row.motto,
     gender: (row.gender || 'unknown') as 'unknown' | 'male' | 'female',
     status: row.status,
-    departmentId: row.departmentId,
+    departmentIds: projectIdsOf(row),
     roles: row.roles.map((role) => role.id),
   });
   dialogVisible.value = true;
   void ensureRoleOptions();
   void nextTick(() => formRef.value?.clearValidate());
+  void loadBankForEdit(row.id);
 }
 
 async function submit(): Promise<void> {
@@ -491,15 +602,25 @@ async function submit(): Promise<void> {
     const payload: UserPayload = {
       username: form.username,
       nickname: form.nickname,
+      position: form.position,
       email: form.email,
       mobile: form.mobile,
       motto: form.motto,
       gender: form.gender,
       status: form.status,
-      departmentId: form.departmentId,
+      departmentIds: form.departmentIds,
+      departmentId: form.departmentIds[0] ?? 0,
       roles: form.roles,
       ...(form.password ? { password: form.password } : {}),
     };
+    // 涉密字段只有「确实拿到了明文」才回传：读取失败就省略，
+    // 服务端对未传的字段保留原值 —— 否则会把一串星号写进库里。
+    if (bankLoaded.value) {
+      payload.bankName = form.bankName;
+      payload.bankAccount = form.bankAccount;
+      payload.bankCode = form.bankCode;
+      payload.idCard = form.idCard;
+    }
     if (editingId.value) await editUser({ ...payload, id: editingId.value });
     else await addUser(payload);
     ElMessage.success(t('auth.common.success'));
@@ -601,6 +722,9 @@ async function openDetail(raw: unknown): Promise<void> {
   const row = raw as UserItem;
   detailTarget.value = row;
   detailLogs.value = [];
+  // 详情默认脱敏；上次点开的完整值不能跟着带到下一个人身上。
+  bankRevealVisible.value = false;
+  bankRevealData.value = null;
   detailVisible.value = true;
 
   detailLoading.value = true;
@@ -612,6 +736,27 @@ async function openDetail(raw: unknown): Promise<void> {
     detailLogs.value = [];
   } finally {
     detailLoading.value = false;
+  }
+}
+
+/**
+ * 查看完整银行信息。
+ *
+ * 完整值只在这里出现一次，关掉弹窗即丢；接口是 POST，服务端会记录
+ * 「谁在什么时候看了谁的工资卡」。不缓存、不写进列表数据。
+ */
+async function openBankReveal(row: UserItem): Promise<void> {
+  bankRevealTarget.value = row;
+  bankRevealData.value = null;
+  bankRevealVisible.value = true;
+  bankRevealLoading.value = true;
+  try {
+    bankRevealData.value = await fetchUserBankInfo(row.id);
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+    bankRevealVisible.value = false;
+  } finally {
+    bankRevealLoading.value = false;
   }
 }
 
@@ -638,11 +783,13 @@ async function submitAssign(): Promise<void> {
       id: row.id,
       username: row.username,
       nickname: row.nickname,
+      position: row.position ?? '',
       email: row.email,
       mobile: row.mobile,
       motto: row.motto,
       gender: row.gender || 'unknown',
       status: row.status,
+      departmentIds: projectIdsOf(row),
       departmentId: row.departmentId,
       roles: assignRoles.value,
     });
@@ -674,7 +821,7 @@ function onRowCommand(command: unknown, raw: unknown): void {
 function openAssignDepartment(raw: unknown): void {
   const row = raw as UserItem;
   deptAssignTarget.value = row;
-  deptAssignId.value = Number(row.departmentId ?? 0) || 0;
+  deptAssignIds.value = projectIdsOf(row);
   deptAssignVisible.value = true;
   if (departments.value.length === 0) void loadDepartments();
 }
@@ -688,12 +835,14 @@ async function submitAssignDepartment(): Promise<void> {
       id: row.id,
       username: row.username,
       nickname: row.nickname,
+      position: row.position ?? '',
       email: row.email,
       mobile: row.mobile,
       motto: row.motto,
       gender: row.gender || 'unknown',
       status: row.status,
-      departmentId: deptAssignId.value,
+      departmentIds: deptAssignIds.value,
+      departmentId: deptAssignIds.value[0] ?? 0,
       roles: row.roles.map((role) => role.id),
     });
     ElMessage.success(t('auth.common.success'));
@@ -711,6 +860,14 @@ function genderText(value: string | undefined): string {
   if (value === 'male') return t('auth.user.genderMale');
   if (value === 'female') return t('auth.user.genderFemale');
   return t('auth.user.genderUnknown');
+}
+
+/** 身份证号只用于匹配，详情页按「前 6 + 后 4」脱敏展示。 */
+function maskIdCard(value: string | undefined): string {
+  if (!value) return '—';
+  // 后端已经脱敏过（列表只回掩码），再掩一次没有意义，原样展示。
+  if (value.includes('*') || value.length < 10) return value;
+  return `${value.slice(0, 6)}********${value.slice(-4)}`;
 }
 
 /** 日志里的 title 存的是 i18n key（如 auth.action.delete），展示前翻一下。 */
@@ -749,13 +906,14 @@ function resetImportState(): void {
   importFile.value = null;
   importPreview.value = null;
   importOutcome.value = null;
+  importIgnoredColumns.value = [];
+  importDefaultPassword.value = '';
   importParsing.value = false;
   importSubmitting.value = false;
   Object.assign(importStrategies, {
     onUsername: 'skip',
     onEmail: 'skip',
     onMobile: 'skip',
-    defaultStatus: 'enable',
   } satisfies UserImportStrategies);
 }
 
@@ -790,6 +948,8 @@ async function parseImport(): Promise<void> {
   try {
     const result = await importUsers(importFile.value, 'parse', importStrategies);
     importPreview.value = result.preview;
+    importIgnoredColumns.value = result.ignoredColumns ?? [];
+    importDefaultPassword.value = result.defaultPassword ?? '';
     importFileName.value = result.fileName || importFileName.value;
   } catch (error) {
     importPreview.value = null;
@@ -827,6 +987,8 @@ async function submitImport(): Promise<void> {
     }
 
     importOutcome.value = outcome;
+    importIgnoredColumns.value = result.ignoredColumns ?? [];
+    importDefaultPassword.value = result.defaultPassword ?? importDefaultPassword.value;
     await load();
     await nextTick();
     importResultRef.value?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -880,7 +1042,7 @@ onMounted(() => {
     </div>
 
     <div class="users-layout">
-      <!-- 左侧：部门树。搜索框在上、树在下，树自己滚（整页不滚）。 -->
+      <!-- 左侧：项目树。搜索框在上、树在下，树自己滚（整页不滚）。 -->
       <aside class="dept-panel">
         <ElInput
           v-model="deptKeyword"
@@ -1017,6 +1179,22 @@ onMounted(() => {
                 </div>
               </template>
             </ElTableColumn>
+            <ElTableColumn v-if="!isMobile" :label="t('auth.user.position')" width="110">
+              <template #default="{ row }">
+                <span :class="{ muted: !row.position }">{{ row.position || '—' }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-if="!isMobile" :label="t('auth.user.bankInfo')" width="190">
+              <template #default="{ row }">
+                <span v-if="!row.bankName && !row.bankAccount && !row.bankCode" class="muted">—</span>
+                <span v-else class="bank-cell">
+                  <span>{{ row.bankName || '—' }}</span>
+                  <span class="muted">
+                    {{ [row.bankAccount, row.bankCode].filter(Boolean).join(' / ') }}
+                  </span>
+                </span>
+              </template>
+            </ElTableColumn>
             <ElTableColumn v-if="!isMobile" :label="t('auth.user.department')" width="140">
               <template #default="{ row }">
                 <span :class="{ muted: !row.departmentName }">
@@ -1089,7 +1267,7 @@ onMounted(() => {
                   {{ t('auth.user.resetPassword') }}
                 </ElButton>
                 <!--
-                  低频、且有破坏性的三个动作（分配角色 / 分配部门 / 删除）收进「三个圆点」下拉，
+                  低频、且有破坏性的三个动作（分配角色 / 分配项目 / 删除）收进「三个圆点」下拉，
                   操作列只留 详情 / 修改 / 重置密码 三个高频入口。
                   触发器刻意用原生 button 而不是 link 态 ElButton：link 按钮把 hover 背景
                   写死成 transparent，圆点想要一块 hover 底色得反复提优先级，不值当。
@@ -1156,9 +1334,10 @@ onMounted(() => {
       width="720px"
       align-center
       destroy-on-close
+      @closed="clearSensitiveForm"
     >
       <!-- 两列栅格：字段多，单列会被迫滚动；这里一屏放完，窄屏自动退化成一列 -->
-      <!-- 108px 按英文最长的 Department 留的：标签右对齐，中文看不出差别，英文也不会顶到弹窗边缘 -->
+      <!-- 108px 按英文最长的 Project 留的：标签右对齐，中文看不出差别，英文也不会顶到弹窗边缘 -->
       <ElForm ref="formRef" :model="form" :rules="rules" class="tip-form" label-width="108px">
         <div class="user-form-grid">
           <ElFormItem prop="username">
@@ -1187,6 +1366,42 @@ onMounted(() => {
           <ElFormItem :label="t('auth.user.nickname')">
             <ElInput v-model="form.nickname" maxlength="50" :placeholder="t('auth.user.nicknameHint')" />
           </ElFormItem>
+          <ElFormItem :label="t('auth.user.position')">
+            <ElInput v-model="form.position" maxlength="50" />
+          </ElFormItem>
+          <ElFormItem>
+            <template #label>
+              <span class="form-label">
+                {{ t('auth.user.bankName') }}
+                <NomiFieldTip :content="t('auth.user.sensitiveEncryptedHint')" />
+              </span>
+            </template>
+            <ElInput
+              v-model="form.bankName"
+              maxlength="100"
+              autocomplete="off"
+              :disabled="bankLoading || bankLoadFailed"
+              :placeholder="bankPlaceholder"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('auth.user.bankAccount')">
+            <ElInput
+              v-model="form.bankAccount"
+              maxlength="50"
+              autocomplete="off"
+              :disabled="bankLoading || bankLoadFailed"
+              :placeholder="bankPlaceholder"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('auth.user.bankCode')">
+            <ElInput
+              v-model="form.bankCode"
+              maxlength="20"
+              autocomplete="off"
+              :disabled="bankLoading || bankLoadFailed"
+              :placeholder="bankPlaceholder"
+            />
+          </ElFormItem>
           <ElFormItem :label="t('auth.user.gender')">
             <ElSelect v-model="form.gender" class="full">
               <ElOption :label="t('auth.user.genderUnknown')" value="unknown" />
@@ -1201,12 +1416,15 @@ onMounted(() => {
                 <NomiFieldTip :content="t('auth.user.departmentHint')" />
               </span>
             </template>
-            <ElSelect v-model="form.departmentId" class="full" clearable>
-              <ElOption
-                v-if="!isScoped || form.departmentId === 0"
-                :label="t('auth.user.departmentNone')"
-                :value="0"
-              />
+            <ElSelect
+              v-model="form.departmentIds"
+              class="full"
+              multiple
+              filterable
+              clearable
+              collapse-tags
+              collapse-tags-tooltip
+            >
               <ElOption
                 v-for="dept in departments"
                 :key="dept.id"
@@ -1239,6 +1457,14 @@ onMounted(() => {
           </ElFormItem>
           <ElFormItem :label="t('auth.user.mobile')" prop="mobile">
             <ElInput v-model="form.mobile" maxlength="20" />
+          </ElFormItem>
+          <ElFormItem :label="t('auth.user.idCard')" prop="idCard">
+            <ElInput
+              v-model="form.idCard"
+              maxlength="18"
+              autocomplete="off"
+              :placeholder="t('auth.user.idCardHint')"
+            />
           </ElFormItem>
           <ElFormItem class="span-2" prop="roles">
             <template #label>
@@ -1297,6 +1523,34 @@ onMounted(() => {
             <dd>{{ detailTarget.departmentName || t('auth.user.departmentNone') }}</dd>
           </div>
           <div>
+            <dt>{{ t('auth.user.position') }}</dt>
+            <dd>{{ detailTarget.position || '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('auth.user.bankName') }}</dt>
+            <dd>{{ detailTarget.bankName || '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('auth.user.bankAccount') }}</dt>
+            <dd class="bank-line">
+              <span>{{ detailTarget.bankAccount || '—' }}</span>
+              <ElButton
+                v-if="auth('edit') && detailTarget.operable"
+                link
+                type="primary"
+                size="small"
+                @click="openBankReveal(detailTarget)"
+              >
+                {{ t('auth.user.bankReveal') }}
+              </ElButton>
+            </dd>
+          </div>
+          <div>
+            <dt>{{ t('auth.user.bankCode') }}</dt>
+            <dd>{{ detailTarget.bankCode || '—' }}</dd>
+          </div>
+          <div class="detail-note">{{ t('auth.user.sensitiveEncryptedHint') }}</div>
+          <div>
             <dt>{{ t('auth.user.gender') }}</dt>
             <dd>{{ genderText(detailTarget.gender) }}</dd>
           </div>
@@ -1316,6 +1570,7 @@ onMounted(() => {
           </div>
           <div><dt>{{ t('auth.user.email') }}</dt><dd>{{ detailTarget.email || '—' }}</dd></div>
           <div><dt>{{ t('auth.user.mobile') }}</dt><dd>{{ detailTarget.mobile || '—' }}</dd></div>
+          <div><dt>{{ t('auth.user.idCard') }}</dt><dd>{{ maskIdCard(detailTarget.idCard) }}</dd></div>
           <div><dt>{{ t('auth.user.motto') }}</dt><dd>{{ detailTarget.motto || '—' }}</dd></div>
           <div><dt>{{ t('auth.user.createTime') }}</dt><dd>{{ formatDateTime(detailTarget.createTime) }}</dd></div>
           <div>
@@ -1353,6 +1608,44 @@ onMounted(() => {
         <ElButton @click="detailVisible = false">{{ t('auth.common.close') }}</ElButton>
       </template>
     </ElDrawer>
+
+    <!-- 完整银行信息：只在点「查看完整」时出现，关闭即清空，不写回列表数据。 -->
+    <ElDialog
+      v-model="bankRevealVisible"
+      :title="t('auth.user.bankInfo')"
+      width="420px"
+      destroy-on-close
+      @closed="bankRevealData = null"
+    >
+      <div v-loading="bankRevealLoading" class="bank-reveal">
+        <p class="assign-target">
+          {{ bankRevealTarget?.nickname || bankRevealTarget?.username }}
+          <span class="muted">@{{ bankRevealTarget?.username }}</span>
+        </p>
+        <dl v-if="bankRevealData" class="detail-list">
+          <div>
+            <dt>{{ t('auth.user.bankName') }}</dt>
+            <dd>{{ bankRevealData.bankName || '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('auth.user.bankAccount') }}</dt>
+            <dd>{{ bankRevealData.bankAccount || '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('auth.user.bankCode') }}</dt>
+            <dd>{{ bankRevealData.bankCode || '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('auth.user.idCard') }}</dt>
+            <dd>{{ bankRevealData.idCard || '—' }}</dd>
+          </div>
+        </dl>
+        <p class="bank-reveal-hint">{{ t('auth.user.bankRevealHint') }}</p>
+      </div>
+      <template #footer>
+        <ElButton @click="bankRevealVisible = false">{{ t('auth.common.close') }}</ElButton>
+      </template>
+    </ElDialog>
 
     <ElDialog v-model="assignVisible" :title="t('auth.user.assignTitle')" width="460px" destroy-on-close>
       <p class="assign-target">
@@ -1403,12 +1696,15 @@ onMounted(() => {
               <NomiFieldTip :content="t('auth.user.assignDepartmentHint')" />
             </span>
           </template>
-          <ElSelect v-model="deptAssignId" class="full">
-            <ElOption
-              v-if="!isScoped || deptAssignId === 0"
-              :label="t('auth.user.departmentNone')"
-              :value="0"
-            />
+          <ElSelect
+            v-model="deptAssignIds"
+            class="full"
+            multiple
+            filterable
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+          >
             <ElOption
               v-for="dept in departments"
               :key="dept.id"
@@ -1542,14 +1838,11 @@ onMounted(() => {
                 <ElRadio value="abort">{{ t('auth.user.strategyAbort') }}</ElRadio>
               </ElRadioGroup>
             </div>
-            <div class="strategy-row">
-              <span class="strategy-label">{{ t('auth.user.strategyStatus') }}</span>
-              <ElRadioGroup v-model="importStrategies.defaultStatus" :disabled="Boolean(importOutcome)">
-                <ElRadio value="enable">{{ t('auth.user.enableShort') }}</ElRadio>
-                <ElRadio value="disable">{{ t('auth.user.disableShort') }}</ElRadio>
-              </ElRadioGroup>
-            </div>
           </div>
+          <!-- 模板里没有密码 / 角色 / 状态：把系统怎么定这三样写在这里，免得填表人去找 -->
+          <p v-if="importDefaultPassword" class="import-defaults">
+            {{ t('auth.user.importDefaults', { password: importDefaultPassword }) }}
+          </p>
         </section>
 
         <section v-if="importPreview" class="import-step">
@@ -1577,6 +1870,10 @@ onMounted(() => {
             </span>
           </div>
 
+          <p v-if="importIgnoredColumns.length" class="import-ignored">
+            {{ t('auth.user.importIgnoredColumns', { columns: importIgnoredColumns.join('、') }) }}
+          </p>
+
           <ElTable :data="importPreview.rows" size="small" border max-height="300" class="import-preview">
             <ElTableColumn :label="t('auth.user.rowNo')" width="66">
               <template #default="{ row }">{{ row.line }}</template>
@@ -1592,16 +1889,30 @@ onMounted(() => {
             <ElTableColumn :label="t('auth.user.nickname')" width="110">
               <template #default="{ row }">{{ row.nickname || '—' }}</template>
             </ElTableColumn>
+            <ElTableColumn v-if="!isNarrow" :label="t('auth.user.position')" width="90">
+              <template #default="{ row }">{{ row.position || '—' }}</template>
+            </ElTableColumn>
+            <ElTableColumn v-if="!isNarrow" :label="t('auth.user.bankInfo')" width="180">
+              <template #default="{ row }">
+                <span v-if="!row.bankName && !row.bankAccount && !row.bankCode" class="muted">—</span>
+                <span v-else class="bank-cell">
+                  <span>{{ row.bankName || '—' }}</span>
+                  <span class="muted">
+                    {{ [row.bankAccount, row.bankCode].filter(Boolean).join(' / ') }}
+                  </span>
+                </span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-if="!isNarrow" :label="t('auth.user.idCard')" width="160">
+              <template #default="{ row }">
+                <span :class="{ muted: !row.idCard }">{{ row.idCard || '—' }}</span>
+              </template>
+            </ElTableColumn>
             <ElTableColumn v-if="!isNarrow" :label="t('auth.user.department')" width="120">
               <template #default="{ row }">
                 <span :class="{ muted: !row.departmentName }">
                   {{ row.departmentName || t('auth.user.departmentNone') }}
                 </span>
-              </template>
-            </ElTableColumn>
-            <ElTableColumn v-if="!isNarrow" :label="t('auth.user.roles')" min-width="130">
-              <template #default="{ row }">
-                <span :class="{ muted: !row.roleNames }">{{ row.roleNames || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="t('auth.user.previewAction')" width="90" align="center">
@@ -2032,6 +2343,36 @@ onMounted(() => {
   word-break: break-all;
 }
 
+/* 涉密提示压在整个详情区底部，跨两列 */
+.detail-note {
+  grid-column: 1 / -1;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+/* 银行信息占两行：开户行在上、脱敏账号与行号在下，列宽固定时不互相挤压 */
+.bank-cell {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+
+/* 脱敏值 + 「查看完整」放一行，按钮不把行高撑开 */
+.bank-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bank-reveal-hint {
+  margin: 16px 0 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .detail-logs {
   display: flex;
   min-height: 60px;
@@ -2301,6 +2642,28 @@ onMounted(() => {
   margin: 8px 0 0;
   color: var(--fg-muted);
   font-size: 12px;
+}
+
+/* 新建账号的固定默认值：不是可选项，所以用说明文字而不是表单控件 */
+.import-defaults {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  background: var(--nomi-hover);
+  border-radius: 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+/* 老模板里的密码 / 角色 / 状态列不会生效，必须显眼地说出来 */
+.import-ignored {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--el-color-warning) 12%, transparent);
+  border-radius: 8px;
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  line-height: 1.7;
 }
 
 .import-result {

@@ -17,7 +17,7 @@ import {
   parseUserImportFile,
 } from '../server/utils/auth/user-import';
 
-const HEADER = ['账号*', '密码*', '昵称', '邮箱', '手机号', '性别', '部门', '角色*', '状态'];
+const HEADER = ['账号*', '姓名', '身份证号', '邮箱', '手机号', '性别', '项目'];
 
 function xlsxBuffer(rows: unknown[][]): Buffer {
   const workbook = XLSX.utils.book_new();
@@ -117,7 +117,7 @@ describe('parseUserImportFile 的规模上限', () => {
 
   it('`!ref` 被改宽到超过列数上限时拒绝', () => {
     const workbook = XLSX.utils.book_new();
-    const sheet = XLSX.utils.aoa_to_sheet([HEADER, ['zhangsan', '123456', '', '', '', '', '', '普通用户', '']]);
+    const sheet = XLSX.utils.aoa_to_sheet([HEADER, ['zhangsan', '张三', '', '', '', '', '']]);
     // 手工把范围撑到第 65 列（BM），模拟「右键插入了一堆空列」的表格
     sheet['!ref'] = `A1:BM2`;
     XLSX.utils.book_append_sheet(workbook, sheet, '用户数据');
@@ -128,17 +128,17 @@ describe('parseUserImportFile 的规模上限', () => {
 
   it('刚好等于列数上限时仍然可以解析', () => {
     const wide = [...HEADER, ...Array.from({ length: MAX_IMPORT_COLUMNS - HEADER.length }, () => '备注')];
-    const row = ['zhangsan', '123456', '', '', '', '', '', '普通用户', '', ...Array(MAX_IMPORT_COLUMNS - HEADER.length).fill('')];
+    const row = ['zhangsan', '张三', '', '', '', '', '', ...Array(MAX_IMPORT_COLUMNS - HEADER.length).fill('')];
     expect(() => parseUserImportFile(xlsxBuffer([wide, row]))).not.toThrow();
   });
 
   it('超长单元格被截断，不会把整段文本带进后续校验', () => {
     const huge = 'a'.repeat(5000);
-    const rows = parseUserImportFile(
-      xlsxBuffer([HEADER, ['zhangsan', '123456', huge, '', '', '', '', '普通用户', '']]),
+    const { rows } = parseUserImportFile(
+      xlsxBuffer([HEADER, ['zhangsan', huge, '', '', '', '', '']]),
     );
     expect(rows[0]!.cells.nickname.length).toBe(512);
-    // 截断后依然超过 50 字符上限，所以「昵称过长」仍然会报错 —— 行为没有被放过。
+    // 截断后依然超过 50 字符上限，所以「姓名过长」仍然会报错 —— 行为没有被放过。
     expect(rows[0]!.cells.nickname.length).toBeGreaterThan(50);
   });
 

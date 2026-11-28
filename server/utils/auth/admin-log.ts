@@ -12,8 +12,13 @@ import { getPool } from '../../database/pool';
 import { nowSeconds } from './token';
 import { truncate, type RequestMeta } from './request-meta';
 
-/** 密码类字段一律不落库。用正则而不是枚举 key，是为了兜住将来新加的字段名。 */
-const SENSITIVE_KEY = /(pass(word)?|salt|secret|token|authorization|cookie)/i;
+/**
+ * 密码与涉密资料一律不落库。
+ *
+ * 用正则而不是枚举 key，是为了兜住将来新加的字段名：`bank` 前缀覆盖
+ * 开户行 / 银行账号 / 行号，`id_card` 覆盖身份证，避免「日志本身变成泄密源」。
+ */
+const SENSITIVE_KEY = /(pass(word)?|salt|secret|token|authorization|cookie|bank|id_?card)/i;
 const MAX_DATA_LENGTH = 4000;
 const MAX_RESPONSE_LENGTH = 12_000;
 

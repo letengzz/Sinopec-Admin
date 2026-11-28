@@ -16,7 +16,7 @@
 import type { H3Event } from 'h3';
 import { ensureDatabase } from '../../database/init';
 import { ApiError, BusinessCode, fail, ok, type ApiEnvelope } from '../http';
-import { recordAdminLog } from './admin-log';
+import { recordAdminLog, sanitizeForLog } from './admin-log';
 import {
   collectRequestMeta,
   moduleFromPath,
@@ -63,6 +63,15 @@ export interface AdminHandlerOptions {
    * 只给「拉取权限数据」这类必须先成功、才能判断对方是不是超管的接口用。
    */
   bypassMaintenance?: boolean;
+  /**
+   * true = GET 也写操作日志。
+   *
+   * 默认读接口不记日志（几百次列表请求会把写操作淹掉），但「导出全量账号」
+   * 这类 GET 是实实在在的数据外带行为，必须留痕 —— 否则事后连谁导的都不知道。
+   */
+  logGet?: boolean;
+  /** false = 日志里不存响应体。给导出这类「响应体本身就是一份数据」的接口用。 */
+  logResponse?: boolean;
   /**
    * true = 账号还没改初始密码时也放行。
    *
@@ -132,9 +141,15 @@ async function run(event: H3Event, handler: () => Promise<unknown>): Promise<unk
   }
 }
 
+/**
+ * 响应体同样要脱敏后再落库。
+ *
+ * 请求体已经在 `sanitizeForLog` 里按 key 打码；响应体如果原样 JSON.stringify，
+ * 「查看完整银行信息」这类接口会把明文又写回操作日志里 —— 脱敏等于白做。
+ */
 function stringifyResponse(value: unknown): string {
   try {
-    return truncate(JSON.stringify(value) ?? '', MAX_RESPONSE_LOG);
+    return truncate(JSON.stringify(sanitizeForLog(value)) ?? '', MAX_RESPONSE_LOG);
   } catch {
     return '[unserializable response]';
   }
@@ -160,6 +175,10 @@ export function defineAdminHandler(
       const started = Date.now();
       const traceId = traceIdFromRequest(event);
       setResponseHeader(event, 'x-trace-id', traceId);
+      // 管理端响应里有账号、手机号、脱敏后的工资卡、日志等个人信息，
+      // 一律不许缓存：否则退出登录后按「后退」还能从磁盘缓存里翻出上一页。
+      setResponseHeader(event, 'cache-control', 'no-store, no-cache, must-revalidate, private');
+      setResponseHeader(event, 'pragma', 'no-cache');
       event.context.traceId = traceId;
 
       // 1) 身份：303 未登录 / 409 过期
@@ -205,8 +224,11 @@ export function defineAdminHandler(
         token: context.token,
       };
 
-      // 读接口不写日志：几百个列表请求会把真正有用的写操作淹掉。
-      const audit = options.log !== false && event.method !== 'GET' && event.method !== 'HEAD';
+      // 读接口默认不写日志：几百个列表请求会把真正有用的写操作淹掉。
+      // 例外是 `logGet` —— 导出这类 GET 本身就是数据外带动作。
+      const audit =
+        options.log !== false &&
+        (event.method !== 'GET' && event.method !== 'HEAD' ? true : options.logGet === true);
 
       async function writeAudit(
         result: unknown,
@@ -231,7 +253,12 @@ export function defineAdminHandler(
           data: await readBody(event).catch(() => undefined),
           requestHeaders: requestHeadersForLog(event),
           responseHeaders: responseHeadersForLog(event),
-          responseBody: stringifyResponse(isEnvelope(result) ? result : ok(result)),
+          // 导出接口的响应体是一份 base64 文件：既没必要再存一份数据，
+          // 也会把日志表撑大，直接跳过。
+          responseBody:
+            options.logResponse === false
+              ? ''
+              : stringifyResponse(isEnvelope(result) ? result : ok(result)),
           meta,
         });
       }
