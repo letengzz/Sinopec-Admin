@@ -16,10 +16,10 @@ import { nowSeconds } from '../../../utils/auth/token';
 export default defineAdminHandler('system/department/edit', async (event, context) => {
   const body = await readBody<{ id?: unknown }>(event);
   const id = Number(body?.id);
-  if (!Number.isInteger(id) || id <= 0) throw new ApiError('缺少部门 id');
+  if (!Number.isInteger(id) || id <= 0) throw new ApiError('缺少项目 id');
 
   const existing = await getDepartmentRow(id);
-  if (!existing) throw new ApiError('部门不存在');
+  if (!existing) throw new ApiError('项目不存在');
 
   const input = await normalizeDepartmentInput(body, { selfId: id });
   // 目标部门要在范围内；换上级时新上级也要在范围内（原有上级在范围外时允许保持不变）。

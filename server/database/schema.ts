@@ -6,7 +6,8 @@
  *   user              账号
  *   role              角色（权限载体）
  *   user_role         账号 ↔ 角色
- *   department        部门（组织树）
+ *   department        项目（组织树；界面叫「项目」，历史表名保持不变）
+ *   user_department   账号 ↔ 项目（一个账号可以归属多个项目）
  *   permission_rule   菜单与权限节点（同源一棵树）
  *   operation_log     操作日志
  *   token             登录令牌（只存摘要）
@@ -70,9 +71,14 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     \`username\` varchar(20) NOT NULL COMMENT '登录账号，唯一凭据',
     \`department_id\` int unsigned NOT NULL DEFAULT 0 COMMENT '所属部门 department.id，0 = 未分配',
     \`nickname\` varchar(50) NOT NULL DEFAULT '' COMMENT '显示名',
+    \`position\` varchar(50) NOT NULL DEFAULT '' COMMENT '职位',
+    \`bank_name\` varchar(255) NOT NULL DEFAULT '' COMMENT '开户行名称（AES-256-GCM 密文）',
+    \`bank_account\` varchar(255) NOT NULL DEFAULT '' COMMENT '工资银行账号（AES-256-GCM 密文）',
+    \`bank_code\` varchar(255) NOT NULL DEFAULT '' COMMENT '银行行号（AES-256-GCM 密文）',
     \`avatar\` varchar(255) NOT NULL DEFAULT '',
     \`email\` varchar(100) NOT NULL DEFAULT '',
     \`mobile\` varchar(20) NOT NULL DEFAULT '',
+    \`id_card\` varchar(255) NOT NULL DEFAULT '' COMMENT '身份证号（AES-256-GCM 密文）：钉钉考勤导入按「姓名 + 身份证号」匹配',
     \`motto\` varchar(255) NOT NULL DEFAULT '',
     \`gender\` varchar(10) NOT NULL DEFAULT 'unknown' COMMENT '性别：unknown 保密 / male 男 / female 女',
     \`password\` varchar(255) NOT NULL COMMENT 'scrypt 哈希，明文永不落库',
@@ -113,6 +119,16 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     UNIQUE KEY \`uk_user_role\` (\`user_id\`, \`role_id\`),
     KEY \`idx_role\` (\`role_id\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='账号角色映射表'`,
+
+  // 账号 ↔ 项目 多对多。user.department_id 仍保留为「主项目」，数据范围按它判定；
+  // 这张表只记录用户另外勾选的项目（主项目也会写进来，保证列表口径统一）。
+  // 结构与 user_role 对称：没有自增主键，唯一键挡重复，删除账号/项目时手动清理。
+  `CREATE TABLE IF NOT EXISTS \`user_department\` (
+    \`user_id\` int unsigned NOT NULL COMMENT 'user.id',
+    \`department_id\` int unsigned NOT NULL COMMENT 'department.id（界面上的项目）',
+    UNIQUE KEY \`uk_user_department\` (\`user_id\`, \`department_id\`),
+    KEY \`idx_department\` (\`department_id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='账号项目映射表'`,
 
   // 菜单与权限节点同源：一张表用 pid 组成树，type 区分目录/菜单/按钮。
   // name 是权限标识（如 system/role/add），path 是前端路由（如 /admin/system/roles）。
@@ -273,6 +289,22 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     PRIMARY KEY (\`id\`),
     UNIQUE KEY \`uk_section_key\` (\`section\`,\`config_key\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统配置表'`,
+
+  // 考勤打卡：按「人 + 天」存当天所有打卡时刻，钉钉报表导入后覆盖写。
+  //
+  // 不存状态（正常/迟到/半天）：判定规则是设置里可改的，改一次设置就要重算全表
+  // 等于把数据写死；这里只保留原始事实（几点打的卡），状态永远由前端按当前设置算。
+  `CREATE TABLE IF NOT EXISTS \`attendance_day\` (
+    \`id\` int unsigned NOT NULL AUTO_INCREMENT,
+    \`user_id\` int unsigned NOT NULL COMMENT 'user.id',
+    \`work_date\` char(10) NOT NULL COMMENT '考勤日期 YYYY-MM-DD',
+    \`punches\` varchar(255) NOT NULL DEFAULT '' COMMENT '当天打卡时刻 HH:mm，逗号分隔，按时间升序',
+    \`source\` varchar(20) NOT NULL DEFAULT 'dingtalk' COMMENT '数据来源：dingtalk / manual',
+    \`update_time\` bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (\`id\`),
+    UNIQUE KEY \`uk_user_date\` (\`user_id\`,\`work_date\`),
+    KEY \`idx_date\` (\`work_date\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='考勤打卡（按人按天）'`,
 
   // 一次性迁移的记账本。CREATE TABLE IF NOT EXISTS 只能表达「表不存在则建」，
   // 表达不了「给已有表加字段」「把菜单节点换个父级」。这类改动用具名迁移 + 这张

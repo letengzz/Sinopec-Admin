@@ -156,7 +156,7 @@ export function normalizeNoticeInput(raw: unknown): NoticeInput {
   const notifyScope = oneOf(body.notifyScope, NOTICE_SCOPES, 'all');
   const scopeIds = notifyScope === 'all' ? [] : parseScopeIds(body.scopeIds);
   if (notifyScope !== 'all' && scopeIds.length === 0) {
-    throw new ApiError(notifyScope === 'department' ? '请选择通知部门' : '请选择通知角色');
+    throw new ApiError(notifyScope === 'department' ? '请选择通知项目' : '请选择通知角色');
   }
 
   return {

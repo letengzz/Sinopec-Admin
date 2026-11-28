@@ -26,6 +26,6 @@ export default defineAdminHandler('system/department/add', async (event, context
     'INSERT INTO `department` (`pid`,`name`,`leader`,`phone`,`weigh`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?)',
     [input.pid, input.name, input.leader, input.phone, input.weigh, status, ts, ts],
   );
-  if (!result.insertId) throw new ApiError('创建部门失败');
+  if (!result.insertId) throw new ApiError('创建项目失败');
   return ok({ id: result.insertId });
 });

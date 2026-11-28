@@ -125,7 +125,7 @@ describe('可见性判定', () => {
 
   it('写操作护栏：范围外部门直接拒绝', () => {
     expect(() => assertDepartmentScopeAllows(techScope, 3)).not.toThrow();
-    expect(() => assertDepartmentScopeAllows(techScope, 1)).toThrow(/本部门及下级部门/);
+    expect(() => assertDepartmentScopeAllows(techScope, 1)).toThrow(/本项目及下级项目/);
     expect(() => assertDepartmentScopeAllows(superScope, 1)).not.toThrow();
   });
 });
@@ -164,8 +164,8 @@ describe('isLoginDepartmentAllowed（登录部门闸门）', () => {
 describe('assertDepartmentAssignable', () => {
   it('超管可以留空，非超管新建账号必须选部门', () => {
     expect(() => assertDepartmentAssignable(superScope, 0)).not.toThrow();
-    expect(() => assertDepartmentAssignable(techScope, 0)).toThrow(/请选择本部门或下级部门/);
-    expect(() => assertDepartmentAssignable(noDeptScope, 0)).toThrow(/请选择本部门或下级部门/);
+    expect(() => assertDepartmentAssignable(techScope, 0)).toThrow(/请选择本项目或下级项目/);
+    expect(() => assertDepartmentAssignable(noDeptScope, 0)).toThrow(/请选择本项目或下级项目/);
   });
 
   it('本来就无部门的本人改资料可以保留 0，别人不行', () => {
@@ -174,15 +174,15 @@ describe('assertDepartmentAssignable', () => {
     ).not.toThrow();
     expect(() =>
       assertDepartmentAssignable(techScope, 0, { id: 9, departmentId: 0 }),
-    ).toThrow(/请选择本部门或下级部门/);
+    ).toThrow(/请选择本项目或下级项目/);
   });
 
   it('有部门的人不能被改成未分配，也不能被调到范围外', () => {
     expect(() =>
       assertDepartmentAssignable(techScope, 0, { id: 2, departmentId: 2 }),
-    ).toThrow(/请选择本部门或下级部门/);
-    expect(() => assertDepartmentAssignable(techScope, 8)).toThrow(/本部门或下级部门/);
-    expect(() => assertDepartmentAssignable(techScope, 1)).toThrow(/本部门或下级部门/);
+    ).toThrow(/请选择本项目或下级项目/);
+    expect(() => assertDepartmentAssignable(techScope, 8)).toThrow(/本项目或下级项目/);
+    expect(() => assertDepartmentAssignable(techScope, 1)).toThrow(/本项目或下级项目/);
   });
 
   it('范围内的部门可以分配', () => {

@@ -14,10 +14,10 @@ import {
 export default defineAdminHandler('system/department/del', async (event, context) => {
   const body = await readBody<{ id?: unknown }>(event);
   const id = Number(body?.id);
-  if (!Number.isInteger(id) || id <= 0) throw new ApiError('缺少部门 id');
+  if (!Number.isInteger(id) || id <= 0) throw new ApiError('缺少项目 id');
 
   const existing = await getDepartmentRow(id);
-  if (!existing) throw new ApiError('部门不存在');
+  if (!existing) throw new ApiError('项目不存在');
 
   assertDepartmentScopeAllows(await resolveDepartmentScope(context), id);
   await assertDepartmentDeletable(existing);

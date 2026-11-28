@@ -149,7 +149,7 @@ export function isUserVisible(
 /** 写操作护栏：目标部门不在范围内直接拒绝。纯函数，方便单测。 */
 export function assertDepartmentScopeAllows(scope: DepartmentScope, departmentId: number): void {
   if (!isDepartmentVisible(scope, departmentId)) {
-    throw new ApiError('只能管理本部门及下级部门的数据');
+    throw new ApiError('只能管理本项目及下级项目的数据');
   }
 }
 
@@ -168,10 +168,10 @@ export function assertDepartmentAssignable(
   if (departmentId === 0) {
     if (scope.departmentIds === null) return; // 超管允许留空
     if (target && target.id === scope.selfId && Number(target.departmentId) === 0) return;
-    throw new ApiError('请选择本部门或下级部门');
+    throw new ApiError('请选择本项目或下级项目');
   }
   if (!isDepartmentVisible(scope, departmentId)) {
-    throw new ApiError('只能把账号分配到本部门或下级部门');
+    throw new ApiError('只能把账号分配到本项目或下级项目');
   }
 }
 

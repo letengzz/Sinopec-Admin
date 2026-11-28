@@ -76,11 +76,35 @@ async function getUserCounts(scope: DepartmentScope | null): Promise<Map<number,
     params.push(...condition.params);
   }
   const pool = getPool();
+  // 主项目人数照旧；额外勾选的项目单独补一次，JOIN 条件排除主项目相同的行，
+  // 免得同一个人在自己主项目下被算两遍。
+  const extraWhere: string[] = [];
+  const extraParams: unknown[] = [];
+  if (scope && scope.departmentIds !== null) {
+    if (scope.departmentIds.length === 0) extraWhere.push('1 = 0');
+    else {
+      extraWhere.push('ud.`department_id` IN (?)');
+      extraParams.push(scope.departmentIds);
+    }
+  }
   const [rows] = await pool.query<Array<{ department_id: number; total: number } & RowDataPacket>>(
     `SELECT \`department_id\`, COUNT(*) AS \`total\` FROM \`user\` WHERE ${where.join(' AND ')} GROUP BY \`department_id\``,
     params,
   );
-  return new Map(rows.map((row) => [Number(row.department_id), Number(row.total)]));
+  const [extras] = await pool.query<Array<{ department_id: number; total: number } & RowDataPacket>>(
+    `SELECT ud.\`department_id\`, COUNT(*) AS \`total\`
+       FROM \`user_department\` ud
+       INNER JOIN \`user\` u ON u.\`id\` = ud.\`user_id\` AND u.\`department_id\` <> ud.\`department_id\`
+      ${extraWhere.length ? `WHERE ${extraWhere.join(' AND ')}` : ''}
+      GROUP BY ud.\`department_id\``,
+    extraParams,
+  );
+  const counts = new Map(rows.map((row) => [Number(row.department_id), Number(row.total)]));
+  for (const row of extras) {
+    const id = Number(row.department_id);
+    counts.set(id, (counts.get(id) ?? 0) + Number(row.total));
+  }
+  return counts;
 }
 
 /**
@@ -140,7 +164,7 @@ export function lockRootDepartmentStatus(
   existingPid?: number,
 ): number {
   if (pid !== 0 && existingPid !== 0) return requested === 0 ? 0 : 1;
-  if (requested === 0) throw new ApiError('顶级部门不能停用');
+  if (requested === 0) throw new ApiError('顶级项目不能停用');
   return 1;
 }
 
@@ -167,18 +191,18 @@ export async function normalizeDepartmentInput(
 ): Promise<DepartmentInput> {
   const body = (raw ?? {}) as Record<string, unknown>;
   const name = typeof body.name === 'string' ? body.name.trim() : '';
-  if (!name) throw new ApiError('部门名称不能为空');
-  if (name.length > 100) throw new ApiError('部门名称过长');
+  if (!name) throw new ApiError('项目名称不能为空');
+  if (name.length > 100) throw new ApiError('项目名称过长');
 
   const pidRaw = Number(body.pid ?? 0);
   const pid = Number.isInteger(pidRaw) && pidRaw > 0 ? pidRaw : 0;
   const rows = await listDepartmentRows();
 
   if (pid > 0) {
-    if (!rows.some((row) => row.id === pid)) throw new ApiError('上级部门不存在');
+    if (!rows.some((row) => row.id === pid)) throw new ApiError('上级项目不存在');
     // 自己或自己的子孙都不能当上级：否则这棵树会在渲染时变成环。
     if (options.selfId && collectSubtree(rows, options.selfId).has(pid)) {
-      throw new ApiError('上级部门不能是自己或自己的下级');
+      throw new ApiError('上级项目不能是自己或自己的下级');
     }
   }
 
@@ -199,7 +223,7 @@ export async function normalizeDepartmentInput(
  * 单独抽成纯函数是为了不连库也能测，且让「删之前必须先拦」这件事没法被绕过。
  */
 export function assertRootDepartmentDeletable(pid: number): void {
-  if (pid === 0) throw new ApiError('顶级部门不能删除');
+  if (pid === 0) throw new ApiError('顶级项目不能删除');
 }
 
 /** 删除前的检查：顶级、有下级、有成员都不许删，避免出现孤儿部门与无归属的账号。 */
@@ -213,11 +237,15 @@ export async function assertDepartmentDeletable(
     'SELECT `id` FROM `department` WHERE `pid` = ? LIMIT 1',
     [row.id],
   );
-  if (children.length > 0) throw new ApiError('该部门下还有子部门，请先删除子部门');
+  if (children.length > 0) throw new ApiError('该项目下还有子项目，请先删除子项目');
 
   const [users] = await pool.query<Array<{ total: number } & RowDataPacket>>(
-    'SELECT COUNT(*) AS total FROM `user` WHERE `department_id` = ?',
-    [row.id],
+    `SELECT COUNT(*) AS total FROM (
+       SELECT \`id\` FROM \`user\` WHERE \`department_id\` = ?
+       UNION
+       SELECT \`user_id\` AS \`id\` FROM \`user_department\` WHERE \`department_id\` = ?
+     ) AS \`members\``,
+    [row.id, row.id],
   );
-  if (Number(users[0]?.total ?? 0) > 0) throw new ApiError('该部门下还有成员，请先调整成员所属部门');
+  if (Number(users[0]?.total ?? 0) > 0) throw new ApiError('该项目下还有成员，请先调整成员所属项目');
 }

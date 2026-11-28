@@ -41,7 +41,7 @@ interface TableNameRow extends RowDataPacket {
 /** 启动日志里的中文表名：控制台是给人看的，别让人对着 permission_rule 猜是什么意思。 */
 const SEED_LABELS: Record<string, string> = {
   language: '语言',
-  department: '部门',
+  department: '项目',
   permission_rule: '菜单/权限节点',
   role: '角色',
   user: '账号',
