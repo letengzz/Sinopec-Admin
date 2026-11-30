@@ -39,6 +39,7 @@
     "mysql2": "^3.24.6",
     "nuxt": "^4.6.1",
     "pinia": "^4.1.0",
+    "pinyin-pro": "^3.29.5",
     "sanitize-html": "^2.18.2",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },

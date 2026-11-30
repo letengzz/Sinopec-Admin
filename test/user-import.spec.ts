@@ -13,6 +13,9 @@ import {
   MAX_IMPORT_ROWS,
   normalizeImportStrategies,
   parseUserImportFile,
+  resolveImportUsername,
+  suggestImportUsername,
+  type ImportField,
 } from '../server/utils/auth/user-import';
 
 function sheetBuffer(rows: unknown[][]): Buffer {
@@ -29,7 +32,7 @@ function readBack(buffer: Buffer, sheetName?: string): unknown[][] {
 }
 
 const HEADER = [
-  '账号*',
+  '账号（可留空）',
   '姓名',
   '身份证号',
   '职位',
@@ -143,8 +146,25 @@ describe('parseUserImportFile', () => {
     expect(rows[0]!.line).toBe(3);
   });
 
-  it('没有「账号」表头时给出可执行的提示', () => {
-    expect(() => parseUserImportFile(sheetBuffer([['姓名', '电话'], ['张三', '138']]))).toThrow(
+  it('账号列整列删掉也能解析（账号留空，由姓名 + 手机号生成）', () => {
+    const { rows } = parseUserImportFile(
+      sheetBuffer([
+        ['姓名', '手机号', '项目'],
+        ['侯佳成', '13800001234', '技术部'],
+      ]),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.cells.username).toBe('');
+    expect(rows[0]!.cells.nickname).toBe('侯佳成');
+    expect(rows[0]!.cells.mobile).toBe('13800001234');
+    expect(rows[0]!.cells.department).toBe('技术部');
+  });
+
+  it('认不出表头时给出可执行的提示', () => {
+    // 只有「姓名」一列，没有别的已知列 —— 宁可报错，也不要把说明行当表头读进来。
+    expect(() => parseUserImportFile(sheetBuffer([['姓名'], ['张三']]))).toThrow(/表头/);
+    // 连姓名 / 账号都没有的表，无法定位人员。
+    expect(() => parseUserImportFile(sheetBuffer([['邮箱', '手机号'], ['a@b.com', '138']]))).toThrow(
       /表头/,
     );
   });
@@ -316,5 +336,68 @@ describe('normalizeImportStrategies', () => {
       onEmail: 'skip',
       onMobile: 'skip',
     });
+  });
+});
+
+describe('suggestImportUsername', () => {
+  it('姓名拼音首字母小写 + 手机号后 4 位', () => {
+    expect(suggestImportUsername('侯佳成', '13800001234')).toBe('hjc1234');
+    expect(suggestImportUsername('张三', '138-0013-8000')).toBe('zs8000');
+    // 四字姓名照样取四个首字母
+    expect(suggestImportUsername('欧阳娜娜', '13912345678')).toBe('oynn5678');
+  });
+
+  it('非汉字字符按原字符取首字母，间隔号等符号被过滤掉', () => {
+    expect(suggestImportUsername('欧阳·娜娜', '13912345678')).toBe('oynn5678');
+    expect(suggestImportUsername('Tom Li', '13912345678')).toBe('tomli5678');
+  });
+
+  it('手机号不足 4 位时只剩姓名缩写（调用方负责拦下来）', () => {
+    expect(suggestImportUsername('张三', '')).toBe('zs');
+  });
+});
+
+describe('resolveImportUsername', () => {
+  const cells = (patch: Partial<Record<ImportField, string>>): Record<ImportField, string> => ({
+    username: '',
+    nickname: '',
+    idCard: '',
+    position: '',
+    bankName: '',
+    bankAccount: '',
+    bankCode: '',
+    email: '',
+    mobile: '',
+    gender: '',
+    department: '',
+    ...patch,
+  });
+
+  it('手填账号优先，不做任何加工', () => {
+    expect(resolveImportUsername(cells({ username: ' zhangsan ', nickname: '张三', mobile: '13800001234' }))).toEqual({
+      value: 'zhangsan',
+      generated: false,
+      error: '',
+    });
+  });
+
+  it('账号留空时按姓名 + 手机号生成', () => {
+    expect(resolveImportUsername(cells({ nickname: '侯佳成', mobile: '13800001234' }))).toEqual({
+      value: 'hjc1234',
+      generated: true,
+      error: '',
+    });
+  });
+
+  it('缺姓名或缺手机号就报错，并说清缺什么', () => {
+    expect(resolveImportUsername(cells({ mobile: '13800001234' })).error).toContain('没有填写姓名');
+    expect(resolveImportUsername(cells({ nickname: '侯佳成', mobile: '138' })).error).toContain('手机号不足 4 位');
+    expect(resolveImportUsername(cells({ nickname: '侯佳成', mobile: '138' })).value).toBe('');
+  });
+
+  it('生成结果不像账号时（姓名里没有可用字母）拦下来', () => {
+    const result = resolveImportUsername(cells({ nickname: '★★', mobile: '13800001234' }));
+    expect(result.value).toBe('');
+    expect(result.error).toContain('请手动填写');
   });
 });

@@ -19,6 +19,7 @@
  */
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import * as XLSX from 'xlsx';
+import { pinyin } from 'pinyin-pro';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
 import { isDepartmentVisible, resolveDepartmentScope } from './department-scope';
@@ -60,6 +61,72 @@ const USERNAME_PATTERN = /^[A-Za-z0-9_-]+$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_PATTERN = /^[0-9+\-() ]{5,20}$/;
 
+// --- 账号自动生成 -------------------------------------------------------------
+
+/**
+ * 账号规则：姓名拼音首字母小写 + 手机号后 4 位。
+ *
+ * 例：侯佳成 / 13800001234 → `hjc1234`。
+ *
+ * 为什么放在服务端算：账号是写进库的主键性凭据，生成规则必须和「能不能导入」
+ * 一起判，放在浏览器里算就会出现「预览说能导、写库时账号不合规」。
+ *
+ * 非汉字字符（英文名、间隔号）按原字符取首字母再过滤掉非字母数字，
+ * 「欧阳·娜娜」→ `oynn`，重名风险由导入时的重复检查兜底。
+ */
+export function suggestImportUsername(nickname: string, mobile: string): string {
+  const initials = pinyin(nickname.trim(), { pattern: 'first', toneType: 'none', type: 'array' })
+    .join('')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  const tail = mobile.replace(/\D/g, '').slice(-4);
+  return `${initials}${tail}`;
+}
+
+/** 一行的账号从哪来：手填优先，留空才按规则生成。 */
+export interface ResolvedUsername {
+  value: string;
+  /** true = 由姓名 + 手机号生成（预览里据此说明，重复时的提示也不同） */
+  generated: boolean;
+  /** 生成失败的原因，空串表示没出错 */
+  error: string;
+}
+
+/**
+ * 决定这一行用什么账号。
+ *
+ * 留空生成不是「偷懒的默认值」，而是现实里的常态：几百号人的工资表、花名册
+ * 里本来就没有登录账号，硬要人工编号只会逼出 `user001` 这种谁也记不住的账号。
+ */
+export function resolveImportUsername(cells: Record<ImportField, string>): ResolvedUsername {
+  const typed = cells.username.trim();
+  if (typed) return { value: typed, generated: false, error: '' };
+
+  const nickname = cells.nickname.trim();
+  if (!nickname) return { value: '', generated: false, error: '账号为空，且没有填写姓名，无法自动生成账号' };
+
+  const digits = cells.mobile.replace(/\D/g, '');
+  if (digits.length < 4) {
+    return {
+      value: '',
+      generated: false,
+      error: '账号为空，且手机号不足 4 位，无法自动生成账号；请补全手机号或手动填写账号',
+    };
+  }
+
+  const value = suggestImportUsername(nickname, cells.mobile);
+  // 姓名是纯符号时首字母会被过滤干净，只剩手机号后 4 位 —— 那种「账号」没人认得出来。
+  const unusable =
+    !/[a-z]/.test(value) ||
+    !USERNAME_PATTERN.test(value) ||
+    value.length < USERNAME_MIN ||
+    value.length > USERNAME_MAX;
+  if (unusable) {
+    return { value: '', generated: false, error: `账号为空，自动生成的「${value}」不符合账号规则，请手动填写` };
+  }
+  return { value, generated: true, error: '' };
+}
+
 // --- 列定义 ------------------------------------------------------------------
 
 /**
@@ -93,7 +160,7 @@ export type ImportField = (typeof IMPORT_FIELDS)[number];
 
 /** 模板里的表头文案（带 * 表示必填，解析时会去掉）。 */
 const COLUMN_TITLES: Record<ImportField, string> = {
-  username: '账号*',
+  username: '账号（可留空）',
   nickname: '姓名',
   idCard: '身份证号',
   position: '职位',
@@ -400,8 +467,12 @@ export function parseUserImportFile(buffer: Buffer): ParsedImportFile {
       const field = HEADER_LOOKUP.get(normalizeHeader(cellText(row[c])));
       if (field && found[field] === undefined) found[field] = c;
     }
-    // 注意用 !== undefined 而不是真值判断：账号列在第 0 列时下标是 0，真值判断会漏掉它。
-    if (found.username !== undefined && Object.keys(found).length >= 2) {
+    // 表头锚点不能只认「账号」：账号列允许整列删掉（留空会按姓名 + 手机号生成），
+    // 那时表里根本没有这一列。改成「认出姓名或账号之一，且至少还认出一列」，
+    // 足以区分表头行与上方的标题 / 说明行，也不会把只有邮箱、手机号的一行当表头。
+    // 注意用 !== undefined 而不是真值判断：这两列在第 0 列时下标是 0，真值判断会漏掉。
+    const hasIdentity = found.nickname !== undefined || found.username !== undefined;
+    if (hasIdentity && Object.keys(found).length >= 2) {
       headerIndex = i;
       columns = found;
       // 老模板里的密码 / 角色 / 状态列不生效，但要说清楚是哪几列。
@@ -414,7 +485,7 @@ export function parseUserImportFile(buffer: Buffer): ParsedImportFile {
   }
 
   if (headerIndex < 0) {
-    throw new ApiError('没有找到「账号」表头，请先下载模板再填写');
+    throw new ApiError('没有找到「姓名」表头，请先下载模板再填写（账号列可以整列删除）');
   }
 
   const rows: ImportRawRow[] = [];
@@ -455,6 +526,7 @@ function parseGender(text: string): Gender | null {
 interface UserLookupRow extends RowDataPacket {
   id: number;
   username: string;
+  nickname: string;
   email: string;
   mobile: string;
   department_id: number;
@@ -483,7 +555,11 @@ export async function prepareUserImport(
   rawRows: readonly ImportRawRow[],
 ): Promise<PreparedImport> {
   const pool = getPool();
-  const usernames = [...new Set(rawRows.map((row) => row.cells.username).filter(Boolean))];
+  // 账号可能来自「手填」，也可能是「姓名 + 手机号」生成的，冲突检查要连生成的一起查：
+  // 只查文件里手填的那几个，生成出来的账号撞上库里已有账号就发现不了，
+  // 等到写库时才炸 ER_DUP_ENTRY，或者更糟 —— 把别人的账号当成「已存在」去更新。
+  const resolved = rawRows.map((row) => resolveImportUsername(row.cells));
+  const usernames = [...new Set(resolved.map((item) => item.value).filter(Boolean))];
   const emails = [...new Set(rawRows.map((row) => row.cells.email).filter(Boolean))];
   const mobiles = [...new Set(rawRows.map((row) => row.cells.mobile).filter(Boolean))];
 
@@ -546,14 +622,15 @@ export async function prepareUserImport(
 
   const prepared: PreparedImportRow[] = [];
 
-  for (const raw of rawRows) {
+  for (const [index, raw] of rawRows.entries()) {
     const cells = raw.cells;
     const errors: string[] = [];
-    const username = cells.username;
+    const account = resolved[index] ?? { value: '', generated: false, error: '' };
+    const username = account.value;
     const email = cells.email;
     const mobile = cells.mobile;
 
-    if (!username) errors.push('账号不能为空');
+    if (!username) errors.push(account.error || '账号不能为空');
     else if (username.length < USERNAME_MIN || username.length > USERNAME_MAX) {
       errors.push(`账号长度需在 ${USERNAME_MIN}-${USERNAME_MAX} 个字符之间`);
     } else if (!USERNAME_PATTERN.test(username)) {
@@ -567,13 +644,33 @@ export async function prepareUserImport(
     const ownerByEmail = emailKey ? byEmail.get(emailKey) : undefined;
     const ownerByMobile = mobile ? byMobile.get(mobile) : undefined;
 
+    // 生成出来的账号撞上别人的账号：首字母和手机尾号都相同，但姓名不是同一个 ——
+    // 这时候按「用户已存在 → 修改数据」去更新，等于把别人的资料改了。
+    // 只拦「姓名对不上」的情况：姓名一致就是同一个人重复导入，按策略走即可。
+    if (
+      account.generated &&
+      ownerByUsername &&
+      String(ownerByUsername.nickname ?? '').trim() !== cells.nickname.trim()
+    ) {
+      errors.push(
+        `自动生成的账号 ${username} 已被「${String(ownerByUsername.nickname ?? '').trim() || '其他用户'}」占用，请手动填写账号`,
+      );
+    }
+
     // 文件内重复：Excel 里复制粘贴很容易带出两行一样的账号，
     // 早点拦住比写库时报 ER_DUP_ENTRY 更好解释。
     const duplicateReasons: string[] = [];
     if (usernameKey) {
       const seen = seenUsername.get(usernameKey);
-      if (seen) duplicateReasons.push(`账号与第 ${seen} 行重复`);
-      else seenUsername.set(usernameKey, raw.line);
+      if (seen) {
+        // 生成出来的账号撞车，说明这两个人姓名首字母和手机尾号都一样：
+        // 提示里点明「是生成的」，否则操作人翻遍表格也找不到自己在哪写了重复账号。
+        duplicateReasons.push(
+          account.generated
+            ? `自动生成的账号 ${username} 与第 ${seen} 行重复，请手动填写其中一行的账号`
+            : `账号与第 ${seen} 行重复`,
+        );
+      } else seenUsername.set(usernameKey, raw.line);
     }
     if (emailKey) {
       const seen = seenEmail.get(emailKey);
@@ -761,7 +858,7 @@ async function loadExistingUsers(
   emails: readonly string[],
   mobiles: readonly string[],
 ): Promise<UserLookupRow[]> {
-  const select = 'SELECT `id`,`username`,`email`,`mobile`,`department_id` FROM `user` WHERE ';
+  const select = 'SELECT `id`,`username`,`nickname`,`email`,`mobile`,`department_id` FROM `user` WHERE ';
   const tasks: Array<Promise<void>> = [];
   const merged = new Map<number, UserLookupRow>();
 
@@ -1048,7 +1145,7 @@ export function buildUserImportTemplate(): Buffer {
 
   const guideSheet = XLSX.utils.aoa_to_sheet([
     ['字段', '是否必填', '填写说明'],
-    ['账号', '必填', '3-20 位字母、数字、下划线或短横线，不能与已有账号重复'],
+    ['账号', '选填', '3-20 位字母、数字、下划线或短横线，不能与已有账号重复；留空时按「姓名拼音首字母 + 手机号后 4 位」自动生成（如 hjc1234），所以留空必须填好姓名和手机号。不需要手填账号时，这一列可以整列删除'],
     ['姓名', '选填', '留空时与账号相同，最多 50 个字符；钉钉考勤按「姓名 + 身份证号」匹配，建议填真名'],
     ['身份证号', '选填', '18 位，最后一位可为 X；填了才能被钉钉考勤导入匹配到。系统内加密存储，界面只显示脱敏值'],
     ['职位', '选填', '最多 50 个字符，如 工程师 / 项目经理'],
