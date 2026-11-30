@@ -345,6 +345,33 @@ $transition-ease: cubic-bezier(0.25, 0.1, 0.25, 1);
   }
 }
 
+// --- 弹窗挂载点：必须 append-to-body -----------------------------------------
+// ElDialog 的 append-to-body 默认 false → 内部 <Teleport> 的 disabled 为 true，
+// 遮罩会被渲染进页面所在的 #app-main（滚动容器 + overflow:auto）里。后果：
+//   · 滚轮落在遮罩上时，遮罩自身不可滚，事件冒泡到 #app-main，背景被滚走；
+//   · 遮罩的定位/宽高跟着主区的滚动与滚动条走，弹窗看起来不居中。
+// 所以业务页的弹窗统一写 :append-to-body="true"，让遮罩成为 <body> 的子节点。
+// 设计令牌都挂在 :root / html.dark 上，teleport 出去不掉色。
+// 下面的 overscroll-behavior 只是兜底：弹窗高于视口时靠遮罩自己滚，别把滚动链
+// 继续传给背后的页面。
+.el-overlay,
+.el-overlay-dialog {
+  overscroll-behavior: contain;
+}
+
+// align-center 用 flex 居中，弹窗自身高度超过视口时顶部会被顶出可视区且滚不到。
+// 给它一个视口内的上限，超出的部分交给弹窗自己的内容区滚动。
+.el-overlay-dialog.is-align-center .el-dialog {
+  display: flex;
+  max-height: calc(100dvh - 32px);
+  flex-direction: column;
+}
+
+.el-overlay-dialog.is-align-center .el-dialog__body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
 // --- 滚动条：主区是唯一的滚动容器，统一细滚动条 ------------------------------
 #app-main::-webkit-scrollbar,
 .nomi-sidebar-scroll::-webkit-scrollbar {

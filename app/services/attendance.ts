@@ -1,0 +1,174 @@
+/**
+ * 考勤数据接口。
+ *
+ * 导入必须走服务端：账号匹配、写库都在服务端做，前端只负责把文件原样传上去，
+ * 再把「导了谁、漏了谁」画出来。
+ */
+import { apiFetch } from '../utils/request';
+
+export interface AttendanceDay {
+  /** 考勤日期 YYYY-MM-DD */
+  workDate: string;
+  /** 当天打卡时刻 HH:mm，按时间升序 */
+  punches: string[];
+  /** 手动考勤时长（小时）；null = 按打卡自动计算 */
+  manualHours: number | null;
+  /** 手动加班时长（小时）；null = 按打卡自动计算 */
+  manualOvertime: number | null;
+}
+
+export interface AttendanceMonthResult {
+  userId: number;
+  month: string;
+  days: AttendanceDay[];
+}
+
+export interface AttendanceUnmatchedPerson {
+  name: string;
+  idCard: string;
+  rows: number;
+}
+
+/** 本次导入与库里旧值的差异：用来判断「文件里到底有没有新值」。 */
+export interface AttendanceImportDiff {
+  added: number;
+  changed: number;
+  unchanged: number;
+  removed: number;
+  samples: Array<{ userId: number; workDate: string; before: string; after: string }>;
+}
+
+export interface AttendanceImportResult {
+  fileName: string;
+  /** 报表里读到的明细行数 */
+  totalRows: number;
+  /** 匹配到账号的人数 */
+  matchedPeople: number;
+  /** 写入的「人 × 天」条数 */
+  importedDays: number;
+  /** 没匹配到账号的人 */
+  unmatched: AttendanceUnmatchedPerson[];
+  /** 姓名/身份证号/打卡时间不合法的行数 */
+  invalidRows: number;
+  /** 本次覆盖到的月份（YYYY-MM，升序），这些月份的旧记录已整体替换 */
+  months: string[];
+  /** 报表表头的统计区间，老报表没写时为 null */
+  range: { from: string; to: string } | null;
+  /** 与库里旧值的差异 */
+  diff: AttendanceImportDiff;
+}
+
+/** 某人某月的原始打卡记录（按月）。 */
+export function fetchAttendanceMonth(userId: number, month: string): Promise<AttendanceMonthResult> {
+  return apiFetch<AttendanceMonthResult>('/api/admin/attendance/month', {
+    query: { userId, month },
+  });
+}
+
+/** 导入钉钉考勤报表（xlsx）。 */
+export function importDingTalkAttendance(file: File): Promise<AttendanceImportResult> {
+  const form = new FormData();
+  form.append('file', file);
+  return apiFetch<AttendanceImportResult>('/api/admin/attendance/import', {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export interface AttendanceManualResult {
+  userId: number;
+  workDate: string;
+  manualHours: number | null;
+  manualOvertime: number | null;
+}
+
+/** 手动改某人某天的考勤时长 / 加班时长；传 null 表示回到自动计算。 */
+export function saveAttendanceManual(payload: {
+  userId: number;
+  workDate: string;
+  hours: number | null;
+  overtime: number | null;
+}): Promise<AttendanceManualResult> {
+  return apiFetch<AttendanceManualResult>('/api/admin/attendance/day', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+/** 导出模板：管理员上传的分包考勤表原件。 */
+export interface AttendanceTemplateItem {
+  id: number;
+  name: string;
+  fileName: string;
+  /** 字节数 */
+  size: number;
+  createTime: number;
+  creatorName: string;
+}
+
+export function fetchAttendanceTemplates(): Promise<{ list: AttendanceTemplateItem[] }> {
+  return apiFetch<{ list: AttendanceTemplateItem[] }>('/api/admin/attendance/templates');
+}
+
+export function uploadAttendanceTemplate(file: File): Promise<AttendanceTemplateItem> {
+  const form = new FormData();
+  form.append('file', file);
+  return apiFetch<AttendanceTemplateItem>('/api/admin/attendance/templates', {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export function deleteAttendanceTemplate(id: number): Promise<{ id: number }> {
+  return apiFetch<{ id: number }>('/api/admin/attendance/templates', {
+    method: 'DELETE',
+    query: { id },
+  });
+}
+
+/** 导出结果：base64 走统一信封，前端用 saveBase64File 落盘。 */
+export interface AttendanceExportFile {
+  fileName: string;
+  mime: string;
+  base64: string;
+  months: string[];
+  peopleByMonth: Array<{ month: string; people: number }>;
+}
+
+/**
+ * 导出某几个月的考勤表。
+ *
+ * 传当前设置而不是只传月份：工时/加班是按设置算的，服务端拿到的设置必须是
+ * 页面上正在生效的那一份，否则导出的数字和日历对不上。
+ */
+export function exportAttendance(payload: {
+  templateId: number;
+  months: string[];
+  /** 当前项目；0 = 不限项目，导出全部有考勤记录的人 */
+  projectId: number;
+  /** 按月的人员顺序：{ '2026-09': [userId...] }；没有的月份按岗位 + 姓名排 */
+  userOrders: Record<string, number[]>;
+  settings: unknown;
+}): Promise<AttendanceExportFile> {
+  return apiFetch<AttendanceExportFile>('/api/admin/attendance/export', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+/** 导出名单里的人：调整顺序时列在弹窗里。 */
+export interface AttendanceExportPersonOption {
+  id: number;
+  name: string;
+  position: string;
+}
+
+export function fetchAttendanceExportPeople(payload: {
+  months: string[];
+  projectId: number;
+}): Promise<{ people: AttendanceExportPersonOption[] }> {
+  return apiFetch<{ people: AttendanceExportPersonOption[] }>(
+    '/api/admin/attendance/export-people',
+    { method: 'POST', body: payload },
+  );
+}

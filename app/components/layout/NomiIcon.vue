@@ -84,6 +84,10 @@ const PATHS: Record<string, string[]> = {
   'chevron-down': ['M6 9l6 6 6-6'],
   'chevron-right': ['M9 6l6 6-6 6'],
   'chevron-left': ['M15 6l-6 6 6 6'],
+  'chevron-up': ['M6 15l6-6 6 6'],
+  // 排序：一上一下两个箭头。比「三根横线」更像「调整先后」，
+  // 也避免和 menu（汉堡菜单）在 14px 下撞脸。
+  sort: ['M8 20V6', 'M4 10l4-4 4 4', 'M16 4v14', 'M12 14l4 4 4-4'],
   more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
   check: ['M5 12.5l4.5 4.5L19 7'],
   logout: ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'M16 17l5-5-5-5', 'M21 12H9'],

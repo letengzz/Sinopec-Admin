@@ -142,12 +142,24 @@ export interface AdminLogItem {
 export interface UserItem {
   id: number;
   username: string;
+  /** 主项目：数据范围按它判定 */
   departmentId: number;
+  /** 全部项目 id（主项目排第一） */
+  departmentIds: number[];
+  /** 全部项目名称，按展示顺序拼接 */
   departmentName: string;
   nickname: string;
+  /** 职位，未填 = 空串 */
+  position: string;
+  /** 开户行名称（明文展示，用于辨认工资卡）/ 工资银行账号、银行行号（**只返回脱敏值**），未填 = 空串 */
+  bankName: string;
+  bankAccount: string;
+  bankCode: string;
   avatar: string;
   email: string;
   mobile: string;
+  /** 身份证号：**列表只返回脱敏值**，完整值需走查看接口，未填 = 空串 */
+  idCard?: string;
   motto: string;
   /** unknown 保密 / male 男 / female 女 */
   gender: string;
@@ -196,20 +208,22 @@ export interface UserImportStrategies {
   onEmail: ConflictStrategy;
   /** 手机已存在：跳过该行 / 停止导入 */
   onMobile: ConflictStrategy;
-  /** 状态列留空时用的状态 */
-  defaultStatus: 'enable' | 'disable';
 }
 
 export interface UserImportPreviewRow {
   line: number;
   username: string;
   nickname: string;
+  /** 身份证号，服务端已脱敏 */
+  idCard: string;
+  position: string;
+  bankName: string;
+  bankAccount: string;
+  bankCode: string;
   email: string;
   mobile: string;
   gender: string;
   departmentName: string;
-  roleNames: string;
-  status: string;
   conflicts: { username: boolean; email: boolean; mobile: boolean };
   /** 阻断性问题：这一行一定会失败，与策略无关 */
   errors: string[];
@@ -246,6 +260,10 @@ export interface UserImportResult {
   fileName: string;
   strategies: UserImportStrategies;
   preview: UserImportPreview;
+  /** 文件里存在但已不生效的列（密码 / 角色 / 状态），要在界面上提示 */
+  ignoredColumns: string[];
+  /** 新建账号统一使用的初始口令，导入后需要告知用户 */
+  defaultPassword: string;
   /** 只有 commit 才返回 */
   outcome?: UserImportOutcome;
 }

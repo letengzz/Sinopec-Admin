@@ -147,16 +147,42 @@ export interface UserPayload {
   username?: string;
   password?: string;
   nickname: string;
+  /** 职位，可为空，最多 50 个字符 */
+  position: string;
+  /**
+   * 开户行名称 / 工资银行账号 / 银行行号。
+   * 省略 = 不修改（局部编辑用），传空串 = 清空；完整值只由「查看完整」接口返回。
+   */
+  bankName?: string;
+  bankAccount?: string;
+  bankCode?: string;
   email: string;
   mobile: string;
+  /** 身份证号：钉钉考勤导入按「姓名 + 身份证号」匹配账号，可为空 */
+  idCard?: string;
   motto: string;
   /** unknown 保密 / male 男 / female 女 */
   gender: string;
   status: string;
-  /** 0 = 未分配 */
+  /** 主项目：取 departmentIds 的第一项，兼容只传 departmentId 的老调用方 */
   departmentId: number;
+  /** 选中的项目 id，可多选；空数组 = 未分配 */
+  departmentIds: number[];
   /** 角色 id 列表，至少一个 */
   roles: number[];
+}
+
+/** 完整银行信息：仅在「查看完整」与编辑弹窗里按需取，接口会记操作日志。 */
+export interface UserBankInfo {
+  bankName: string;
+  bankAccount: string;
+  bankCode: string;
+  /** 身份证号：与银行资料同属涉密信息，只在查看/编辑时按需取 */
+  idCard: string;
+}
+
+export function fetchUserBankInfo(id: number): Promise<UserBankInfo> {
+  return apiFetch<UserBankInfo>('/api/admin/users/bank', { method: 'POST', body: { id } });
 }
 
 export function addUser(payload: UserPayload): Promise<{ id: number }> {
@@ -217,7 +243,6 @@ export function importUsers(
   form.append('onUsername', strategies.onUsername);
   form.append('onEmail', strategies.onEmail);
   form.append('onMobile', strategies.onMobile);
-  form.append('defaultStatus', strategies.defaultStatus);
   return apiFetch<UserImportResult>('/api/admin/users/import', { method: 'POST', body: form });
 }
 

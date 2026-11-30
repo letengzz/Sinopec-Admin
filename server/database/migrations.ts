@@ -17,6 +17,7 @@
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { verifyPassword } from '../utils/auth/password';
 import { richHtmlLooksDangerous, sanitizeRichHtml } from '../utils/rich-html';
+import { encryptSecret, needsEncryption } from '../utils/security/secret-crypto';
 import { LANGUAGE_ENTRY_SEEDS } from './language-seed';
 import { SEED_ADMINS, SEED_USERS, defaultConfigRows } from './seed';
 
@@ -516,6 +517,200 @@ async function syncLanguageSeedEntries(pool: Pool): Promise<void> {
 }
 
 /**
+ * 人员顺序改成「按月各存一份」：补上月份下拉的新词条，
+ * 并把 orderHint 补一句「每个月的顺序分开保存」。
+ *
+ * 用 applyLanguageOverrides 按旧值刷新，管理员在语言管理里改过的文案不会被冲掉。
+ */
+async function syncAttendanceOrderMonthEntries(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  await applyLanguageOverrides(pool, [
+    [
+      'layout.attendance.exportDialog.orderHint',
+      'zh',
+      '表里从上往下就是这个顺序。可以直接拖动行，也可以点右侧箭头逐行微调。',
+      '表里从上往下就是这个顺序。可以直接拖动行，也可以点右侧箭头逐行微调；每个月的顺序分开保存。',
+    ],
+    [
+      'layout.attendance.exportDialog.orderHint',
+      'en',
+      'Rows export in this top-to-bottom order. Drag a row, or use the arrows to nudge it.',
+      'Rows export in this top-to-bottom order. Drag a row, or use the arrows to nudge it. Each month keeps its own order.',
+    ],
+  ]);
+}
+
+/**
+ * 考勤项目下拉改为取「项目管理」的顶级项目后，演示用的项目名不再需要：
+ * 补上新词条，同时清掉这三个已经入库的演示项目名。
+ */
+async function syncAttendanceProjectSource(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  await dropLanguageEntries(pool, [
+    'layout.attendance.projects.refinery',
+    'layout.attendance.projects.ethylene',
+    'layout.attendance.projects.logistics',
+  ]);
+}
+
+/**
+ * 账号新增「身份证号」：钉钉考勤报表里只有姓名 + 身份证号能稳定定位到人，
+ * 昵称可能重名，所以匹配必须靠这两个字段。
+ */
+async function addUserIdCard(pool: Pool): Promise<void> {
+  if (!(await hasColumn(pool, 'user', 'id_card'))) {
+    await pool.query(
+      "ALTER TABLE `user` ADD COLUMN `id_card` varchar(18) NOT NULL DEFAULT '' COMMENT '身份证号：钉钉考勤导入按「姓名 + 身份证号」匹配账号' AFTER `mobile`",
+    );
+  }
+  if (!(await hasIndex(pool, 'user', 'idx_id_card'))) {
+    await pool.query('ALTER TABLE `user` ADD KEY `idx_id_card` (`id_card`)');
+  }
+}
+
+/** 账号新增「职位」：人员管理表单与导入模板共用这一列，默认空串不影响老数据。 */
+async function addUserPosition(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'user'))) return;
+  if (!(await hasColumn(pool, 'user', 'position'))) {
+    await pool.query(
+      "ALTER TABLE `user` ADD COLUMN `position` varchar(50) NOT NULL DEFAULT '' COMMENT '职位' AFTER `nickname`",
+    );
+  }
+}
+
+/**
+ * 人员管理新增银行信息：开户行名称、工资银行账号、银行行号。
+ * 三列都是选填，默认空串，老数据不受影响。
+ */
+async function addUserBankFields(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'user'))) return;
+  const columns: Array<[string, string]> = [
+    ['bank_name', "ADD COLUMN `bank_name` varchar(100) NOT NULL DEFAULT '' COMMENT '开户行名称' AFTER `position`"],
+    ['bank_account', "ADD COLUMN `bank_account` varchar(50) NOT NULL DEFAULT '' COMMENT '工资银行账号' AFTER `bank_name`"],
+    ['bank_code', "ADD COLUMN `bank_code` varchar(20) NOT NULL DEFAULT '' COMMENT '银行行号' AFTER `bank_account`"],
+  ];
+  for (const [name, definition] of columns) {
+    if (!(await hasColumn(pool, 'user', name))) {
+      await pool.query("ALTER TABLE `user` " + definition);
+    }
+  }
+}
+
+/**
+ * 涉密列加宽到 255。
+ *
+ * `enc:v1:` + base64(iv 12B + tag 16B + 密文) 会占掉明文的 2 倍左右：
+ * 50 位账号加密后约 110 字符，varchar(50) 装不下。加宽是无损的，
+ * 重复执行也不改变任何数据，所以不需要额外判断当前宽度。
+ */
+async function widenUserSecretColumns(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'user'))) return;
+  const columns: Array<[string, string]> = [
+    ['bank_name', "MODIFY COLUMN `bank_name` varchar(255) NOT NULL DEFAULT '' COMMENT '开户行名称（AES-256-GCM 密文）'"],
+    ['bank_account', "MODIFY COLUMN `bank_account` varchar(255) NOT NULL DEFAULT '' COMMENT '工资银行账号（AES-256-GCM 密文）'"],
+    ['bank_code', "MODIFY COLUMN `bank_code` varchar(255) NOT NULL DEFAULT '' COMMENT '银行行号（AES-256-GCM 密文）'"],
+    ['id_card', "MODIFY COLUMN `id_card` varchar(255) NOT NULL DEFAULT '' COMMENT '身份证号（AES-256-GCM 密文）'"],
+  ];
+  for (const [name, definition] of columns) {
+    if (!(await hasColumn(pool, 'user', name))) continue;
+    await pool.query("ALTER TABLE `user` " + definition);
+  }
+}
+
+/**
+ * 把已有的明文涉密资料就地加密。
+ *
+ * 走 JS 而不是 SQL：AES-256-GCM 的认证标签 MySQL 的 AES_ENCRYPT 给不了，
+ * 而且密钥必须留在应用侧 —— 一旦让数据库能解密，DBA 账号就又成了突破口。
+ *
+ * 只处理「非空且没有 enc: 前缀」的值，因此可以反复执行：
+ * 中途失败、重启重跑都只会接着加密剩下的明文。
+ */
+async function encryptUserSecrets(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'user'))) return;
+
+  interface SecretRow extends RowDataPacket {
+    id: number;
+    bank_name: string;
+    bank_account: string;
+    bank_code: string;
+    id_card: string;
+  }
+
+  const [rows] = await pool.query<SecretRow[]>(
+    "SELECT `id`,`bank_name`,`bank_account`,`bank_code`,`id_card` FROM `user` " +
+      "WHERE `bank_name` <> '' OR `bank_account` <> '' OR `bank_code` <> '' OR `id_card` <> ''",
+  );
+
+  const fields: Array<[keyof SecretRow, string]> = [
+    ['bank_name', 'user.bank_name'],
+    ['bank_account', 'user.bank_account'],
+    ['bank_code', 'user.bank_code'],
+    ['id_card', 'user.id_card'],
+  ];
+
+  let changed = 0;
+  for (const row of rows) {
+    const assignments: string[] = [];
+    const params: unknown[] = [];
+    for (const [column, field] of fields) {
+      const value = row[column];
+      if (!needsEncryption(value)) continue;
+      assignments.push(`\`${column}\` = ?`);
+      params.push(encryptSecret(value, field));
+    }
+    if (assignments.length === 0) continue;
+    await pool.query(`UPDATE \`user\` SET ${assignments.join(', ')} WHERE \`id\` = ?`, [
+      ...params,
+      row.id,
+    ]);
+    changed += 1;
+  }
+
+  if (changed > 0) {
+    console.info(`[security] 已将 ${changed} 个账号的涉密资料转为密文存储`);
+  }
+}
+
+/** 考勤打卡表：按人按天存原始打卡时刻，状态由前端按当前设置实时判定。 */
+async function addAttendanceDay(pool: Pool): Promise<void> {
+  if (await tableExists(pool, 'attendance_day')) return;
+  await pool.query(
+    `CREATE TABLE \`attendance_day\` (
+      \`id\` int unsigned NOT NULL AUTO_INCREMENT,
+      \`user_id\` int unsigned NOT NULL COMMENT 'user.id',
+      \`work_date\` char(10) NOT NULL COMMENT '考勤日期 YYYY-MM-DD',
+      \`punches\` varchar(255) NOT NULL DEFAULT '' COMMENT '当天打卡时刻 HH:mm，逗号分隔，按时间升序',
+      \`source\` varchar(20) NOT NULL DEFAULT 'dingtalk' COMMENT '数据来源：dingtalk / manual',
+      \`update_time\` bigint NOT NULL DEFAULT 0,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uk_user_date\` (\`user_id\`,\`work_date\`),
+      KEY \`idx_date\` (\`work_date\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='考勤打卡（按人按天）'`,
+  );
+}
+
+/**
+ * 考勤支持「手动改时长」：两列存人工填的值，NULL 表示仍按打卡自动计算。
+ *
+ * 为什么不另建表：手动值和打卡记录是「一天一条」的一对一关系，同一行存下来
+ * 重导时随整月 DELETE 一起清掉，天然满足「重新导入就回到报表计算结果」。
+ */
+async function addAttendanceManualHours(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'attendance_day'))) return;
+  if (!(await hasColumn(pool, 'attendance_day', 'manual_hours'))) {
+    await pool.query(
+      "ALTER TABLE `attendance_day` ADD COLUMN `manual_hours` decimal(4,1) DEFAULT NULL COMMENT '手动考勤时长（小时），NULL = 按打卡自动算' AFTER `source`",
+    );
+  }
+  if (!(await hasColumn(pool, 'attendance_day', 'manual_overtime'))) {
+    await pool.query(
+      "ALTER TABLE `attendance_day` ADD COLUMN `manual_overtime` decimal(4,1) DEFAULT NULL COMMENT '手动加班时长（小时），NULL = 按打卡自动算' AFTER `manual_hours`",
+    );
+  }
+}
+
+/**
  * 9) 把项目内置语言文件的全部词条导入数据库。
  *
  * 数据是 `scripts/sync-language-seed.mjs` 从 zh/en.json 生成的 TS 常量：
@@ -966,6 +1161,140 @@ async function addTokenScopeDepartment(pool: Pool): Promise<void> {
   }
 }
 
+/**
+ * 业务管理扩展：考勤管理 + 工资管理。
+ *
+ * 全新库的节点由 SEED_RULES（id 70-79）写入，这里按 name 幂等补齐存量库，
+ * 所以老库升级和新库初始化最终得到的是同一棵树。授权锚点沿用订单列表：
+ * 能查看订单的角色才算「能看业务管理」，且只补查看 / 新增 / 编辑三个粒度，
+ * 与订单节点保持一致（种子里也没给管理员订单的删除按钮）。
+ */
+async function addBusinessHrMenus(pool: Pool): Promise<void> {
+  const businessDir = await ruleIdByName(pool, 'business');
+  if (!businessDir) return;
+
+  const ts = Math.floor(Date.now() / 1000);
+  const modules = [
+    { name: 'business/attendance', title: 'layout.menu.attendance', path: '/admin/attendance', icon: 'clock' },
+    { name: 'business/salary', title: 'layout.menu.salary', path: '/admin/salary', icon: 'wallet' },
+  ] as const;
+
+  const grantIds: number[] = [];
+  for (const item of modules) {
+    let menuId = await ruleIdByName(pool, item.name);
+    if (!menuId) {
+      const [inserted] = await pool.query<ResultSetHeader>(
+        "INSERT INTO `permission_rule` (`pid`,`type`,`title`,`name`,`path`,`icon`,`weigh`,`status`,`create_time`,`update_time`) VALUES (?, 'menu', ?, ?, ?, ?, 0, 1, ?, ?)",
+        [businessDir, item.title, item.name, item.path, item.icon, ts, ts],
+      );
+      menuId = inserted.insertId;
+    }
+    if (!menuId) continue;
+
+    const actions = await ensureRuleNodes(pool, item.name, [
+      { name: `${item.name}/index`, title: 'auth.action.view' },
+      { name: `${item.name}/add`, title: 'auth.action.add' },
+      { name: `${item.name}/edit`, title: 'auth.action.edit' },
+      { name: `${item.name}/del`, title: 'auth.action.delete' },
+    ]);
+    grantIds.push(menuId);
+    for (const action of ['index', 'add', 'edit'] as const) {
+      const id = actions.get(`${item.name}/${action}`) ?? 0;
+      if (id > 0) grantIds.push(id);
+    }
+  }
+  await grantRulesToRolesWith(pool, 'business/orders/index', grantIds);
+}
+
+/**
+ * 账号 ↔ 项目 多对多映射。
+ *
+ * 界面把 department 称作「项目」，一个账号可以勾多个；user.department_id 仍是
+ * 「主项目」，继续承担数据范围判定（见 department-scope.ts），这张表只补充
+ * 额外的归属关系。历史数据按主项目回填，老账号升级后不会出现「一个项目都没有」。
+ */
+async function addUserProjects(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'user_department'))) {
+    await pool.query(
+      `CREATE TABLE IF NOT EXISTS \`user_department\` (
+        \`user_id\` int unsigned NOT NULL COMMENT 'user.id',
+        \`department_id\` int unsigned NOT NULL COMMENT 'department.id（界面上的项目）',
+        UNIQUE KEY \`uk_user_department\` (\`user_id\`, \`department_id\`),
+        KEY \`idx_department\` (\`department_id\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='账号项目映射表'`,
+    );
+  }
+  if (!(await tableExists(pool, 'user'))) return;
+  await pool.query(
+    'INSERT IGNORE INTO `user_department` (`user_id`,`department_id`) SELECT `id`,`department_id` FROM `user` WHERE `department_id` > 0',
+  );
+}
+
+/**
+ * 界面口径从「部门」换成「项目」：已装机的库里 language_value 存的是旧文案，
+ * 单纯 INSERT IGNORE 新种子不会覆盖它们，所以这里按旧值逐条刷新。
+ * 管理员在语言管理里改过的译文因为值不匹配，会原样保留。
+ */
+async function relabelDepartmentAsProject(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  await applyLanguageOverrides(pool, [
+    ['auth.dept.add', 'zh', '新增部门', '新增项目'],
+    ['auth.dept.add', 'en', 'New department', 'New project'],
+    ['auth.dept.addChild', 'zh', '新增子部门', '新增子项目'],
+    ['auth.dept.addChild', 'en', 'Add sub-department', 'Add sub-project'],
+    ['auth.dept.deleteHint', 'zh', '顶级部门，以及有子部门或成员的部门不能删除', '顶级项目，以及有子项目或成员的项目不能删除'],
+    ['auth.dept.deleteHint', 'en', 'Top-level departments and those with sub-departments or members cannot be deleted', 'Top-level projects and those with sub-projects or members cannot be deleted'],
+    ['auth.dept.detailTitle', 'zh', '部门详情', '项目详情'],
+    ['auth.dept.detailTitle', 'en', 'Department details', 'Project details'],
+    ['auth.dept.edit', 'zh', '编辑部门', '编辑项目'],
+    ['auth.dept.edit', 'en', 'Edit department', 'Edit project'],
+    ['auth.dept.empty', 'zh', '还没有部门', '还没有项目'],
+    ['auth.dept.empty', 'en', 'No departments yet', 'No projects yet'],
+    ['auth.dept.keyword', 'zh', '搜索部门名称', '搜索项目名称'],
+    ['auth.dept.keyword', 'en', 'Search department', 'Search project'],
+    ['auth.dept.name', 'zh', '部门名称', '项目名称'],
+    ['auth.dept.parent', 'zh', '上级部门', '上级项目'],
+    ['auth.dept.parent', 'en', 'Parent department', 'Parent project'],
+    ['auth.dept.root', 'zh', '顶级部门', '顶级项目'],
+    ['auth.dept.rootDeleteLocked', 'zh', '顶级部门不能删除', '顶级项目不能删除'],
+    ['auth.dept.rootDeleteLocked', 'en', 'Top-level departments cannot be deleted', 'Top-level projects cannot be deleted'],
+    ['auth.dept.rootStatusLocked', 'zh', '顶级部门始终启用，不能停用', '顶级项目始终启用，不能停用'],
+    ['auth.dept.rootStatusLocked', 'en', 'Top-level departments are always enabled and cannot be disabled', 'Top-level projects are always enabled and cannot be disabled'],
+    ['auth.dept.statusHint', 'zh', '停用后不能给新账号选这个部门，已有成员不受影响', '停用后不能给新账号选这个项目，已有成员不受影响'],
+    ['auth.dept.statusHint', 'en', 'Disabled departments cannot be picked for new accounts; existing members are unaffected', 'Disabled projects cannot be picked for new accounts; existing members are unaffected'],
+    ['auth.dept.title', 'zh', '部门管理', '项目管理'],
+    ['auth.dept.title', 'en', 'Departments', 'Projects'],
+    ['auth.notice.scopeDepartment', 'zh', '指定部门', '指定项目'],
+    ['auth.notice.scopeDepartment', 'en', 'Departments', 'Projects'],
+    ['auth.notice.targetDepartment', 'zh', '通知部门', '通知项目'],
+    ['auth.notice.targetDepartment', 'en', 'Departments', 'Projects'],
+    ['auth.user.assignDepartment', 'zh', '分配部门', '分配项目'],
+    ['auth.user.assignDepartment', 'en', 'Assign department', 'Assign projects'],
+    ['auth.user.assignDepartmentHint', 'zh', '只能把账号分配到本部门及下级部门', '可为一个账号选择多个项目，且只能选本项目及下级项目'],
+    ['auth.user.assignDepartmentHint', 'en', 'You can only assign accounts to your department or its sub-departments', 'You can assign multiple projects to an account, limited to your project and its sub-projects'],
+    ['auth.user.assignDepartmentTitle', 'zh', '分配部门', '分配项目'],
+    ['auth.user.assignDepartmentTitle', 'en', 'Assign department', 'Assign projects'],
+    ['auth.user.department', 'zh', '部门', '项目'],
+    ['auth.user.department', 'en', 'Department', 'Project'],
+    ['auth.user.departmentAll', 'zh', '全部部门', '全部项目'],
+    ['auth.user.departmentAll', 'en', 'All departments', 'All projects'],
+    ['auth.user.departmentHint', 'zh', '部门决定可见的数据范围：本部门及下级部门', '一个账号可归属多个项目；项目决定可见的数据范围：本项目及下级项目'],
+    ['auth.user.departmentHint', 'en', 'Departments define visible data: your department and its sub-departments', 'An account can belong to multiple projects; projects define visible data: your project and its sub-projects'],
+    ['auth.user.departmentScope', 'zh', '本部门及下级部门', '本项目及下级项目'],
+    ['auth.user.departmentScope', 'en', 'My department & below', 'My project & below'],
+    ['auth.user.departmentSearch', 'zh', '搜索部门名称', '搜索项目名称'],
+    ['auth.user.departmentSearch', 'en', 'Search department', 'Search project'],
+    ['auth.user.scopeHint', 'zh', '仅可查看本部门及下级部门的数据', '仅可查看本项目及下级项目的数据'],
+    ['auth.user.scopeHint', 'en', 'Only data from your department and its sub-departments is visible', 'Only data from your project and its sub-projects is visible'],
+    ['layout.menu.departments', 'zh', '部门管理', '项目管理'],
+    ['layout.menu.departments', 'en', 'Departments', 'Projects'],
+    ['layout.profile.department', 'zh', '部门', '项目'],
+    ['layout.profile.department', 'en', 'Department', 'Project'],
+    ['monitor.module.department', 'zh', '部门管理', '项目管理'],
+    ['monitor.module.department', 'en', 'Departments', 'Projects'],
+  ]);
+}
+
 const MIGRATIONS: readonly Migration[] = [
   { name: '2026-11-15-drop-user-type', run: dropUserType },
   { name: '2026-11-15-add-user-department', run: addUserDepartment },
@@ -1038,6 +1367,49 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-11-22-sanitize-announcement-html', run: sanitizeAnnouncementContent },
   // 公网 IP 归属地兜底文案：同步 monitor.location.public，语言管理里才能翻译。
   { name: '2026-11-23-sync-ip-location-public-entry', run: syncLanguageSeedEntries },
+  // 业务管理新增考勤 / 工资：补菜单与授权，再把新词条同步到语言管理。
+  { name: '2026-11-27-add-business-hr-menus', run: addBusinessHrMenus },
+  { name: '2026-11-27-sync-business-hr-entries', run: syncLanguageSeedEntries },
+  // 考勤改为按人员查看的月历：新增人员选择 / 本月 / 休息 / 星期词条。
+  { name: '2026-11-28-sync-attendance-calendar-entries', run: syncLanguageSeedEntries },
+  // 考勤设置：上下班时间、迟到/早退容错分钟与导入报表相关词条。
+  { name: '2026-11-28-sync-attendance-settings-entries', run: syncLanguageSeedEntries },
+  // 界面口径「部门」→「项目」：新种子入库 + 存量译文按旧值刷新。
+  { name: '2026-11-28-relabel-department-as-project', run: relabelDepartmentAsProject },
+  // 一个账号可选多个项目：新增映射表，历史账号按主项目回填。
+  { name: '2026-11-28-add-user-projects', run: addUserProjects },
+  // 考勤新增「项目」筛选：补项目名称与项目字段相关词条。
+  { name: '2026-11-28-sync-attendance-project-entries', run: syncLanguageSeedEntries },
+  // 考勤项目下拉改用「项目管理」的顶级项目：清掉不再使用的演示项目名，补空态文案。
+  { name: '2026-11-28-sync-attendance-project-source', run: syncAttendanceProjectSource },
+  // 考勤人员下拉改为按项目取账号：补「暂无可选人员」词条。
+  { name: '2026-11-28-sync-attendance-person-entries', run: syncLanguageSeedEntries },
+  // 钉钉考勤导入：账号加身份证号、新增按人按天的打卡表。
+  { name: '2026-11-28-add-user-id-card', run: addUserIdCard },
+  { name: '2026-11-28-add-attendance-day', run: addAttendanceDay },
+  // 导入 / 判定规则相关文案。
+  { name: '2026-11-28-sync-attendance-import-entries', run: syncLanguageSeedEntries },
+  // 人员管理新增「职位」：补字段，并把表单/导入模板用到的词条同步到语言管理。
+  { name: '2026-11-28-add-user-position', run: addUserPosition },
+  { name: '2026-11-28-sync-user-position-entries', run: syncLanguageSeedEntries },
+  // 人员管理新增银行信息：开户行名称 / 工资银行账号 / 银行行号。
+  { name: '2026-11-28-add-user-bank-fields', run: addUserBankFields },
+  { name: '2026-11-28-sync-user-bank-entries', run: syncLanguageSeedEntries },
+  // 涉密资料改为密文落库：先加宽列（密文比明文长），再加密存量值。
+  // 顺序不能反 —— 列宽不够时加密会把密文截断，等于把数据永久写坏。
+  { name: '2026-11-28-widen-user-secret-columns', run: widenUserSecretColumns },
+  { name: '2026-11-28-encrypt-user-secrets', run: encryptUserSecrets },
+  { name: '2026-11-28-sync-sensitive-entries', run: syncLanguageSeedEntries },
+  // 考勤详情支持手动改时长：加两列人工值，并同步相关词条。
+  { name: '2026-11-29-add-attendance-manual-hours', run: addAttendanceManualHours },
+  { name: '2026-11-29-sync-attendance-manual-entries', run: syncLanguageSeedEntries },
+  // 考勤导出模板（表由 schema.ts 的 CREATE TABLE IF NOT EXISTS 建好），
+  // 这里只把「导出模板 / 导出弹窗」的新文案灌进词条表，语言管理里才能改。
+  { name: '2026-11-29-sync-attendance-export-entries', run: syncLanguageSeedEntries },
+  // 导出弹窗支持「调整人员顺序」，同步排序弹窗的这批文案。
+  { name: '2026-11-29-sync-attendance-order-entries', run: syncLanguageSeedEntries },
+  // 人员顺序改为按月各存一份：补月份下拉的文案，并把 orderHint 更新成新说法。
+  { name: '2026-11-29-sync-attendance-order-month-entries', run: syncAttendanceOrderMonthEntries },
 ];
 
 /**

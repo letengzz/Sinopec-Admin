@@ -173,6 +173,8 @@ export function buildAuthNode(rules: readonly AdminRule[]): Record<string, strin
 // --- 账号 ------------------------------------------------------------------
 
 const GENDERS = ['male', 'female', 'unknown'];
+const POSITIONS = ['工程师', '项目经理', '运维工程师', '技术主管'];
+const BANKS = ['中国工商银行XX支行', '中国建设银行XX支行', '中国银行XX支行', '招商银行XX支行'];
 
 /**
  * 账号表：三个种子管理员（id 1-3）+ 八个演示员工（id 4-11）。
@@ -188,8 +190,13 @@ export function buildUsers(): UserItem[] {
     id: admin.id,
     username: admin.username,
     departmentId: admin.departmentId,
+    departmentIds: admin.departmentId > 0 ? [admin.departmentId] : [],
     departmentName: departmentNameOf(admin.departmentId),
     nickname: admin.nickname,
+    position: index === 0 ? '系统管理员' : '项目管理员',
+    bankName: '中国工商银行总部营业部',
+    bankAccount: `62220200000000000${index}`,
+    bankCode: `1000000000${index}`,
     avatar: AVATAR,
     email: `${admin.username}@nomi.dev`,
     mobile: `1380000000${index}`,
@@ -210,8 +217,13 @@ export function buildUsers(): UserItem[] {
     id: 4 + index,
     username: user.username,
     departmentId: user.departmentId,
+    departmentIds: user.departmentId > 0 ? [user.departmentId] : [],
     departmentName: departmentNameOf(user.departmentId),
     nickname: user.nickname,
+    position: POSITIONS[index % POSITIONS.length] ?? '',
+    bankName: BANKS[index % BANKS.length] ?? '',
+    bankAccount: `621700123456789${index}`,
+    bankCode: `1051000000${index}`,
     avatar: AVATAR,
     email: user.email,
     mobile: user.mobile,
@@ -260,7 +272,9 @@ export function buildDepartments(users: readonly UserItem[]): DepartmentItem[] {
     phone: dept.phone,
     weigh: dept.weigh,
     status: 1,
-    userCount: users.filter((user) => user.departmentId === dept.id).length,
+    userCount: users.filter(
+      (user) => user.departmentId === dept.id || user.departmentIds.includes(dept.id),
+    ).length,
     createTime: ago(120),
     updateTime: ago(30),
   }));
@@ -287,7 +301,7 @@ const NOTICE_SEEDS: readonly NoticeSeed[] = [
     isTop: 1,
     status: 1,
     content:
-      '<p>本次更新主要包含三块内容：</p><ul><li>系统监控新增「在线用户」，支持查看终端、IP 归属地与最后活跃时间，并可就地强退；</li><li>操作日志支持按模块、状态筛选，展开行可看完整请求/响应报文；</li><li>用户管理左侧部门树改为按数据范围加载。</li></ul><p>升级方式：拉取最新代码后执行 <code>pnpm install &amp;&amp; pnpm build</code>，重启服务即可，无需手工迁移。</p>',
+      '<p>本次更新主要包含三块内容：</p><ul><li>系统监控新增「在线用户」，支持查看终端、IP 归属地与最后活跃时间，并可就地强退；</li><li>操作日志支持按模块、状态筛选，展开行可看完整请求/响应报文；</li><li>用户管理左侧项目树改为按数据范围加载。</li></ul><p>升级方式：拉取最新代码后执行 <code>pnpm install &amp;&amp; pnpm build</code>，重启服务即可，无需手工迁移。</p>',
   },
   {
     title: '关于本周六凌晨系统维护的通知',
@@ -525,7 +539,7 @@ const ENTRY_SEEDS: ReadonlyArray<{ key: string; module: string; zh: string; en: 
   { key: 'layout.menu.users', module: 'layout', zh: '用户管理', en: 'Users' },
   { key: 'layout.menu.roles', module: 'layout', zh: '角色管理', en: 'Roles' },
   { key: 'layout.menu.rules', module: 'layout', zh: '权限节点', en: 'Permissions' },
-  { key: 'layout.menu.departments', module: 'layout', zh: '部门管理', en: 'Departments' },
+  { key: 'layout.menu.departments', module: 'layout', zh: '项目管理', en: 'Projects' },
   { key: 'layout.menu.notices', module: 'layout', zh: '通知公告', en: 'Notices' },
   { key: 'layout.menu.languages', module: 'layout', zh: '语言管理', en: 'Languages' },
   { key: 'layout.menu.systemSettings', module: 'layout', zh: '系统配置', en: 'Settings' },

@@ -43,6 +43,18 @@ export const SEED_RULES: readonly RuleSeed[] = [
   { id: 13, pid: 9, type: 'button', name: 'business/orders/del', path: '', title: 'auth.action.delete' },
   { id: 14, pid: 3, type: 'menu', name: 'business/orderDetail', path: '/admin/orders/detail', title: 'layout.menu.orderDetail', icon: 'file' },
 
+  // 考勤 / 工资：与订单同一套粒度（菜单 + 查看/新增/编辑/删除按钮）。
+  { id: 70, pid: 3, type: 'menu', name: 'business/attendance', path: '/admin/attendance', title: 'layout.menu.attendance', icon: 'clock' },
+  { id: 71, pid: 70, type: 'button', name: 'business/attendance/index', path: '', title: 'auth.action.view' },
+  { id: 72, pid: 70, type: 'button', name: 'business/attendance/add', path: '', title: 'auth.action.add' },
+  { id: 73, pid: 70, type: 'button', name: 'business/attendance/edit', path: '', title: 'auth.action.edit' },
+  { id: 74, pid: 70, type: 'button', name: 'business/attendance/del', path: '', title: 'auth.action.delete' },
+  { id: 75, pid: 3, type: 'menu', name: 'business/salary', path: '/admin/salary', title: 'layout.menu.salary', icon: 'wallet' },
+  { id: 76, pid: 75, type: 'button', name: 'business/salary/index', path: '', title: 'auth.action.view' },
+  { id: 77, pid: 75, type: 'button', name: 'business/salary/add', path: '', title: 'auth.action.add' },
+  { id: 78, pid: 75, type: 'button', name: 'business/salary/edit', path: '', title: 'auth.action.edit' },
+  { id: 79, pid: 75, type: 'button', name: 'business/salary/del', path: '', title: 'auth.action.delete' },
+
   { id: 15, pid: 0, type: 'menu_dir', name: 'system', path: '#group-system', title: 'layout.menu.system', icon: 'settings', weigh: 70 },
 
   // 用户管理（id 4-8 沿用旧节点，避免已有安装升级时角色授权指向空 id）
@@ -127,6 +139,7 @@ export const SEED_ROLES: readonly RoleSeed[] = [
     code: 'admin',
     rules: [
       1, 2, 3, 9, 10, 11, 12, 14,
+      70, 71, 72, 73, 75, 76, 77, 78,
       4, 5, 6, 7, 8, 40, 41,
       42, 43, 44, 45, 46,
       64, 65, 66, 67, 68,

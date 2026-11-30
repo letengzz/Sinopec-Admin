@@ -300,11 +300,29 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     \`work_date\` char(10) NOT NULL COMMENT '考勤日期 YYYY-MM-DD',
     \`punches\` varchar(255) NOT NULL DEFAULT '' COMMENT '当天打卡时刻 HH:mm，逗号分隔，按时间升序',
     \`source\` varchar(20) NOT NULL DEFAULT 'dingtalk' COMMENT '数据来源：dingtalk / manual',
+    \`manual_hours\` decimal(4,1) DEFAULT NULL COMMENT '手动考勤时长（小时），NULL = 按打卡自动算',
+    \`manual_overtime\` decimal(4,1) DEFAULT NULL COMMENT '手动加班时长（小时），NULL = 按打卡自动算',
     \`update_time\` bigint NOT NULL DEFAULT 0,
     PRIMARY KEY (\`id\`),
     UNIQUE KEY \`uk_user_date\` (\`user_id\`,\`work_date\`),
     KEY \`idx_date\` (\`work_date\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='考勤打卡（按人按天）'`,
+
+  // 导出考勤用的表格模板：管理员上传的分包考勤表原件，导出时按表头列名填数。
+  //
+  // 存二进制而不是存「解析后的列映射」：模板的合并单元格、边框、打印设置决定了
+  // 交上去的表格长什么样，只有保留原件才能一字节不差地还原版式。
+  `CREATE TABLE IF NOT EXISTS \`attendance_export_template\` (
+    \`id\` int unsigned NOT NULL AUTO_INCREMENT,
+    \`name\` varchar(100) NOT NULL DEFAULT '' COMMENT '模板名称（默认取文件名）',
+    \`file_name\` varchar(200) NOT NULL DEFAULT '' COMMENT '上传时的原始文件名',
+    \`content\` longblob NOT NULL COMMENT 'xlsx 原件',
+    \`size\` int unsigned NOT NULL DEFAULT 0 COMMENT '文件字节数',
+    \`creator_id\` int unsigned NOT NULL DEFAULT 0,
+    \`creator_name\` varchar(50) NOT NULL DEFAULT '',
+    \`create_time\` bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (\`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='考勤导出模板'`,
 
   // 一次性迁移的记账本。CREATE TABLE IF NOT EXISTS 只能表达「表不存在则建」，
   // 表达不了「给已有表加字段」「把菜单节点换个父级」。这类改动用具名迁移 + 这张

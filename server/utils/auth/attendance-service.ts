@@ -1,0 +1,574 @@
+/**
+ * 钉钉考勤报表导入。
+ *
+ * 钉钉导出的工作簿有两个 sheet：
+ *   - `原始记录`：一次打卡一行，是**明细**，导入只认它；
+ *   - `打卡时间`：按「人 × 日」把当天所有时刻挤在一个单元格里，只适合人眼看。
+ *
+ * 为什么不用 `打卡时间`：它的日期表头是「1,2,3,六,日,中秋节」这种标签，
+ * 只能按列偏移猜日期；而 `原始记录` 每行自带完整日期，解析时不需要猜。
+ *
+ * 落库口径：**只存事实**（某人某天几点打的卡），不存「正常/迟到/半天」——
+ * 判定规则是设置里可改的，状态必须由前端按当前设置实时算，否则改一次设置
+ * 就得重算全表。
+ */
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import * as XLSX from 'xlsx';
+import { getPool } from '../../database/pool';
+import { ApiError } from '../http';
+import { assertSpreadsheetReadable, clampCellText } from '../spreadsheet-guard';
+import { nowSeconds } from './token';
+import { SECRET_FIELDS } from './user-service';
+import { decryptSecretSafe } from '../security/secret-crypto';
+
+/** 文件大小上限：一份全公司的月度报表也就几百 KB，5MB 足够。 */
+export const MAX_ATTENDANCE_IMPORT_BYTES = 5 * 1024 * 1024;
+/** 行数上限：1782 行对应 16 人一个月，5 万行足够一个中型公司。 */
+const MAX_ROWS = 50000;
+/** 列数上限：钉钉标准报表是 20 列。 */
+const MAX_COLUMNS = 64;
+/** 单天打卡时刻上限：一天刷十几次脸的极端情况也要能装下。 */
+const MAX_PUNCHES_PER_DAY = 20;
+
+export interface AttendanceImportResult {
+  fileName: string;
+  /** 读到的明细行数 */
+  totalRows: number;
+  /** 匹配到账号的人数 */
+  matchedPeople: number;
+  /** 写入的「人 × 天」条数 */
+  importedDays: number;
+  /** 没匹配到账号的人（姓名 + 身份证号 + 行数），交给页面提示 */
+  unmatched: Array<{ name: string; idCard: string; rows: number }>;
+  /** 文件里出现但填不了身份证号的行数（缺列或值不合法） */
+  invalidRows: number;
+  /** 本次覆盖到的月份（YYYY-MM，升序），页面据此跳到对应月份 */
+  months: string[];
+  /** 报表表头的统计区间（「统计日期：A 至 B」），旧版报表没写时为 null */
+  range: AttendanceReportRange | null;
+  /** 与库里旧值的差异：用来回答「我明明改了文件，为什么日历没变」 */
+  diff: AttendanceImportDiff;
+}
+
+/**
+ * 本次写入与旧值的差异。
+ *
+ * 为什么要算它：改完报表重导却没看到变化时，人第一反应是「导入没成功」。
+ * 有了这几项就能当场分清是「文件里根本没用新值」还是「真的写进去了」。
+ */
+export interface AttendanceImportDiff {
+  /** 库里没有、本次新增的天数 */
+  added: number;
+  /** 库里有、但打卡时刻变了的天数 */
+  changed: number;
+  /** 库里有、且时刻完全相同的天数（说明文件内容没变） */
+  unchanged: number;
+  /** 库里有、本次文件里没有而被清掉的天数 */
+  removed: number;
+  /** 变化样本（最多 5 条），让页面直接显示「09-04 07:10 → 07:20」 */
+  samples: Array<{ userId: number; workDate: string; before: string; after: string }>;
+}
+
+/** 报表统计区间：横幅里写着「统计日期：2026-09-01 至 2026-09-30」。 */
+export interface AttendanceReportRange {
+  from: string;
+  to: string;
+}
+
+interface ParsedPerson {
+  name: string;
+  idCard: string;
+  /** work_date → 当天的打卡时刻集合 */
+  days: Map<string, Set<string>>;
+  rows: number;
+}
+
+/** 姓名列可能带「（离职）」后缀，去掉后才是账号里的昵称。 */
+function cleanName(raw: string): string {
+  return raw.replace(/[（(]\s*离职\s*[)）]\s*$/u, '').trim();
+}
+
+/** 身份证号：去掉空格和不可见字符，末位 x 统一大写。 */
+function cleanIdCard(raw: string): string {
+  return raw.replace(/\s+/g, '').toUpperCase();
+}
+
+/** `2026-09-04 17:01` / `2026-09-04 17:01:23` → 日期 + HH:mm。 */
+function splitPunchTime(raw: string): { date: string; time: string } | null {
+  const match = raw.trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const [, date = '', hour = '0', minute = '00'] = match;
+  return { date, time: `${hour.padStart(2, '0')}:${minute}` };
+}
+
+/** 表头行定位：钉钉报表前两行是横幅，真正表头里同时有「姓名」和「打卡时间」。 */
+function findHeaderRow(rows: unknown[][]): number {
+  return rows.findIndex((row) => {
+    const cells = row.map((cell) => String(cell ?? '').trim());
+    return cells.includes('姓名') && cells.includes('打卡时间');
+  });
+}
+
+/** 表头横幅里的统计区间，取前 6 行找，找不到就返回 null（老版本报表没写）。 */
+function findReportRange(rows: unknown[][]): AttendanceReportRange | null {
+  for (let index = 0; index < Math.min(rows.length, 6); index += 1) {
+    const text = (rows[index] ?? []).map((cell) => String(cell ?? '')).join(' ');
+    const match = text.match(/(\d{4}-\d{2}-\d{2})\s*(?:至|~|～)\s*(\d{4}-\d{2}-\d{2})/u);
+    if (!match) continue;
+    const [, from = '', to = ''] = match;
+    return from <= to ? { from, to } : { from: to, to: from };
+  }
+  return null;
+}
+
+/**
+ * 报表区间覆盖的月份（YYYY-MM，升序）。
+ *
+ * 为什么不用「有打卡的日期」推月份：某人整月一次卡都没打时，他根本不会出现在
+ * 明细里，按打卡日期推月份就会漏掉整月无人打卡的月份 —— 那个月的旧数据留在库里，
+ * 日历上还是上一次导入的内容。
+ */
+export function monthSpanOf(range: AttendanceReportRange): string[] {
+  const endKey = range.to.slice(0, 7);
+  let [year, month] = range.from.slice(0, 7).split('-').map(Number) as [number, number];
+  const months: string[] = [];
+  for (let guard = 0; guard < 36; guard += 1) {
+    const key = `${year}-${String(month).padStart(2, '0')}`;
+    months.push(key);
+    if (key >= endKey) break;
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+  return months;
+}
+
+/**
+ * 花名册：`打卡时间` sheet 一人一行、带姓名和工号，**整月零打卡的人也在里面**。
+ * 只取名单，不取打卡内容（那张表的日期表头是「1,2,3,六,日」这种标签，猜不准）。
+ */
+function parseRoster(workbook: XLSX.WorkBook): {
+  entries: Array<{ name: string; idCard: string }>;
+  rows: unknown[][];
+} {
+  const sheetName = workbook.SheetNames.find((name) => name.includes('打卡时间'));
+  const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
+  if (!sheet) return { entries: [], rows: [] };
+
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    raw: false,
+    blankrows: false,
+    defval: '',
+  });
+  const headerIndex = findHeaderRow(rows);
+  if (headerIndex < 0) return { entries: [], rows };
+
+  const columns = new Map<string, number>();
+  rows[headerIndex]!.forEach((cell, index) => {
+    const title = String(cell ?? '').trim();
+    if (title && !columns.has(title)) columns.set(title, index);
+  });
+  const nameIndex = columns.get('姓名');
+  const idIndex = columns.get('工号') ?? columns.get('身份证号') ?? columns.get('证件号码');
+  if (nameIndex === undefined || idIndex === undefined) return { entries: [], rows };
+
+  const entries: Array<{ name: string; idCard: string }> = [];
+  for (let index = headerIndex + 1; index < rows.length; index += 1) {
+    const row = rows[index] ?? [];
+    const name = cleanName(clampCellText(String(row[nameIndex] ?? '')));
+    const idCard = cleanIdCard(clampCellText(String(row[idIndex] ?? '')));
+    if (!name || !/^\d{17}[\dX]$/.test(idCard)) continue;
+    entries.push({ name, idCard });
+  }
+  return { entries, rows };
+}
+
+/**
+ * 解析工作簿：只返回「姓名 + 身份证号 + 日期 + 打卡时刻」，不碰数据库。
+ * 抽成纯函数是为了能单测，也为了把「解析失败」和「匹配不上」两类错误分开。
+ */
+export function parseDingTalkAttendance(buffer: Buffer): {
+  sheetName: string;
+  totalRows: number;
+  people: ParsedPerson[];
+  invalidRows: number;
+  range: AttendanceReportRange | null;
+} {
+  assertSpreadsheetReadable(buffer);
+
+  const workbook = XLSX.read(buffer, { type: 'buffer' });
+  const sheetName = workbook.SheetNames.includes('原始记录')
+    ? '原始记录'
+    : (workbook.SheetNames[0] ?? '');
+  const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
+  if (!sheet) throw new ApiError('没有找到可读的工作表，请确认是钉钉导出的考勤报表');
+
+  const range = XLSX.utils.decode_range(sheet['!ref'] ?? 'A1:A1');
+  if (range.e.r - range.s.r + 1 > MAX_ROWS) {
+    throw new ApiError(`行数超过 ${MAX_ROWS}，请按月拆分后再导入`);
+  }
+  if (range.e.c - range.s.c + 1 > MAX_COLUMNS) {
+    throw new ApiError('列数异常，请使用钉钉导出的原始报表');
+  }
+
+  // raw: false 让日期/数字按单元格显示值取，避免 08:30 被读成序列号。
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    raw: false,
+    blankrows: false,
+    defval: '',
+  });
+
+  const headerIndex = findHeaderRow(rows);
+  if (headerIndex < 0) {
+    throw new ApiError('未找到「姓名」「打卡时间」列，请确认是钉钉导出的考勤报表');
+  }
+
+  const columns = new Map<string, number>();
+  rows[headerIndex]!.forEach((cell, index) => {
+    const title = String(cell ?? '').trim();
+    if (title && !columns.has(title)) columns.set(title, index);
+  });
+
+  const nameIndex = columns.get('姓名')!;
+  // 钉钉把身份证号放在「工号」列；部分版本导出成「身份证号」「证件号码」。
+  const idIndex = columns.get('工号') ?? columns.get('身份证号') ?? columns.get('证件号码');
+  const timeIndex = columns.get('打卡时间')!;
+  if (idIndex === undefined) {
+    throw new ApiError('未找到身份证号列（钉钉报表里通常是「工号」列）');
+  }
+
+  const people = new Map<string, ParsedPerson>();
+  let totalRows = 0;
+  let invalidRows = 0;
+
+  for (let index = headerIndex + 1; index < rows.length; index += 1) {
+    const row = rows[index] ?? [];
+    const name = cleanName(clampCellText(String(row[nameIndex] ?? '')));
+    const idCard = cleanIdCard(clampCellText(String(row[idIndex] ?? '')));
+    const punch = splitPunchTime(String(row[timeIndex] ?? ''));
+    if (!name && !idCard && !punch) continue;
+    totalRows += 1;
+
+    // 姓名和身份证号缺一不可：只靠姓名会把重名的人合并成一个。
+    if (!name || !/^\d{17}[\dX]$/.test(idCard) || !punch) {
+      invalidRows += 1;
+      continue;
+    }
+
+    const key = `${name}|${idCard}`;
+    const person = people.get(key) ?? { name, idCard, days: new Map(), rows: 0 };
+    person.rows += 1;
+    const times = person.days.get(punch.date) ?? new Set<string>();
+    times.add(punch.time);
+    person.days.set(punch.date, times);
+    people.set(key, person);
+  }
+
+  // 花名册补人：整月一次卡都没打的人只出现在「打卡时间」里，明细里查不到。
+  // 不把他们补进来，这批人上个月的旧记录就永远不会被覆盖。
+  //
+  // 必须先补人再判断「有没有解析到记录」：明细里一条打卡都没有、但花名册有名单
+  // 的报表（比如整月全员休假）也应该能导入 —— 它的作用就是把这批人的旧记录清掉。
+  const roster = parseRoster(workbook);
+  for (const entry of roster.entries) {
+    const key = `${entry.name}|${entry.idCard}`;
+    if (!people.has(key)) {
+      people.set(key, { name: entry.name, idCard: entry.idCard, days: new Map(), rows: 0 });
+    }
+  }
+
+  if (people.size === 0) {
+    throw new ApiError('没有解析到有效的打卡记录，请检查报表内容');
+  }
+
+  // 统计区间：主表横幅优先，没有再看花名册横幅。
+  const reportRange = findReportRange(rows) ?? findReportRange(roster.rows);
+  return { sheetName, totalRows, people: [...people.values()], invalidRows, range: reportRange };
+}
+
+/** 分块写库：一条 INSERT 塞太多值会顶到 max_allowed_packet。 */
+async function upsertDays(
+  connection: PoolConnection,
+  rows: Array<[number, string, string, string, number]>,
+): Promise<number> {
+  let affected = 0;
+  for (let start = 0; start < rows.length; start += 500) {
+    const chunk = rows.slice(start, start + 500);
+    const [result] = await connection.query<ResultSetHeader>(
+      'INSERT INTO `attendance_day` (`user_id`,`work_date`,`punches`,`source`,`update_time`) VALUES ? ON DUPLICATE KEY UPDATE `punches`=VALUES(`punches`),`source`=VALUES(`source`),`update_time`=VALUES(`update_time`)',
+      [chunk],
+    );
+    // ON DUPLICATE KEY 的 affectedRows 对有变化的行记 2，这里只关心写没写成功。
+    affected += result.affectedRows > 0 ? chunk.length : 0;
+  }
+  return affected;
+}
+
+/** 变化样本最多留 5 条，够看清「改了哪几天」，又不会把弹窗撑爆。 */
+const DIFF_SAMPLE_LIMIT = 5;
+
+/**
+ * 纯函数：旧值 + 本次要写的值 → 差异统计。
+ *
+ * 这是给「我改了文件，重导却没变化」准备的诊断：如果 `changed` 是 0、
+ * `unchanged` 等于写入天数，就说明上传的文件里本来就没有新值。
+ */
+export function buildImportDiff(
+  existing: Map<string, { punches: string; userId: number; workDate: string }>,
+  values: Array<[number, string, string, string, number]>,
+): AttendanceImportDiff {
+  const written = new Set<string>();
+  const changedSamples: AttendanceImportDiff['samples'] = [];
+  let added = 0;
+  let changed = 0;
+  let unchanged = 0;
+
+  for (const [userId, workDate, punches] of values) {
+    const key = `${userId}|${workDate}`;
+    written.add(key);
+    const old = existing.get(key);
+    if (!old) {
+      added += 1;
+      continue;
+    }
+    if (old.punches === punches) {
+      unchanged += 1;
+      continue;
+    }
+    changed += 1;
+    changedSamples.push({ userId, workDate, before: old.punches, after: punches });
+  }
+
+  let removed = 0;
+  for (const key of existing.keys()) {
+    if (!written.has(key)) removed += 1;
+  }
+
+  changedSamples.sort((left, right) => left.workDate.localeCompare(right.workDate));
+  return {
+    added,
+    changed,
+    unchanged,
+    removed,
+    samples: changedSamples.slice(0, DIFF_SAMPLE_LIMIT),
+  };
+}
+
+/**
+ * 导入入口：解析 → 按「姓名 + 身份证号」匹配账号 → 覆盖写这批人在报表月份的记录。
+ *
+ * 覆盖是**整月替换**：先把这批人在报表所跨月份里的旧记录删掉，再写入新记录。
+ * 这样重导一份修正后的报表，日历显示的一定是这份报表的内容，不会混着上一次的数据。
+ *
+ * 匹配不上的人**不建号**：账号是管理员维护的，导入顺手造号会让权限体系失控。
+ * 页面上会把这些人和身份证号列出来，补完账号再导一次即可。
+ */
+export async function importDingTalkAttendance(
+  buffer: Buffer,
+  fileName: string,
+): Promise<AttendanceImportResult> {
+  const parsed = parseDingTalkAttendance(buffer);
+  const pool = getPool();
+
+  const [userRows] = await pool.query<Array<{ id: number; nickname: string; id_card: string } & RowDataPacket>>(
+    'SELECT `id`,`nickname`,`id_card` FROM `user` WHERE `id_card` <> \'\'',
+  );
+  const userIdByKey = new Map<string, number>();
+  for (const row of userRows) {
+    // id_card 在库里是密文：先解密再拼匹配键，否则考勤导入会一个人都对不上。
+    const idCard = decryptSecretSafe(row.id_card, SECRET_FIELDS.idCard);
+    if (!idCard) continue;
+    userIdByKey.set(`${String(row.nickname).trim()}|${cleanIdCard(idCard)}`, Number(row.id));
+  }
+
+  const matched: Array<{ userId: number; name: string; days: Map<string, Set<string>> }> = [];
+  const unmatched: AttendanceImportResult['unmatched'] = [];
+  for (const person of parsed.people) {
+    const userId = userIdByKey.get(`${person.name}|${person.idCard}`);
+    if (userId) matched.push({ userId, name: person.name, days: person.days });
+    else unmatched.push({ name: person.name, idCard: person.idCard, rows: person.rows });
+  }
+
+  if (matched.length === 0) {
+    return {
+      fileName,
+      totalRows: parsed.totalRows,
+      matchedPeople: 0,
+      importedDays: 0,
+      unmatched,
+      invalidRows: parsed.invalidRows,
+      months: [],
+      range: parsed.range,
+      diff: { added: 0, changed: 0, unchanged: 0, removed: 0, samples: [] },
+    };
+  }
+
+  const values: Array<[number, string, string, string, number]> = [];
+  const dates: string[] = [];
+  const ts = nowSeconds();
+  for (const person of matched) {
+    for (const [date, times] of person.days) {
+      const sorted = [...times].sort();
+      const kept = sorted.slice(0, MAX_PUNCHES_PER_DAY);
+      values.push([person.userId, date, kept.join(','), 'dingtalk', ts]);
+      dates.push(date);
+    }
+  }
+
+  // 覆盖口径：报表统计区间所跨的**整月**，而不是首末打卡日。
+  // 报表里某人某天没有打卡（请假、外勤、记录被删、整月一次卡都没打）时，
+  // 那天/那个月的旧记录必须一起消失，否则日历显示的是上一次导入的过期数据。
+  // 只清这些人这些月份，不影响别的项目、别的月份。
+  const months = [
+    ...new Set([
+      ...(parsed.range ? monthSpanOf(parsed.range) : []),
+      ...dates.map((date) => date.slice(0, 7)),
+    ]),
+  ].sort();
+  const monthClause = months.map(() => '`work_date` LIKE ?').join(' OR ');
+  const userIds = matched.map((person) => person.userId);
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    // 先读旧值：既算差异（回答「我改了文件为什么没变化」），也给删除后的写入留底。
+    const existing = new Map<string, { punches: string; userId: number; workDate: string }>();
+    if (months.length > 0) {
+      const [oldRows] = await connection.query<
+        Array<{ user_id: number; work_date: string; punches: string } & RowDataPacket>
+      >(
+        `SELECT \`user_id\`,\`work_date\`,\`punches\` FROM \`attendance_day\` WHERE \`user_id\` IN (?) AND (${monthClause})`,
+        [userIds, ...months.map((month) => `${month}-%`)],
+      );
+      for (const row of oldRows) {
+        existing.set(`${row.user_id}|${row.work_date}`, {
+          punches: String(row.punches ?? ''),
+          userId: Number(row.user_id),
+          workDate: String(row.work_date),
+        });
+      }
+    }
+    const diff = buildImportDiff(existing, values);
+
+    if (months.length > 0) {
+      await connection.query(
+        `DELETE FROM \`attendance_day\` WHERE \`user_id\` IN (?) AND (${monthClause})`,
+        [userIds, ...months.map((month) => `${month}-%`)],
+      );
+    }
+    const affected = await upsertDays(connection, values);
+    await connection.commit();
+    return {
+      fileName,
+      totalRows: parsed.totalRows,
+      matchedPeople: matched.length,
+      importedDays: affected,
+      unmatched,
+      invalidRows: parsed.invalidRows,
+      months,
+      range: parsed.range,
+      diff,
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export interface AttendanceDay {
+  workDate: string;
+  punches: string[];
+  /** 手动考勤时长（小时）；null = 按打卡自动计算 */
+  manualHours: number | null;
+  /** 手动加班时长（小时）；null = 按打卡自动计算 */
+  manualOvertime: number | null;
+}
+
+/** MySQL 的 decimal 回来是字符串，统一转成数字，null 保持 null。 */
+function toHoursOrNull(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.round(num * 10) / 10 : null;
+}
+
+/** 某人某月的打卡记录：`month` 形如 2026-09。 */
+export async function listAttendanceMonth(userId: number, month: string): Promise<AttendanceDay[]> {
+  const pool = getPool();
+  const [rows] = await pool.query<
+    Array<{ work_date: string; punches: string; manual_hours: unknown; manual_overtime: unknown } & RowDataPacket>
+  >(
+    'SELECT `work_date`,`punches`,`manual_hours`,`manual_overtime` FROM `attendance_day` WHERE `user_id` = ? AND `work_date` LIKE ? ORDER BY `work_date` ASC',
+    [userId, `${month}-%`],
+  );
+  return rows.map((row) => ({
+    workDate: row.work_date,
+    punches: String(row.punches ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+    manualHours: toHoursOrNull(row.manual_hours),
+    manualOvertime: toHoursOrNull(row.manual_overtime),
+  }));
+}
+
+/** 手动时长的合法区间：一天最多 24 小时，一位小数。 */
+const MAX_MANUAL_HOURS = 24;
+
+function normalizeManualHours(value: unknown, label: string): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0 || num > MAX_MANUAL_HOURS) {
+    throw new ApiError(`${label}需要在 0 到 ${MAX_MANUAL_HOURS} 小时之间`);
+  }
+  return Math.round(num * 10) / 10;
+}
+
+/**
+ * 手动改某天的考勤时长 / 加班时长。
+ *
+ * 传 null 表示这一项回到「按打卡自动计算」。两项都传 null 时只清值，顺手把
+ * 手工补出来的空打卡行删掉 —— 这种行没有打卡内容，留着会让「本月有无数据」
+ * 的判断凭空变成 true，把整月都标成缺卡。
+ *
+ * 重新导入时这批人当月的行会被整月 DELETE 再 INSERT，手动值随之消失，
+ * 这就是「重导后按报表计算」的实现方式，不需要额外清理逻辑。
+ */
+export async function saveAttendanceManual(
+  userId: number,
+  workDate: string,
+  hours: unknown,
+  overtime: unknown,
+): Promise<{ manualHours: number | null; manualOvertime: number | null }> {
+  if (!Number.isInteger(userId) || userId <= 0) throw new ApiError('请先选择人员');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) throw new ApiError('考勤日期格式不正确');
+
+  const manualHours = normalizeManualHours(hours, '考勤时长');
+  const manualOvertime = normalizeManualHours(overtime, '加班时长');
+
+  const pool = getPool();
+  const ts = nowSeconds();
+  if (manualHours === null && manualOvertime === null) {
+    await pool.query(
+      'UPDATE `attendance_day` SET `manual_hours` = NULL, `manual_overtime` = NULL, `update_time` = ? WHERE `user_id` = ? AND `work_date` = ?',
+      [ts, userId, workDate],
+    );
+    await pool.query(
+      "DELETE FROM `attendance_day` WHERE `user_id` = ? AND `work_date` = ? AND `punches` = ''",
+      [userId, workDate],
+    );
+    return { manualHours: null, manualOvertime: null };
+  }
+
+  await pool.query(
+    "INSERT INTO `attendance_day` (`user_id`,`work_date`,`punches`,`source`,`update_time`,`manual_hours`,`manual_overtime`) VALUES (?, ?, '', 'manual', ?, ?, ?) ON DUPLICATE KEY UPDATE `manual_hours`=VALUES(`manual_hours`), `manual_overtime`=VALUES(`manual_overtime`), `update_time`=VALUES(`update_time`)",
+    [userId, workDate, ts, manualHours, manualOvertime],
+  );
+  return { manualHours, manualOvertime };
+}

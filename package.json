@@ -35,6 +35,7 @@
     "@wangeditor/editor-for-vue": "5.1.12",
     "dompurify": "^3.4.18",
     "element-plus": "^2.14.8",
+    "exceljs": "^4.4.0",
     "mysql2": "^3.24.6",
     "nuxt": "^4.6.1",
     "pinia": "^4.1.0",

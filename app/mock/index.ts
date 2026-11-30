@@ -191,6 +191,37 @@ function markSelf(users: readonly UserItem[]): UserItem[] {
   return users.map((user) => ({ ...user, self: user.id === me?.id, operable: user.id !== me?.id }));
 }
 
+/** 与后端 user-service 的规则保持一致：列表只展示脱敏值。 */
+function maskBankAccount(value: string): string {
+  if (!value) return '';
+  if (value.length <= 4) return '****';
+  return `**** **** **** ${value.slice(-4)}`;
+}
+
+function maskBankCode(value: string): string {
+  if (!value) return '';
+  if (value.length <= 4) return '****';
+  return `${'*'.repeat(Math.min(8, value.length - 4))}${value.slice(-4)}`;
+}
+
+/** 身份证：保留前 6 后 4，与后端 maskIdCard 一致。已掩码的值原样返回。 */
+function maskIdCard(value: string | undefined): string {
+  const text = (value ?? '').trim();
+  if (!text) return '';
+  if (text.includes('*') || text.length < 10) return text || '****';
+  return `${text.slice(0, 6)}********${text.slice(-4)}`;
+}
+
+/** 列表 / 筛选结果统一脱敏，完整值只从 `/api/admin/users/bank` 取。 */
+function maskBankFields(user: UserItem): UserItem {
+  return {
+    ...user,
+    bankAccount: maskBankAccount(user.bankAccount),
+    bankCode: maskBankCode(user.bankCode),
+    idCard: maskIdCard(user.idCard),
+  };
+}
+
 function sortedNotices(): NoticeItem[] {
   return [...demoState.notices].sort(
     (a, b) => b.isTop - a.isTop || b.createTime - a.createTime || b.id - a.id,
@@ -401,7 +432,10 @@ const routes: Route[] = [
       let list = markSelf(demoState.users);
       if (departmentId) {
         const scope = departmentSubtree(departmentId);
-        list = list.filter((user) => scope.has(user.departmentId));
+        // 与主项目一致：额外勾选的项目落在子树里的人也要能被筛出来。
+        list = list.filter(
+          (user) => scope.has(user.departmentId) || user.departmentIds.some((id) => scope.has(id)),
+        );
       }
       if (keyword) {
         list = list.filter((user) =>
@@ -422,7 +456,13 @@ const routes: Route[] = [
       }
 
       const { rows, page, limit } = paginate(list, num(query, 'page', 1), num(query, 'limit', 10));
-      return ok({ list: rows, total: list.length, allTotal: demoState.users.length, page, limit });
+      return ok({
+        list: rows.map(maskBankFields),
+        total: list.length,
+        allTotal: demoState.users.length,
+        page,
+        limit,
+      });
     },
   },
   {
@@ -431,17 +471,28 @@ const routes: Route[] = [
     handler: ({ body }) => {
       const id = demoState.seq.user++;
       const roleIds = bodyList(body, 'roles');
-      const departmentId = bodyNum(body, 'departmentId');
-      const department = demoState.departments.find((item) => item.id === departmentId);
+      const departmentIds = bodyList(body, 'departmentIds');
+      const departmentId = departmentIds[0] ?? bodyNum(body, 'departmentId');
+      const namesOf = (ids: number[]): string =>
+        ids
+          .map((id) => demoState.departments.find((item) => item.id === id)?.name ?? '')
+          .filter(Boolean)
+          .join('、');
       demoState.users.push({
         id,
         username: bodyStr(body, 'username') || `demo${id}`,
         departmentId,
-        departmentName: department?.name ?? '未分配',
+        departmentIds,
+        departmentName: namesOf(departmentIds) || '未分配',
         nickname: bodyStr(body, 'nickname') || `演示账号${id}`,
+        position: bodyStr(body, 'position'),
+        bankName: bodyStr(body, 'bankName'),
+        bankAccount: bodyStr(body, 'bankAccount'),
+        bankCode: bodyStr(body, 'bankCode'),
         avatar: '',
         email: bodyStr(body, 'email'),
         mobile: bodyStr(body, 'mobile'),
+        idCard: bodyStr(body, 'idCard'),
         motto: bodyStr(body, 'motto'),
         gender: bodyStr(body, 'gender') || 'unknown',
         status: bodyStr(body, 'status') || 'enable',
@@ -468,18 +519,29 @@ const routes: Route[] = [
       const id = bodyNum(body, 'id');
       const user = demoState.users.find((item) => item.id === id);
       if (!user) return fail('账号不存在');
-      const departmentId = bodyNum(body, 'departmentId');
+      const departmentIds = bodyList(body, 'departmentIds');
+      const departmentId = departmentIds[0] ?? bodyNum(body, 'departmentId');
       const roleIds = bodyList(body, 'roles');
       user.username = bodyStr(body, 'username') || user.username;
       user.nickname = bodyStr(body, 'nickname') || user.nickname;
+      user.position = bodyStr(body, 'position');
+      // 与真实后端一致：没传 = 保留原值，传空串才清空。
+      if (body && 'bankName' in body) user.bankName = bodyStr(body, 'bankName');
+      if (body && 'bankAccount' in body) user.bankAccount = bodyStr(body, 'bankAccount');
+      if (body && 'bankCode' in body) user.bankCode = bodyStr(body, 'bankCode');
+      if (body && 'idCard' in body) user.idCard = bodyStr(body, 'idCard');
       user.email = bodyStr(body, 'email');
       user.mobile = bodyStr(body, 'mobile');
       user.motto = bodyStr(body, 'motto');
       user.gender = bodyStr(body, 'gender') || user.gender;
       user.status = bodyStr(body, 'status') || user.status;
       user.departmentId = departmentId;
+      user.departmentIds = departmentIds;
       user.departmentName =
-        demoState.departments.find((item) => item.id === departmentId)?.name ?? '未分配';
+        departmentIds
+          .map((id) => demoState.departments.find((item) => item.id === id)?.name ?? '')
+          .filter(Boolean)
+          .join('、') || '未分配';
       if (roleIds.length > 0) {
         user.roles = roleIds.map((roleId) => ({
           id: roleId,
@@ -489,6 +551,21 @@ const routes: Route[] = [
       }
       refreshRoleCounts();
       return ok({ id });
+    },
+  },
+  {
+    // 列表只给脱敏值，完整银行信息按需单条取（真实后端会写操作日志）。
+    method: 'POST',
+    path: '/api/admin/users/bank',
+    handler: ({ body }) => {
+      const user = demoState.users.find((item) => item.id === bodyNum(body, 'id'));
+      if (!user) return fail('账号不存在');
+      return ok({
+        bankName: user.bankName,
+        bankAccount: user.bankAccount,
+        bankCode: user.bankCode,
+        idCard: user.idCard ?? '',
+      });
     },
   },
   {
@@ -729,7 +806,7 @@ const routes: Route[] = [
       const dept: DepartmentItem = {
         id,
         pid: bodyNum(body, 'pid'),
-        name: bodyStr(body, 'name') || `新部门${id}`,
+        name: bodyStr(body, 'name') || `新项目${id}`,
         leader: bodyStr(body, 'leader'),
         phone: bodyStr(body, 'phone'),
         weigh: bodyNum(body, 'weigh'),
@@ -748,7 +825,7 @@ const routes: Route[] = [
     handler: ({ body }) => {
       const id = bodyNum(body, 'id');
       const dept = demoState.departments.find((item) => item.id === id);
-      if (!dept) return fail('部门不存在');
+      if (!dept) return fail('项目不存在');
       dept.pid = bodyNum(body, 'pid');
       dept.name = bodyStr(body, 'name') || dept.name;
       dept.leader = bodyStr(body, 'leader');
@@ -764,7 +841,7 @@ const routes: Route[] = [
     path: '/api/admin/departments/del',
     handler: ({ body }) => {
       const id = bodyNum(body, 'id');
-      if (!deleteById(demoState.departments, id)) return fail('部门不存在');
+      if (!deleteById(demoState.departments, id)) return fail('项目不存在');
       return ok({ id });
     },
   },
@@ -1144,7 +1221,9 @@ function refreshRoleCounts(): void {
 
 function refreshDepartmentCounts(): void {
   for (const dept of demoState.departments) {
-    dept.userCount = demoState.users.filter((user) => user.departmentId === dept.id).length;
+    dept.userCount = demoState.users.filter(
+      (user) => user.departmentId === dept.id || user.departmentIds.includes(dept.id),
+    ).length;
   }
 }
 

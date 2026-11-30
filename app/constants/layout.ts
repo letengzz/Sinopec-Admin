@@ -99,6 +99,8 @@ export const MENU_LIST: readonly NomiMenuItem[] = [
         icon: 'file',
         activePath: '/admin/orders',
       },
+      { path: '/admin/attendance', title: 'layout.menu.attendance', icon: 'clock' },
+      { path: '/admin/salary', title: 'layout.menu.salary', icon: 'wallet' },
     ],
   },
   {
