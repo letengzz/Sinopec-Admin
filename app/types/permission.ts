@@ -98,6 +98,8 @@ export interface RoleItem {
   status: number;
   memberCount: number;
   assignable: boolean;
+  /** 能否分配给账号：比 assignable 宽一档，最小角色（普通用户）始终可以分配 */
+  userAssignable: boolean;
   createTime: number;
   updateTime: number;
 }

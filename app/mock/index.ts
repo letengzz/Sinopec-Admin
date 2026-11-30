@@ -657,6 +657,7 @@ const routes: Route[] = [
         status: bodyNum(body, 'status') || 1,
         memberCount: 0,
         assignable: true,
+        userAssignable: true,
         createTime: now(),
         updateTime: now(),
       };

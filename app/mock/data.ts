@@ -261,6 +261,7 @@ export function buildRoles(users: readonly UserItem[]): RoleItem[] {
       status: 1,
       memberCount: users.filter((user) => user.roles.some((item) => item.id === role.id)).length,
       assignable: !isSuper,
+      userAssignable: true,
       createTime: ago(120),
       updateTime: ago(20),
     };

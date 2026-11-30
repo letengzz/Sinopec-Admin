@@ -24,7 +24,7 @@ import {
   userScopeCondition,
   type DepartmentScope,
 } from './department-scope';
-import { canOperateRole, listRoleRows } from './role-service';
+import { canAssignRole, listRoleRows } from './role-service';
 import { hashPassword, PASSWORD_MIN_LENGTH } from './password';
 import { parseRules, ruleIdsToNumbers, type AdminContext } from './rbac';
 import { nowSeconds, TOKEN_TYPE_ADMIN, TOKEN_TYPE_ADMIN_REFRESH } from './token';
@@ -852,7 +852,7 @@ async function resolveRoles(context: AdminContext, input: UserPayload): Promise<
     const role = byId.get(id);
     if (!role) throw new ApiError(`角色不存在：${id}`);
     if (role.status !== 1) throw new ApiError(`角色已停用：${role.name}`);
-    if (!canOperateRole(context, role)) {
+    if (!canAssignRole(context, role)) {
       throw new ApiError(`不能分配角色「${role.name}」：它的权限超出你的范围`);
     }
   }

@@ -23,7 +23,7 @@ import { pinyin } from 'pinyin-pro';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
 import { isDepartmentVisible, resolveDepartmentScope } from './department-scope';
-import { canOperateRole, listRoleRows } from './role-service';
+import { canAssignRole, listRoleRows } from './role-service';
 import { hashPassword, STRONG_PASSWORD_MIN_LENGTH } from './password';
 import {
   ID_CARD_PATTERN,
@@ -803,7 +803,9 @@ export async function prepareUserImport(
     if (existingId === 0) {
       if (!memberRole) errors.push('系统里找不到「普通用户」角色，请联系管理员');
       else if (Number(memberRole.status) !== 1) errors.push('「普通用户」角色已停用，请先启用后再导入');
-      else if (!canOperateRole(context, memberRole)) errors.push('没有分配「普通用户」角色的权限');
+      // 这里判的是「能不能把角色挂到人身上」，不是「能不能管这个角色」：
+      // 最小角色是下界，部门管理员缺个仪表盘节点也该能开号（见 canAssignRole）。
+      else if (!canAssignRole(context, memberRole)) errors.push('没有分配「普通用户」角色的权限');
       else roleId = Number(memberRole.id);
     }
 

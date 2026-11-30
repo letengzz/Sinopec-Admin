@@ -14,7 +14,7 @@ import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
 import type { AdminContext } from './rbac';
-import { assertRoleOperable, getRoleRow } from './role-service';
+import { assertRoleAssignable, getRoleRow } from './role-service';
 import {
   assertBatchOperable,
   countSupers,
@@ -71,7 +71,9 @@ export async function changeRoleUsers(
   const userIds = normalizeUserIds(rawUserIds);
 
   const role = await getRoleRow(roleId);
-  assertRoleOperable(context, role);
+  // 这里是「加减成员」，属于分配动作，用可分配口径：最小角色（普通用户）
+  // 即使比操作人少几个展示节点也必须能动，否则部门管理员连自己人都进不来。
+  assertRoleAssignable(context, role);
   const targets = await assertBatchOperable(context, userIds);
 
   const pool = getPool();

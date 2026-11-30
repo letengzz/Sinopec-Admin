@@ -31,6 +31,13 @@ export interface RoleListItem {
   memberCount: number;
   /** 当前账号能否编辑/删除它 —— 前端据此隐藏按钮，服务端仍会再校验一次 */
   assignable: boolean;
+  /**
+   * 当前账号能否把它分配给账号（新建/编辑账号的角色下拉）。
+   *
+   * 与 `assignable` 差一个最小角色：`assignable` 管的是「改/删角色」，
+   * 要求规则严格包含于自己；分配只要求「不高于自己」，最小角色例外。
+   */
+  userAssignable: boolean;
   createTime: number;
   updateTime: number;
 }
@@ -105,6 +112,56 @@ export function assertRoleOperable(
   }
 }
 
+/**
+ * 最小角色（「普通用户」）的识别：新库看编码，老库退回名字。
+ *
+ * 编码是稳定标识；但升级上来的库可能还没有 `code` 列填充，
+ * 所以名字也要认 —— 认不出来就等于「最小角色不可分配」，新账号一个都开不出来。
+ */
+export function isFloorRole(role: Pick<RoleDbRow, 'code' | 'name'>): boolean {
+  const code = String(role.code ?? '')
+    .trim()
+    .toLowerCase();
+  if (code === 'member' || code === 'guest') return true;
+  const name = String(role.name ?? '').trim();
+  return name === '普通用户' || name === '只读访客';
+}
+
+/**
+ * 我能不能把这个角色**分配给账号**（新建、编辑、导入）。
+ *
+ * 和 `canOperateRole` 的区别：那里是「管理这个角色」，要求规则集合严格包含于我的；
+ * 这里是「把角色挂到人身上」，最小角色例外。
+ *
+ * 为什么要例外：最小角色是权限格的下界，它是每个账号登录后都绕不开的基线
+ * （仪表盘 + 个人中心）。部门管理员常常没有「仪表盘」这个展示节点，
+ * 严格子集校验就会让他在导入/新建账号时一条都过不去 —— 而他要分配的角色
+ * 恰恰比自己还低。拒绝分配比「分配了基线节点」危害更大：
+ * 前者让整个部门开不了号，后者只是新人能看到本该人人可见的首页。
+ *
+ * 例外只给下界，不扩散：`'*'` 超管角色、以及任何一条超出自己范围的普通角色，
+ * 仍然拒绝。
+ */
+export function canAssignRole(
+  context: AdminContext,
+  role: Pick<RoleDbRow, 'rules'> & Pick<RoleDbRow, 'code' | 'name'>,
+): boolean {
+  if (context.isSuper) return true;
+  if (parseRules(role.rules).includes('*')) return false;
+  if (isFloorRole(role)) return true;
+  return canOperateRole(context, role);
+}
+
+export function assertRoleAssignable(
+  context: AdminContext,
+  role: RoleDbRow | undefined,
+): asserts role {
+  if (!role) throw new ApiError('角色不存在');
+  if (!canAssignRole(context, role)) {
+    throw new ApiError('没有权限分配该角色：它拥有超出你权限范围的节点');
+  }
+}
+
 export async function listRoles(context: AdminContext): Promise<RoleListItem[]> {
   const scope = await resolveDepartmentScope(context);
   const [rows, counts] = await Promise.all([listRoleRows(), getRoleMemberCounts(scope)]);
@@ -120,6 +177,7 @@ export async function listRoles(context: AdminContext): Promise<RoleListItem[]> 
       status: row.status,
       memberCount: counts.get(row.id) ?? 0,
       assignable: canOperateRole(context, row),
+      userAssignable: canAssignRole(context, row),
       createTime: row.create_time,
       updateTime: row.update_time,
     };
@@ -132,7 +190,7 @@ export async function listAssignableRoles(
 ): Promise<Array<{ id: number; name: string; pid: number }>> {
   const rows = await listRoleRows();
   return rows
-    .filter((row) => row.status === 1 && canOperateRole(context, row))
+    .filter((row) => row.status === 1 && canAssignRole(context, row))
     .map((row) => ({ id: row.id, name: row.name, pid: row.pid }));
 }
 

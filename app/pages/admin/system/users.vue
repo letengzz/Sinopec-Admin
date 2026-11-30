@@ -417,7 +417,7 @@ async function ensureRoleOptions(): Promise<void> {
   try {
     const result = await fetchRoles();
     roleOptions.value = result.list
-      .filter((role) => role.assignable && role.status === 1)
+      .filter((role) => role.userAssignable && role.status === 1)
       .map((role) => ({ id: role.id, name: role.name }));
   } catch {
     roleOptions.value = [];

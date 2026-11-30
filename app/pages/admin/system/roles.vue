@@ -128,7 +128,7 @@ const canEditSelected = computed(
 );
 /** 成员管理与权限树不同：超管角色也能加减人（不能停用它，但可以让别人成为超管）。 */
 const canManageMembers = computed(
-  () => !!selected.value && auth('edit') && selected.value.assignable,
+  () => !!selected.value && auth('edit') && selected.value.userAssignable,
 );
 /** 超管角色只剩一个成员时，连「取消分配」都不给点：后端也有同一条硬校验。 */
 const superRoleAtMinMember = computed(
