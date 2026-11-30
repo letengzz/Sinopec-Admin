@@ -970,48 +970,54 @@ watch(selectedProject, () => {
 
 <template>
   <div>
-    <div class="nomi-page-toolbar nomi-page-toolbar--end">
-      <label class="attendance-filter">
-        <span>{{ t('layout.attendance.project') }}</span>
-        <ElSelect
-          v-model="selectedProject"
-          class="attendance-project-select"
-          :loading="projectLoading"
-          :placeholder="t('layout.attendance.projectEmpty')"
-        >
-          <ElOption
-            v-for="project in topProjects"
-            :key="project.id"
-            :label="project.name"
-            :value="project.id"
-          />
-        </ElSelect>
-      </label>
-      <label class="attendance-filter">
-        <span>{{ t('layout.attendance.person') }}</span>
-        <ElSelect
-          v-model="selectedPerson"
-          class="attendance-person-select"
-          :loading="projectLoading"
-          :placeholder="t('layout.attendance.personEmpty')"
-        >
-          <ElOption
-            v-for="person in projectMembers"
-            :key="person.id"
-            :label="person.nickname"
-            :value="person.id"
-          />
-        </ElSelect>
-      </label>
-      <button type="button" class="nomi-btn" @click="openImport">
-        <NomiIcon name="upload" :size="15" />{{ t('layout.attendance.import.button') }}
-      </button>
-      <button type="button" class="nomi-btn nomi-btn--primary" @click="openExport">
-        <NomiIcon name="external" :size="15" />{{ t('layout.attendance.export') }}
-      </button>
-      <button type="button" class="nomi-btn" @click="openSettings">
-        <NomiIcon name="settings" :size="15" />{{ t('layout.attendance.settings.button') }}
-      </button>
+    <!-- 工具条分两组：筛选项（项目 / 人员）与操作（导入 / 导出 / 设置）。
+         宽屏仍是一整行；手机上两组各占一行，组内元素等分宽度。 -->
+    <div class="nomi-page-toolbar nomi-page-toolbar--end attendance-toolbar">
+      <div class="attendance-filters">
+        <label class="attendance-filter">
+          <span>{{ t('layout.attendance.project') }}</span>
+          <ElSelect
+            v-model="selectedProject"
+            class="attendance-project-select"
+            :loading="projectLoading"
+            :placeholder="t('layout.attendance.projectEmpty')"
+          >
+            <ElOption
+              v-for="project in topProjects"
+              :key="project.id"
+              :label="project.name"
+              :value="project.id"
+            />
+          </ElSelect>
+        </label>
+        <label class="attendance-filter">
+          <span>{{ t('layout.attendance.person') }}</span>
+          <ElSelect
+            v-model="selectedPerson"
+            class="attendance-person-select"
+            :loading="projectLoading"
+            :placeholder="t('layout.attendance.personEmpty')"
+          >
+            <ElOption
+              v-for="person in projectMembers"
+              :key="person.id"
+              :label="person.nickname"
+              :value="person.id"
+            />
+          </ElSelect>
+        </label>
+      </div>
+      <div class="attendance-actions">
+        <button type="button" class="nomi-btn" @click="openImport">
+          <NomiIcon name="upload" :size="15" />{{ t('layout.attendance.import.button') }}
+        </button>
+        <button type="button" class="nomi-btn nomi-btn--primary" @click="openExport">
+          <NomiIcon name="external" :size="15" />{{ t('layout.attendance.export') }}
+        </button>
+        <button type="button" class="nomi-btn" @click="openSettings">
+          <NomiIcon name="settings" :size="15" />{{ t('layout.attendance.settings.button') }}
+        </button>
+      </div>
     </div>
 
     <div class="nomi-grid nomi-grid--4">
@@ -1025,7 +1031,7 @@ watch(selectedProject, () => {
     </div>
 
     <section class="page-content attendance-content" :class="{ 'is-loading': monthLoading }">
-      <div class="nomi-panel-head">
+      <div class="nomi-panel-head attendance-panel-head">
         <h2>{{ t('layout.menu.attendance') }}</h2>
         <div class="attendance-month-nav">
           <button type="button" class="nomi-btn attendance-nav-btn" @click="shiftMonth(-1)">
@@ -1257,10 +1263,13 @@ watch(selectedProject, () => {
           />
           <span class="time-spacer" aria-hidden="true" />
           <span class="time-number">
+            <!-- 表头在窄屏会整行隐藏，迟到/早退改用行内小字标签，否则两排数字分不清谁是谁。 -->
+            <em class="time-number-label">{{ t('layout.attendance.filters.late') }}</em>
             <ElInputNumber v-model="rule.late" :min="0" :max="240" controls-position="right" />
             <span class="time-unit">{{ t('layout.attendance.settings.minute') }}</span>
           </span>
           <span class="time-number">
+            <em class="time-number-label">{{ t('layout.attendance.filters.early') }}</em>
             <ElInputNumber v-model="rule.early" :min="0" :max="240" controls-position="right" />
             <span class="time-unit">{{ t('layout.attendance.settings.minute') }}</span>
           </span>
@@ -1710,6 +1719,15 @@ watch(selectedProject, () => {
 
 .attendance-content.is-loading {
   opacity: 0.6;
+}
+
+/* 工具条里的两组：宽屏并排在同一行，窄屏各占一行（见文末 640px 断点）。 */
+.attendance-filters,
+.attendance-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .attendance-filter {
@@ -2177,6 +2195,11 @@ watch(selectedProject, () => {
   width: 100%;
 }
 
+/* 宽屏有表头，行内标签不重复显示。 */
+.time-number-label {
+  display: none;
+}
+
 .time-unit {
   color: var(--fg-muted);
   font-size: 12px;
@@ -2628,6 +2651,75 @@ watch(selectedProject, () => {
   }
 }
 
+/* 手机上抽屉只有屏宽九成，600px 里排五列的排法会把两个数字框压成十几像素，
+   输进去的数字直接看不见。这里退回「标签 + 控件」两列：时间一行，迟到、早退各一行。 */
+@media (max-width: 640px) {
+  .time-rule-head {
+    display: none;
+  }
+
+  .time-rule-row {
+    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-areas:
+      'label time'
+      '. late'
+      '. early';
+    row-gap: 8px;
+  }
+
+  .time-rule-label {
+    grid-area: label;
+  }
+
+  .time-picker {
+    grid-area: time;
+  }
+
+  .time-spacer {
+    display: none;
+  }
+
+  /* 竖排之后不再需要列分隔线，间距交给行距。 */
+  .time-rule-row > :nth-child(4) {
+    grid-area: late;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .time-rule-row > :nth-child(5) {
+    grid-area: early;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .time-rule-row + .time-rule-row {
+    margin-top: 0;
+    padding-top: 10px;
+    border-top: 1px dashed var(--nomi-border);
+  }
+
+  /* 英文标签（Afternoon start）比中文长，极窄屏允许「分钟」折到下一行，不至于顶出格子。 */
+  .time-number {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .time-number-label {
+    display: inline;
+    flex: 0 0 auto;
+    color: var(--fg-muted);
+    font-size: 12px;
+    font-style: normal;
+  }
+
+  /* 固定宽度而不是 100%：数字框留够位数，旁边的「分钟」也不会被挤走。
+     120px 是按 320px 窄屏反推的：标签列 52 + 间距 12 + 24+6+120+6+24 = 244，还留有余量。 */
+  .time-number :deep(.el-input-number) {
+    flex: 0 0 auto;
+    width: 120px;
+  }
+}
+
 @media (max-width: 900px) {
   .attendance-day {
     min-height: 76px;
@@ -2635,23 +2727,101 @@ watch(selectedProject, () => {
   }
 }
 
+/* 工具条拆成两行：项目 / 人员一行，导入 / 导出 / 设置一行。
+   两组各占满一行，行内元素均分宽度，避免按钮被挤成两行或下拉只剩几十像素。
+   断点跟 800px 的移动端一致：再窄下去五个控件一行放不下，会拆得乱七八糟。 */
+@media (max-width: 800px) {
+  .attendance-toolbar {
+    gap: 10px;
+  }
+
+  .attendance-filters,
+  .attendance-actions {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .attendance-filter {
+    flex: 1 1 0;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .attendance-project-select,
+  .attendance-person-select {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+
+  .attendance-actions > .nomi-btn {
+    flex: 1 1 0;
+    padding: 0 8px;
+    justify-content: center;
+  }
+}
+
 @media (max-width: 640px) {
+  /* 月份切换条：手机上标题单独一行，导航占满整行，月份居中、「今天」靠右。 */
+  .attendance-panel-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .attendance-month-nav {
+    gap: 6px;
+  }
+
+  .attendance-month-nav strong {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* 工时汇总在标签后面挤不下，单独占一行。 */
+  .attendance-hours-total {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
   .attendance-weekdays,
   .attendance-grid {
     gap: 3px;
   }
 
+  /* 一格只剩三十来像素可用：居中排版比左对齐更好读，打卡时间那行直接收起
+     （点格子进详情看完整时间），留下日期、状态、工时三样。 */
   .attendance-day {
-    min-height: 66px;
-    padding: 4px;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 3px;
+    text-align: center;
+  }
+
+  .attendance-day-num {
+    font-size: 11px;
   }
 
   .attendance-day .nomi-tag {
-    padding: 1px 5px;
+    align-self: center;
+    padding: 1px 3px;
     font-size: 10px;
   }
 
   .attendance-day-time {
+    display: none;
+  }
+
+  /* 正常工时和加班各占一行，四十像素宽塞不下「8.0h +1.5h」。 */
+  .attendance-day-hours {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
+    font-size: 10px;
+  }
+
+  .attendance-day-rest {
     font-size: 10px;
   }
 }
