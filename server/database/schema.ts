@@ -72,6 +72,8 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     \`department_id\` int unsigned NOT NULL DEFAULT 0 COMMENT '所属部门 department.id，0 = 未分配',
     \`nickname\` varchar(50) NOT NULL DEFAULT '' COMMENT '显示名',
     \`position\` varchar(50) NOT NULL DEFAULT '' COMMENT '职位',
+    \`attendance_salary\` decimal(12,2) DEFAULT NULL COMMENT '考勤工资（元），NULL = 未填写',
+    \`actual_salary\` decimal(12,2) DEFAULT NULL COMMENT '实际工资（元），NULL = 未填写',
     \`bank_name\` varchar(255) NOT NULL DEFAULT '' COMMENT '开户行名称（AES-256-GCM 密文）',
     \`bank_account\` varchar(255) NOT NULL DEFAULT '' COMMENT '工资银行账号（AES-256-GCM 密文）',
     \`bank_code\` varchar(255) NOT NULL DEFAULT '' COMMENT '银行行号（AES-256-GCM 密文）',

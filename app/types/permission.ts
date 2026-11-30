@@ -151,6 +151,10 @@ export interface UserItem {
   nickname: string;
   /** 职位，未填 = 空串 */
   position: string;
+  /** 考勤工资（元），未填 = null（与 0 元区分） */
+  attendanceSalary: number | null;
+  /** 实际工资（元），未填 = null */
+  actualSalary: number | null;
   /** 开户行名称（明文展示，用于辨认工资卡）/ 工资银行账号、银行行号（**只返回脱敏值**），未填 = 空串 */
   bankName: string;
   bankAccount: string;
@@ -217,6 +221,9 @@ export interface UserImportPreviewRow {
   /** 身份证号，服务端已脱敏 */
   idCard: string;
   position: string;
+  /** 考勤工资 / 实际工资（元），null = 表格里留空（这次不改） */
+  attendanceSalary: number | null;
+  actualSalary: number | null;
   bankName: string;
   bankAccount: string;
   bankCode: string;

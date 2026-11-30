@@ -132,6 +132,14 @@ function bodyList(body: Body, key: string): number[] {
   return value.map((item) => Number(item)).filter((item) => Number.isFinite(item));
 }
 
+/** 金额：空 / 没传 = 未填写（null）；0 元是有效值，不能和「没填」混成同一个。 */
+function salaryOf(body: Body, key: string): number | null {
+  const value = body[key];
+  if (value === null || value === undefined || value === '') return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount : null;
+}
+
 function paginate<T>(list: readonly T[], page: number, limit: number): { rows: T[]; page: number; limit: number } {
   const safeLimit = Math.min(Math.max(limit, 1), 100);
   const start = (page - 1) * safeLimit;
@@ -486,6 +494,8 @@ const routes: Route[] = [
         departmentName: namesOf(departmentIds) || '未分配',
         nickname: bodyStr(body, 'nickname') || `演示账号${id}`,
         position: bodyStr(body, 'position'),
+        attendanceSalary: salaryOf(body, 'attendanceSalary'),
+        actualSalary: salaryOf(body, 'actualSalary'),
         bankName: bodyStr(body, 'bankName'),
         bankAccount: bodyStr(body, 'bankAccount'),
         bankCode: bodyStr(body, 'bankCode'),
@@ -525,6 +535,13 @@ const routes: Route[] = [
       user.username = bodyStr(body, 'username') || user.username;
       user.nickname = bodyStr(body, 'nickname') || user.nickname;
       user.position = bodyStr(body, 'position');
+      // 与真实后端一致：没传 = 保留原值，显式传 null / 空串才清空。
+      if (body && 'attendanceSalary' in body) {
+        user.attendanceSalary = salaryOf(body, 'attendanceSalary');
+      }
+      if (body && 'actualSalary' in body) {
+        user.actualSalary = salaryOf(body, 'actualSalary');
+      }
       // 与真实后端一致：没传 = 保留原值，传空串才清空。
       if (body && 'bankName' in body) user.bankName = bodyStr(body, 'bankName');
       if (body && 'bankAccount' in body) user.bankAccount = bodyStr(body, 'bankAccount');

@@ -150,6 +150,12 @@ export interface UserPayload {
   /** 职位，可为空，最多 50 个字符 */
   position: string;
   /**
+   * 考勤工资 / 实际工资（元）。
+   * 省略 = 不修改（局部编辑用），传 null = 清空；最多两位小数。
+   */
+  attendanceSalary?: number | null;
+  actualSalary?: number | null;
+  /**
    * 开户行名称 / 工资银行账号 / 银行行号。
    * 省略 = 不修改（局部编辑用），传空串 = 清空；完整值只由「查看完整」接口返回。
    */

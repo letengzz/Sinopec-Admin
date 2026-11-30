@@ -597,6 +597,31 @@ async function addUserBankFields(pool: Pool): Promise<void> {
 }
 
 /**
+ * 人员管理新增工资字段：考勤工资、实际工资。
+ *
+ * 两列都可为空，用 NULL 表示「没填过」而不是 0 —— 导出时才能如实留空，
+ * 不会把「还没定薪」的人写成 0 元。
+ */
+async function addUserSalaryFields(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'user'))) return;
+  const columns: Array<[string, string]> = [
+    [
+      'attendance_salary',
+      "ADD COLUMN `attendance_salary` decimal(12,2) DEFAULT NULL COMMENT '考勤工资（元），NULL = 未填写' AFTER `position`",
+    ],
+    [
+      'actual_salary',
+      "ADD COLUMN `actual_salary` decimal(12,2) DEFAULT NULL COMMENT '实际工资（元），NULL = 未填写' AFTER `attendance_salary`",
+    ],
+  ];
+  for (const [name, definition] of columns) {
+    if (!(await hasColumn(pool, 'user', name))) {
+      await pool.query('ALTER TABLE `user` ' + definition);
+    }
+  }
+}
+
+/**
  * 涉密列加宽到 255。
  *
  * `enc:v1:` + base64(iv 12B + tag 16B + 密文) 会占掉明文的 2 倍左右：
@@ -1410,6 +1435,9 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-11-29-sync-attendance-order-entries', run: syncLanguageSeedEntries },
   // 人员顺序改为按月各存一份：补月份下拉的文案，并把 orderHint 更新成新说法。
   { name: '2026-11-29-sync-attendance-order-month-entries', run: syncAttendanceOrderMonthEntries },
+  // 人员管理新增「考勤工资 / 实际工资」：先加列（可空），再同步列表、表单、导入导出的文案。
+  { name: '2026-11-30-add-user-salary-fields', run: addUserSalaryFields },
+  { name: '2026-11-30-sync-user-salary-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

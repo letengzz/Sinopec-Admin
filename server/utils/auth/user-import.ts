@@ -31,6 +31,7 @@ import {
   maskBankAccount,
   maskBankCode,
   maskIdCard,
+  MAX_SALARY,
   SECRET_FIELDS,
   type Gender,
   type UserExportRow,
@@ -147,6 +148,8 @@ export const IMPORT_FIELDS = [
   'nickname',
   'idCard',
   'position',
+  'attendanceSalary',
+  'actualSalary',
   'bankName',
   'bankAccount',
   'bankCode',
@@ -164,6 +167,8 @@ const COLUMN_TITLES: Record<ImportField, string> = {
   nickname: '姓名',
   idCard: '身份证号',
   position: '职位',
+  attendanceSalary: '考勤工资',
+  actualSalary: '实际工资',
   bankName: '开户行名称',
   bankAccount: '工资银行账号',
   bankCode: '银行行号',
@@ -182,6 +187,16 @@ const HEADER_ALIASES: Record<ImportField, readonly string[]> = {
   nickname: ['姓名', '昵称', '名称', 'nickname', 'name'],
   idCard: ['身份证号', '身份证', '身份证号码', '证件号', '证件号码', 'idcard', 'id card', 'id number'],
   position: ['职位', '岗位', '职务', 'position', 'job title', 'jobtitle', 'job', 'title'],
+  // 「工资」这两个字本身太泛（有人会写「工资卡」），所以只认带限定词的表头。
+  attendanceSalary: [
+    '考勤工资',
+    '考勤薪资',
+    '考勤应发',
+    '考勤工资(元)',
+    'attendance salary',
+    'attendancesalary',
+  ],
+  actualSalary: ['实际工资', '实发工资', '实发薪资', '实际薪资', 'actual salary', 'actualsalary'],
   // 「行号」只在银行列认；表格行号是只读导出列，不会被解析。
   bankName: ['开户行名称', '开户行', '开户银行', '银行名称', 'bank name', 'bankname', 'bank'],
   bankAccount: [
@@ -312,6 +327,9 @@ export interface ImportPreviewRow {
   /** 身份证号：列表与预览一律只给脱敏值 */
   idCard: string;
   position: string;
+  /** 考勤工资 / 实际工资（元），null = 表格里留空 */
+  attendanceSalary: number | null;
+  actualSalary: number | null;
   bankName: string;
   bankAccount: string;
   bankCode: string;
@@ -353,6 +371,9 @@ export interface PreparedImportRow {
   nickname: string;
   idCard: string;
   position: string;
+  /** 考勤工资 / 实际工资（元），null = 表格里留空 */
+  attendanceSalary: number | null;
+  actualSalary: number | null;
   bankName: string;
   bankAccount: string;
   bankCode: string;
@@ -521,6 +542,22 @@ function parseGender(text: string): Gender | null {
   if (['女', 'female', 'f', '2'].includes(value)) return 'female';
   if (['保密', '未知', 'unknown', '0', '-'].includes(value)) return 'unknown';
   return null;
+}
+
+/**
+ * 表格里的金额。
+ *
+ * 认 `8500`、`8500.5`、`8,500.00`、`¥8500`、`￥8,500` 这几种写法，空 = 没填。
+ * 返回 `null` = 留空、数字 = 有效、`undefined` = 格式不对（由调用方报错）。
+ * 不在这里做四舍五入：小数超过两位一律当格式错误，静默改数比报错更糟。
+ */
+export function parseImportSalary(text: string): number | null | undefined {
+  const raw = text.replace(/[¥￥,，\s]/g, '');
+  if (!raw) return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(raw)) return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value > MAX_SALARY) return undefined;
+  return value;
 }
 
 interface UserLookupRow extends RowDataPacket {
@@ -697,6 +734,16 @@ export async function prepareUserImport(
     const position = cells.position.slice(0, 50);
     if (cells.position.length > 50) errors.push('职位不能超过 50 个字符');
 
+    // 工资列：空 = 这次不改（与银行字段一致），填了才覆盖。
+    const attendanceSalary = parseImportSalary(cells.attendanceSalary);
+    if (attendanceSalary === undefined) {
+      errors.push('考勤工资格式不正确（可填 8500、8500.5、8,500.00，最多两位小数）');
+    }
+    const actualSalary = parseImportSalary(cells.actualSalary);
+    if (actualSalary === undefined) {
+      errors.push('实际工资格式不正确（可填 8500、8500.5、8,500.00，最多两位小数）');
+    }
+
     // 身份证号：钉钉考勤按「姓名 + 身份证号」认人，这一列填错整批人都打不上卡。
     const idCard = cells.idCard.trim().toUpperCase();
     if (idCard && !ID_CARD_PATTERN.test(idCard)) errors.push('身份证号格式不正确（18 位）');
@@ -775,6 +822,8 @@ export async function prepareUserImport(
       nickname,
       idCard,
       position,
+      attendanceSalary: attendanceSalary ?? null,
+      actualSalary: actualSalary ?? null,
       bankName,
       bankAccount,
       bankCode,
@@ -830,6 +879,8 @@ function toPreview(rows: readonly PreparedImportRow[]): ImportPreview {
       // 预览也会被人截图 / 投屏：身份证号同样只给脱敏值。
       idCard: maskIdCard(row.idCard),
       position: row.position,
+      attendanceSalary: row.attendanceSalary,
+      actualSalary: row.actualSalary,
       bankName: row.bankName,
       // 预览也会被人截图 / 投屏：账号与行号脱敏后再回前端。
       bankAccount: maskBankAccount(row.bankAccount),
@@ -1021,12 +1072,14 @@ async function createImportedUser(
   const [result] = await connection.query<ResultSetHeader>(
     // 新建账号一律启用，并且**必须首次登录改密**：
     // 统一初始口令是全批共享的「公开秘密」，不改掉就等于没有密码。
-    'INSERT INTO `user` (`username`,`department_id`,`nickname`,`position`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`must_change_password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO `user` (`username`,`department_id`,`nickname`,`position`,`attendance_salary`,`actual_salary`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`must_change_password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     [
       row.username,
       row.departmentId,
       row.nickname || row.username,
       row.position,
+      row.attendanceSalary,
+      row.actualSalary,
       // 导入和单条新增走同一套加密：涉密资料不存在「批量进来就明文」的口子。
       encryptSecret(row.bankName, SECRET_FIELDS.bankName),
       encryptSecret(row.bankAccount, SECRET_FIELDS.bankAccount),
@@ -1067,6 +1120,16 @@ async function updateImportedUser(
     row.gender,
   ];
   let sql = 'UPDATE `user` SET `department_id`=?,`nickname`=?,`position`=?,`email`=?,`mobile`=?,`gender`=?';
+
+  // 工资列同理：整列留空说明这次不想动工资，不能顺手把已定的数抹成 NULL。
+  if (row.attendanceSalary !== null) {
+    sql += ',`attendance_salary`=?';
+    params.push(row.attendanceSalary);
+  }
+  if (row.actualSalary !== null) {
+    sql += ',`actual_salary`=?';
+    params.push(row.actualSalary);
+  }
 
   // 导入表的银行列可能整列为空：此时保留库里已有资料，
   // 不能因为「这次只想补个手机号」就把工资卡信息清空。
@@ -1119,6 +1182,8 @@ export function buildUserImportTemplate(): Buffer {
     '张三',
     '110101199003071234',
     '工程师',
+    8500,
+    8200,
     '中国工商银行XX支行',
     '6222021234567890123',
     '102100099996',
@@ -1134,6 +1199,8 @@ export function buildUserImportTemplate(): Buffer {
     { wch: 14 },
     { wch: 22 },
     { wch: 14 },
+    { wch: 12 },
+    { wch: 12 },
     { wch: 24 },
     { wch: 24 },
     { wch: 18 },
@@ -1149,6 +1216,8 @@ export function buildUserImportTemplate(): Buffer {
     ['姓名', '选填', '留空时与账号相同，最多 50 个字符；钉钉考勤按「姓名 + 身份证号」匹配，建议填真名'],
     ['身份证号', '选填', '18 位，最后一位可为 X；填了才能被钉钉考勤导入匹配到。系统内加密存储，界面只显示脱敏值'],
     ['职位', '选填', '最多 50 个字符，如 工程师 / 项目经理'],
+    ['考勤工资', '选填', '按考勤核算的工资金额（元），最多两位小数；可填 8500 / 8500.5 / 8,500.00。留空表示这次不改，不会清掉已有金额'],
+    ['实际工资', '选填', '实际发放的工资金额（元），规则同考勤工资'],
     ['开户行名称', '选填', '最多 100 个字符，填工资卡的开户支行全称'],
     ['工资银行账号', '选填', '最多 50 个字符，填银行卡号，导入时按文本原样保存'],
     ['银行行号', '选填', '最多 20 个字符，填开户行的联行号 / CNAPS 码'],
@@ -1204,6 +1273,8 @@ export function buildUserExportFile(
     '账号',
     '姓名',
     '职位',
+    '考勤工资',
+    '实际工资',
     '开户行名称',
     '工资银行账号',
     '银行行号',
@@ -1221,6 +1292,9 @@ export function buildUserExportFile(
     row.username,
     row.nickname,
     row.position,
+    // 没定薪就留空：写成 0 会让人以为「这个人工资是 0」。
+    row.attendanceSalary ?? '',
+    row.actualSalary ?? '',
     row.bankName,
     // 最后一道闸：即使调用方传了明文，导出文件里也只落脱敏值。
     maskBankAccount(row.bankAccount),
@@ -1253,6 +1327,8 @@ export function buildUserExportFile(
     { wch: 16 },
     { wch: 14 },
     { wch: 14 },
+    { wch: 12 },
+    { wch: 12 },
     { wch: 24 },
     { wch: 24 },
     { wch: 18 },

@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1141 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1146 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -214,6 +214,8 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'auth.user.actionError', module: 'auth', zh: '异常', en: 'Invalid' },
   { key: 'auth.user.actionSkip', module: 'auth', zh: '跳过', en: 'Skip' },
   { key: 'auth.user.actionUpdate', module: 'auth', zh: '修改', en: 'Update' },
+  { key: 'auth.user.actualSalary', module: 'auth', zh: '实际工资', en: 'Actual salary' },
+  { key: 'auth.user.actualSalaryShort', module: 'auth', zh: '实际', en: 'Actual' },
   { key: 'auth.user.add', module: 'auth', zh: '新增账号', en: 'New account' },
   { key: 'auth.user.assignDepartment', module: 'auth', zh: '分配项目', en: 'Assign projects' },
   { key: 'auth.user.assignDepartmentHint', module: 'auth', zh: '可为一个账号选择多个项目，且只能选本项目及下级项目', en: 'You can assign multiple projects to an account, limited to your project and its sub-projects' },
@@ -222,6 +224,8 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'auth.user.assignHint', module: 'auth', zh: '保存后该账号的菜单与接口权限立即生效', en: 'Menu and API permissions change immediately after saving' },
   { key: 'auth.user.assignRole', module: 'auth', zh: '分配角色', en: 'Roles' },
   { key: 'auth.user.assignTitle', module: 'auth', zh: '分配角色', en: 'Assign roles' },
+  { key: 'auth.user.attendanceSalary', module: 'auth', zh: '考勤工资', en: 'Attendance salary' },
+  { key: 'auth.user.attendanceSalaryShort', module: 'auth', zh: '考勤', en: 'Att.' },
   { key: 'auth.user.bankAccount', module: 'auth', zh: '工资银行账号', en: 'Salary account' },
   { key: 'auth.user.bankCode', module: 'auth', zh: '银行行号', en: 'Bank code' },
   { key: 'auth.user.bankInfo', module: 'auth', zh: '银行信息', en: 'Bank details' },
@@ -306,6 +310,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'auth.user.reupload', module: 'auth', zh: '重新选择', en: 'Choose another' },
   { key: 'auth.user.roles', module: 'auth', zh: '角色', en: 'Roles' },
   { key: 'auth.user.rowNo', module: 'auth', zh: '行号', en: 'Row' },
+  { key: 'auth.user.salary', module: 'auth', zh: '工资', en: 'Salary' },
   { key: 'auth.user.scopeHint', module: 'auth', zh: '仅可查看本项目及下级项目的数据', en: 'Only data from your project and its sub-projects is visible' },
   { key: 'auth.user.selected', module: 'auth', zh: '已选 {count} 个账号', en: '{count} selected' },
   { key: 'auth.user.self', module: 'auth', zh: '当前账号', en: 'You' },

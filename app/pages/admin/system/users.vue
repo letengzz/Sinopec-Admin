@@ -123,6 +123,9 @@ const form = reactive({
   password: '',
   nickname: '',
   position: '',
+  /** 工资：null = 未填写（清空后提交 null，服务端写 NULL） */
+  attendanceSalary: null as number | null,
+  actualSalary: null as number | null,
   bankName: '',
   bankAccount: '',
   bankCode: '',
@@ -496,6 +499,8 @@ function openCreate(): void {
     password: '',
     nickname: '',
     position: '',
+    attendanceSalary: null,
+    actualSalary: null,
     bankName: '',
     bankAccount: '',
     bankCode: '',
@@ -572,6 +577,8 @@ function openEdit(raw: unknown): void {
     password: '',
     nickname: row.nickname,
     position: row.position ?? '',
+    attendanceSalary: row.attendanceSalary ?? null,
+    actualSalary: row.actualSalary ?? null,
     // 列表里是脱敏值，先清空，等「查看完整」接口回来再填。
     bankName: '',
     bankAccount: '',
@@ -603,6 +610,8 @@ async function submit(): Promise<void> {
       username: form.username,
       nickname: form.nickname,
       position: form.position,
+      attendanceSalary: form.attendanceSalary,
+      actualSalary: form.actualSalary,
       email: form.email,
       mobile: form.mobile,
       motto: form.motto,
@@ -862,8 +871,18 @@ function genderText(value: string | undefined): string {
   return t('auth.user.genderUnknown');
 }
 
-/** 身份证号只用于匹配，详情页按「前 6 + 后 4」脱敏展示。 */
-function maskIdCard(value: string | undefined): string {
+/**
+ * 工资金额展示：`¥8,500.00`，未填（null）= `—`。
+ *
+ * 只在展示层格式化：提交时回传的仍是数字，避免「8,500.00」被当成字符串再解析一遍。
+ * locale 固定 zh-CN，服务端与浏览器渲染出来的千分位一致，不会因此产生水合差异。
+ */
+function salaryText(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  return `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** 身份证号只用于匹配，详情页按「前 6 + 后 4」脱敏展示。 */function maskIdCard(value: string | undefined): string {
   if (!value) return '—';
   // 后端已经脱敏过（列表只回掩码），再掩一次没有意义，原样展示。
   if (value.includes('*') || value.length < 10) return value;
@@ -1184,6 +1203,20 @@ onMounted(() => {
                 <span :class="{ muted: !row.position }">{{ row.position || '—' }}</span>
               </template>
             </ElTableColumn>
+            <ElTableColumn v-if="!isMobile" :label="t('auth.user.salary')" width="170">
+              <template #default="{ row }">
+                <div class="salary-cell">
+                  <span :class="{ muted: row.attendanceSalary === null }">
+                    <em>{{ t('auth.user.attendanceSalaryShort') }}</em>
+                    {{ salaryText(row.attendanceSalary) }}
+                  </span>
+                  <span :class="{ muted: row.actualSalary === null }">
+                    <em>{{ t('auth.user.actualSalaryShort') }}</em>
+                    {{ salaryText(row.actualSalary) }}
+                  </span>
+                </div>
+              </template>
+            </ElTableColumn>
             <ElTableColumn v-if="!isMobile" :label="t('auth.user.bankInfo')" width="190">
               <template #default="{ row }">
                 <span v-if="!row.bankName && !row.bankAccount && !row.bankCode" class="muted">—</span>
@@ -1369,6 +1402,30 @@ onMounted(() => {
           <ElFormItem :label="t('auth.user.position')">
             <ElInput v-model="form.position" maxlength="50" />
           </ElFormItem>
+          <ElFormItem :label="t('auth.user.attendanceSalary')">
+            <ElInputNumber
+              v-model="form.attendanceSalary"
+              class="full"
+              :min="0"
+              :max="9999999999.99"
+              :precision="2"
+              :step="100"
+              controls-position="right"
+              :value-on-clear="null"
+            />
+          </ElFormItem>
+          <ElFormItem :label="t('auth.user.actualSalary')">
+            <ElInputNumber
+              v-model="form.actualSalary"
+              class="full"
+              :min="0"
+              :max="9999999999.99"
+              :precision="2"
+              :step="100"
+              controls-position="right"
+              :value-on-clear="null"
+            />
+          </ElFormItem>
           <ElFormItem>
             <template #label>
               <span class="form-label">
@@ -1525,6 +1582,14 @@ onMounted(() => {
           <div>
             <dt>{{ t('auth.user.position') }}</dt>
             <dd>{{ detailTarget.position || '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('auth.user.attendanceSalary') }}</dt>
+            <dd>{{ salaryText(detailTarget.attendanceSalary) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('auth.user.actualSalary') }}</dt>
+            <dd>{{ salaryText(detailTarget.actualSalary) }}</dd>
           </div>
           <div>
             <dt>{{ t('auth.user.bankName') }}</dt>
@@ -1891,6 +1956,20 @@ onMounted(() => {
             </ElTableColumn>
             <ElTableColumn v-if="!isNarrow" :label="t('auth.user.position')" width="90">
               <template #default="{ row }">{{ row.position || '—' }}</template>
+            </ElTableColumn>
+            <ElTableColumn v-if="!isNarrow" :label="t('auth.user.salary')" width="150">
+              <template #default="{ row }">
+                <div class="salary-cell">
+                  <span :class="{ muted: row.attendanceSalary === null }">
+                    <em>{{ t('auth.user.attendanceSalaryShort') }}</em>
+                    {{ salaryText(row.attendanceSalary) }}
+                  </span>
+                  <span :class="{ muted: row.actualSalary === null }">
+                    <em>{{ t('auth.user.actualSalaryShort') }}</em>
+                    {{ salaryText(row.actualSalary) }}
+                  </span>
+                </div>
+              </template>
             </ElTableColumn>
             <ElTableColumn v-if="!isNarrow" :label="t('auth.user.bankInfo')" width="180">
               <template #default="{ row }">
@@ -2357,6 +2436,20 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   line-height: 1.35;
+}
+
+/* 工资两行：小标签（考勤 / 实际）+ 金额，窄列里也能一眼分清哪个是哪个 */
+.salary-cell {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+
+  em {
+    margin-right: 4px;
+    color: var(--fg-muted);
+    font-size: 12px;
+    font-style: normal;
+  }
 }
 
 /* 脱敏值 + 「查看完整」放一行，按钮不把行高撑开 */
