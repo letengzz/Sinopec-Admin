@@ -12,6 +12,7 @@ import {
   buildUserImportTemplate,
   MAX_IMPORT_ROWS,
   normalizeImportStrategies,
+  parseImportSalary,
   parseUserImportFile,
   resolveImportUsername,
   suggestImportUsername,
@@ -36,6 +37,8 @@ const HEADER = [
   '姓名',
   '身份证号',
   '职位',
+  '考勤工资',
+  '实际工资',
   '开户行名称',
   '工资银行账号',
   '银行行号',
@@ -55,6 +58,8 @@ describe('parseUserImportFile', () => {
           '张三',
           '110101199003071234',
           '工程师',
+          '8500',
+          '8,500.50',
           '工商银行XX支行',
           '6222021234567890',
           '102100099996',
@@ -64,7 +69,7 @@ describe('parseUserImportFile', () => {
           '技术部',
         ],
         [],
-        ['lisi', '李四', '', '', '', '', '', '', '', '', ''],
+        ['lisi', '李四', '', '', '', '', '', '', '', '', '', '', ''],
       ]),
     );
 
@@ -73,6 +78,9 @@ describe('parseUserImportFile', () => {
     expect(rows[0]!.cells.username).toBe('zhangsan');
     expect(rows[0]!.cells.idCard).toBe('110101199003071234');
     expect(rows[0]!.cells.position).toBe('工程师');
+    // 金额先按原文保留，格式化与校验留给 prepareUserImport（见 parseImportSalary 用例）。
+    expect(rows[0]!.cells.attendanceSalary).toBe('8500');
+    expect(rows[0]!.cells.actualSalary).toBe('8,500.50');
     expect(rows[0]!.cells.bankName).toBe('工商银行XX支行');
     expect(rows[0]!.cells.bankAccount).toBe('6222021234567890');
     expect(rows[0]!.cells.bankCode).toBe('102100099996');
@@ -85,12 +93,14 @@ describe('parseUserImportFile', () => {
   it('认常见表头别名，多余的列不影响解析', () => {
     const { rows } = parseUserImportFile(
       sheetBuffer([
-        ['用户名', '姓名', '备注', '岗位', '开户行', '银行账号', '联行号', '手机', '项目'],
+        ['用户名', '姓名', '备注', '岗位', '考勤工资', '实发工资', '开户行', '银行账号', '联行号', '手机', '项目'],
         [
           'wangwu',
           '王五',
           '这一列不会被读取',
           '技术主管',
+          '8200',
+          '8000',
           '建设银行XX支行',
           '6217001234567890',
           '105100000000',
@@ -104,6 +114,8 @@ describe('parseUserImportFile', () => {
     expect(rows[0]!.cells.username).toBe('wangwu');
     expect(rows[0]!.cells.nickname).toBe('王五');
     expect(rows[0]!.cells.position).toBe('技术主管');
+    expect(rows[0]!.cells.attendanceSalary).toBe('8200');
+    expect(rows[0]!.cells.actualSalary).toBe('8000');
     expect(rows[0]!.cells.bankName).toBe('建设银行XX支行');
     expect(rows[0]!.cells.bankAccount).toBe('6217001234567890');
     expect(rows[0]!.cells.bankCode).toBe('105100000000');
@@ -139,7 +151,7 @@ describe('parseUserImportFile', () => {
       sheetBuffer([
         ['用户导入表'],
         HEADER,
-        ['sunqi', '孙琦', '', '', '', '', '', '', '', '', ''],
+        ['sunqi', '孙琦', '', '', '', '', '', '', '', '', '', '', ''],
       ]),
     );
     expect(rows).toHaveLength(1);
@@ -182,6 +194,8 @@ describe('parseUserImportFile', () => {
       '',
       '',
       '',
+      '',
+      '',
     ]);
     expect(() => parseUserImportFile(sheetBuffer([HEADER, ...body]))).toThrow(/最多导入/);
   });
@@ -206,6 +220,8 @@ describe('buildUserImportTemplate', () => {
       nickname: '张三',
       idCard: '110101199003071234',
       position: '工程师',
+      attendanceSalary: '8500',
+      actualSalary: '8200',
       bankName: '中国工商银行XX支行',
       bankAccount: '6222021234567890123',
       bankCode: '102100099996',
@@ -227,6 +243,8 @@ describe('buildUserExportFile', () => {
           username: 'zhangsan',
           nickname: '张三',
           position: '工程师',
+          attendanceSalary: 8500,
+          actualSalary: 8200.5,
           bankName: '工商银行XX支行',
           bankAccount: '6222021234567890',
           bankCode: '102100099996',
@@ -247,6 +265,8 @@ describe('buildUserExportFile', () => {
       '账号',
       '姓名',
       '职位',
+      '考勤工资',
+      '实际工资',
       '开户行名称',
       '工资银行账号',
       '银行行号',
@@ -263,13 +283,15 @@ describe('buildUserExportFile', () => {
     const row = data[1]!;
     expect(row[0]).toBe('zhangsan');
     expect(row[2]).toBe('工程师');
-    expect(row[3]).toBe('工商银行XX支行');
+    expect(row[3]).toBe('8500');
+    expect(row[4]).toBe('8200.5');
+    expect(row[5]).toBe('工商银行XX支行');
     // 导出文件落地后不受系统管控：账号与行号只写脱敏值。
-    expect(row[4]).toBe('**** **** **** 7890');
-    expect(row[5]).toBe('********9996');
-    expect(row[8]).toBe('男');
-    expect(row[11]).toBe('停用');
-    expect(row[13]).toBe(''); // 从未登录：留空，不印一个 1970
+    expect(row[6]).toBe('**** **** **** 7890');
+    expect(row[7]).toBe('********9996');
+    expect(row[10]).toBe('男');
+    expect(row[13]).toBe('停用');
+    expect(row[15]).toBe(''); // 从未登录：留空，不印一个 1970
     expect(data[0]).not.toContain('密码');
   });
 
@@ -280,6 +302,9 @@ describe('buildUserExportFile', () => {
           username: 'zhangsan',
           nickname: '张三',
           position: '工程师',
+          // 没定薪就留空：导出成空单元格，而不是 0
+          attendanceSalary: null,
+          actualSalary: 9000,
           bankName: '工商银行XX支行',
           bankAccount: '6222021234567890',
           bankCode: '102100099996',
@@ -307,8 +332,40 @@ describe('buildUserExportFile', () => {
     const { rows: parsed, ignoredColumns } = parseUserImportFile(buffer);
     expect(parsed).toHaveLength(1);
     expect(parsed[0]!.cells.username).toBe('zhangsan');
+    // 没定薪的那一列导出为空，读回来也是空 —— 再导入时「空 = 不改」。
+    expect(parsed[0]!.cells.attendanceSalary).toBe('');
+    expect(parsed[0]!.cells.actualSalary).toBe('9000');
     // 导出文件带着 角色 / 状态 两列（只读信息），再导入时忽略但不报错。
     expect(ignoredColumns).toEqual(['角色', '状态']);
+  });
+});
+
+describe('parseImportSalary', () => {
+  it('空值 = 没填（null），不是 0', () => {
+    expect(parseImportSalary('')).toBeNull();
+    expect(parseImportSalary('   ')).toBeNull();
+  });
+
+  it('认常见的金额写法：整数、小数、千分位、带货币符号', () => {
+    expect(parseImportSalary('8500')).toBe(8500);
+    expect(parseImportSalary('8500.5')).toBe(8500.5);
+    expect(parseImportSalary('8,500.00')).toBe(8500);
+    expect(parseImportSalary('¥8,500')).toBe(8500);
+    expect(parseImportSalary('￥8500.25')).toBe(8500.25);
+    expect(parseImportSalary('0')).toBe(0);
+  });
+
+  it('格式不对返回 undefined（由调用方报错），不做静默取整', () => {
+    expect(parseImportSalary('8500.555')).toBeUndefined();
+    expect(parseImportSalary('8 500 元')).toBeUndefined();
+    expect(parseImportSalary('-100')).toBeUndefined();
+    expect(parseImportSalary('abc')).toBeUndefined();
+    expect(parseImportSalary('1e9')).toBeUndefined();
+  });
+
+  it('超过 decimal(12,2) 上限的值拦下来', () => {
+    expect(parseImportSalary('9999999999.99')).toBe(9999999999.99);
+    expect(parseImportSalary('10000000000')).toBeUndefined();
   });
 });
 

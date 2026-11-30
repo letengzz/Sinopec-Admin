@@ -61,6 +61,10 @@ interface UserDbRow extends RowDataPacket {
   department_id: number;
   nickname: string;
   position: string;
+  /** 考勤工资（元）：decimal(12,2)，未填写 = NULL */
+  attendance_salary: string | null;
+  /** 实际工资（元）：decimal(12,2)，未填写 = NULL */
+  actual_salary: string | null;
   bank_name: string;
   bank_account: string;
   bank_code: string;
@@ -137,6 +141,39 @@ export function maskIdCard(value: string): string {
 }
 
 /**
+ * 金额上限：decimal(12,2) 能放下的最大值。
+ *
+ * 定在这个数量级不是为了「有人真拿十亿」，而是为了让越界值在入参处就被拒绝，
+ * 而不是等 MySQL 抛 `Out of range value`——那种报错对填表的人毫无意义。
+ */
+export const MAX_SALARY = 9999999999.99;
+
+/**
+ * 金额入参：`undefined` = 不改，`null` / 空串 = 清空，数字 = 按值写入。
+ *
+ * 只留两位小数：库里是 decimal(12,2)，多出来的位数会被 MySQL 静默四舍五入，
+ * 与其让人事后在库里发现 8500.567 变成了 8500.57，不如在入参处就定死。
+ */
+export function normalizeSalary(raw: unknown, label: string): number | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const text = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
+  if (text === '') return null;
+  const value = Number(text);
+  if (!Number.isFinite(value) || value < 0 || value > MAX_SALARY) {
+    throw new ApiError(`${label}需在 0 - ${MAX_SALARY} 之间`);
+  }
+  return Math.round(value * 100) / 100;
+}
+
+/** decimal 列由驱动以字符串返回；空值统一成 null，前端据此显示「—」。 */
+export function toSalaryAmount(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount : null;
+}
+
+/**
  * 解密一个涉密列。解不开时返回空串 ——
  * 一条坏数据不该让整页列表 500，但也不会把密文当明文显示出去。
  */
@@ -162,6 +199,10 @@ export interface UserListItem {
   nickname: string;
   /** 职位，未填 = 空串 */
   position: string;
+  /** 考勤工资（元），未填 = null（不是 0：还没定薪和 0 元是两件事） */
+  attendanceSalary: number | null;
+  /** 实际工资（元），未填 = null */
+  actualSalary: number | null;
   /** 开户行名称（明文，用于识别工资卡） */
   bankName: string;
   /** 工资银行账号，**接口一律返回脱敏值**；完整值需走「查看完整」单条接口 */
@@ -254,6 +295,8 @@ function toListItem(
     departmentName,
     nickname: row.nickname,
     position: row.position ?? '',
+    attendanceSalary: toSalaryAmount(row.attendance_salary),
+    actualSalary: toSalaryAmount(row.actual_salary),
     // 开户行名称要用来辨认「哪张卡」，所以在服务端解密后照常展示；
     // 账号、行号、身份证一律只给脱敏值 —— 前端从来没拿到过明文，
     // 截图、抓包、浏览器缓存都不会成为泄露途径。
@@ -443,7 +486,7 @@ export async function listUsers(
       totalScope?.params ?? [],
     ),
     pool.query<UserDbRow[]>(
-      `SELECT \`id\`,\`username\`,\`department_id\`,\`nickname\`,\`position\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
+      `SELECT \`id\`,\`username\`,\`department_id\`,\`nickname\`,\`position\`,\`attendance_salary\`,\`actual_salary\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
               \`login_failure\`,\`last_login_time\`,\`last_login_ip\`,\`create_time\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC
@@ -486,6 +529,10 @@ export interface UserExportRow {
   username: string;
   nickname: string;
   position: string;
+  /** 考勤工资（元），null = 未填写，导出时留空 */
+  attendanceSalary: number | null;
+  /** 实际工资（元），null = 未填写，导出时留空 */
+  actualSalary: number | null;
   bankName: string;
   bankAccount: string;
   bankCode: string;
@@ -521,7 +568,7 @@ export async function listUsersForExport(
       params,
     ),
     pool.query<UserDbRow[]>(
-      `SELECT \`id\`,\`username\`,\`department_id\`,\`nickname\`,\`position\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
+      `SELECT \`id\`,\`username\`,\`department_id\`,\`nickname\`,\`position\`,\`attendance_salary\`,\`actual_salary\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
               \`login_failure\`,\`last_login_time\`,\`last_login_ip\`,\`create_time\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC
@@ -540,6 +587,8 @@ export async function listUsersForExport(
       username: row.username,
       nickname: row.nickname,
       position: row.position ?? '',
+      attendanceSalary: toSalaryAmount(row.attendance_salary),
+      actualSalary: toSalaryAmount(row.actual_salary),
       bankName: readSecret(row.bank_name, SECRET_FIELDS.bankName),
       // 导出是文件，落地后不受系统管控，同样只给脱敏值。
       bankAccount: maskBankAccount(readSecret(row.bank_account, SECRET_FIELDS.bankAccount)),
@@ -613,6 +662,14 @@ export interface UserPayload {
   /** 职位，可为空，最多 50 个字符 */
   position: string;
   /**
+   * 考勤工资 / 实际工资（元）。
+   *
+   * 与银行字段同一套语义：`undefined` = 本次不修改（分配角色 / 项目这类局部编辑），
+   * `null` = 清空，数字 = 按值写入（最多两位小数）。
+   */
+  attendanceSalary?: number | null;
+  actualSalary?: number | null;
+  /**
    * 开户行名称 / 工资银行账号 / 银行行号。
    *
    * `undefined` = 本次不修改（「分配角色」「分配项目」这类局部编辑就这样传），
@@ -666,6 +723,9 @@ export function normalizeUserPayload(
   const password = typeof body.password === 'string' ? body.password : '';
   const nickname = asText(body.nickname);
   const position = asText(body.position);
+  // 工资：没传 = 不改；显式传 null / 空串 = 清空。金额校验在函数内部完成。
+  const attendanceSalary = normalizeSalary(body.attendanceSalary, '考勤工资');
+  const actualSalary = normalizeSalary(body.actualSalary, '实际工资');
   const bankName = optionalText(body.bankName);
   const bankAccount = optionalText(body.bankAccount);
   const bankCode = optionalText(body.bankCode);
@@ -749,6 +809,8 @@ export function normalizeUserPayload(
     password,
     nickname,
     position,
+    attendanceSalary,
+    actualSalary,
     bankName,
     bankAccount,
     bankCode,
@@ -897,12 +959,14 @@ export async function createUser(context: AdminContext, input: UserPayload): Pro
     const ts = nowSeconds();
     const password = await hashPassword(input.password);
     const [result] = await connection.query<ResultSetHeader>(
-      'INSERT INTO `user` (`username`,`department_id`,`nickname`,`position`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO `user` (`username`,`department_id`,`nickname`,`position`,`attendance_salary`,`actual_salary`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       [
         input.username,
         departments[0] ?? 0,
         input.nickname || input.username,
         input.position,
+        input.attendanceSalary ?? null,
+        input.actualSalary ?? null,
         // 涉密字段一律密文落库：这一层是「库被拿走」时的最后一道防线。
         writeSecret(input.bankName ?? '', SECRET_FIELDS.bankName),
         writeSecret(input.bankAccount ?? '', SECRET_FIELDS.bankAccount),
@@ -1017,6 +1081,16 @@ export async function updateUser(
     ];
     let sql =
       'UPDATE `user` SET `department_id`=?,`nickname`=?,`position`=?,`email`=?,`mobile`=?,`motto`=?,`gender`=?,`status`=?';
+
+    // 工资：没传就保留原值（局部编辑），传 null = 清空。
+    for (const [column, value] of [
+      ['attendance_salary', input.attendanceSalary],
+      ['actual_salary', input.actualSalary],
+    ] as const) {
+      if (value === undefined) continue;
+      sql += `,\`${column}\`=?`;
+      params.push(value);
+    }
 
     // 涉密字段：没传就保留原值。「分配角色 / 分配项目」是局部编辑，
     // 不能因为没带这些字段就把已保存的工资卡和身份证抹掉。

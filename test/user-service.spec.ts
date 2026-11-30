@@ -26,6 +26,9 @@ describe('normalizeUserPayload', () => {
       password: '123456',
       nickname: '',
       position: '',
+      // 工资同银行字段：没传 = 不修改
+      attendanceSalary: undefined,
+      actualSalary: undefined,
       // 没传 = 不修改（局部编辑靠这个语义保住已保存的涉密信息）
       bankName: undefined,
       bankAccount: undefined,
@@ -72,6 +75,26 @@ describe('normalizeUserPayload', () => {
     expect(untouched.bankAccount).toBeUndefined();
     expect(untouched.bankCode).toBeUndefined();
     expect(normalizeUserPayload({ bankAccount: '' }, UPDATE).bankAccount).toBe('');
+  });
+
+  it('工资金额：没传 = 不改，null / 空串 = 清空，最多两位小数', () => {
+    const untouched = normalizeUserPayload({}, UPDATE);
+    expect(untouched.attendanceSalary).toBeUndefined();
+    expect(untouched.actualSalary).toBeUndefined();
+
+    expect(normalizeUserPayload({ attendanceSalary: null }, UPDATE).attendanceSalary).toBeNull();
+    expect(normalizeUserPayload({ attendanceSalary: '' }, UPDATE).attendanceSalary).toBeNull();
+    expect(normalizeUserPayload({ actualSalary: 0 }, UPDATE).actualSalary).toBe(0);
+
+    expect(normalizeUserPayload({ attendanceSalary: '8500.5' }, UPDATE).attendanceSalary).toBe(8500.5);
+    // 多出来的小数位四舍五入到两位：库里是 decimal(12,2)，这里先收口
+    expect(normalizeUserPayload({ actualSalary: 8200.567 }, UPDATE).actualSalary).toBe(8200.57);
+  });
+
+  it('工资金额越界或不是数字时拒绝，而不是静默写成 0', () => {
+    expect(() => normalizeUserPayload({ attendanceSalary: -1 }, UPDATE)).toThrow(/考勤工资/);
+    expect(() => normalizeUserPayload({ actualSalary: 1e10 }, UPDATE)).toThrow(/实际工资/);
+    expect(() => normalizeUserPayload({ actualSalary: 'abc' }, UPDATE)).toThrow(/实际工资/);
   });
 
   it('脱敏值不能被当成新账号写回库里', () => {
