@@ -273,7 +273,7 @@ import type { UserInfo } from '#shared/types/user.types';
 [`docs/权限系统实现.md`](docs/权限系统实现.md)。
 
 ```bash
-cp .env.example .env   # 填 MYSQL_PASSWORD 与 TOKEN_SECRET
+cp .env.example .env   # 填 MYSQL_PASSWORD、TOKEN_SECRET 与 SENSITIVE_DATA_KEY
 pnpm dev               # 首次启动自动建库、建表、写入种子数据
 ```
 
@@ -284,6 +284,7 @@ pnpm dev               # 首次启动自动建库、建表、写入种子数据
 | `MYSQL_DATABASE`                     | `nomi_admin`| 库名只允许字母、数字、下划线            |
 | `MYSQL_POOL_SIZE`                    | `10`        | 连接池上限                              |
 | `TOKEN_SECRET`                       | 开发默认值  | token 的 HMAC 密钥，**上线必须改**      |
+| `SENSITIVE_DATA_KEY`                 | 开发兜底钥  | 涉密资料落库加密密钥，生产不配直接起不来 |
 | `INITIAL_ADMIN_PASSWORD`             | 随机生成    | 初始超管口令，至少 16 位且覆盖三类字符  |
 | `SEED_DEMO_ACCOUNTS`                 | 非生产才建  | `1` = 连演示账号一起建，`0` = 一律不建  |
 
@@ -439,16 +440,17 @@ node .output/server/index.mjs
 `compose.yaml` 自带 MySQL，一条命令起「应用 + 数据库」，库表与种子由应用首启自动写入
 （日志出现 `[db] 种子数据已写入：…` 即成功）。
 
-首次部署先把三个变量补进 `.env`（compose 会读它做变量替换，文件本身不进镜像）：
+首次部署先把四个变量补进 `.env`（compose 会读它做变量替换，文件本身不进镜像）：
 
 ```bash
 MYSQL_ROOT_PASSWORD=***   # 容器内 MySQL 的 root 密码，只有 compose 用得到
 MYSQL_PASSWORD=***        # 应用连库用的 nomi 账号密码
 TOKEN_SECRET=***          # node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+SENSITIVE_DATA_KEY=***    # 同上命令生成；丢了已存的工资卡/身份证就解不开了，与数据库备份分开保存
 ```
 
 缺任一项 `docker compose up` 会直接报错退出 —— 刻意如此，免得起了一个连不上库、
-token 用开发默认密钥的容器。
+token 用开发默认密钥、涉密资料加不了密的容器。
 
 ```bash
 docker compose up --build -d      # 应用 + MySQL + Nginx，一条命令全起

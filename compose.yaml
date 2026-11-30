@@ -67,6 +67,12 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-sinopec_admin}
       # 不配就会用代码里的开发默认值 —— 等于线上 token 密钥公开
       TOKEN_SECRET: ${TOKEN_SECRET:?请在 .env 里设置 TOKEN_SECRET}
+      # 涉密资料（开户行 / 工资卡 / 行号 / 身份证）的落库加密密钥。
+      # 生产环境不配 = 启动即失败、所有接口 500；而且**必须显式传进来** ——
+      # 容器不读宿主机的 .env，只在下面列出的变量才会进环境。
+      # 升级已有实例时补配：老库里的资料是明文，下次启动的迁移会自动加密，
+      # 生成后请与数据库备份分开保存，丢了这些字段就再也解不开。
+      SENSITIVE_DATA_KEY: ${SENSITIVE_DATA_KEY:?请在 .env 里设置 SENSITIVE_DATA_KEY（涉密资料加密密钥）}
       # 上传落在命名卷里。镜像内的 /app 归 root、进程是 node(1000)，
       # 所以用卷而不是 bind mount —— 后者要自己 chown 1000:1000。
       NOMI_UPLOAD_DIR: /app/data/uploads
