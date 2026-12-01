@@ -24,7 +24,7 @@ import {
   userScopeCondition,
   type DepartmentScope,
 } from './department-scope';
-import { canAssignRole, listRoleRows } from './role-service';
+import { canAssignRole, isFloorRole, listRoleRows } from './role-service';
 import { hashPassword, PASSWORD_MIN_LENGTH } from './password';
 import { parseRules, ruleIdsToNumbers, type AdminContext } from './rbac';
 import { nowSeconds, TOKEN_TYPE_ADMIN, TOKEN_TYPE_ADMIN_REFRESH } from './token';
@@ -82,12 +82,24 @@ interface UserDbRow extends RowDataPacket {
   create_time: number;
 }
 
-interface AccessRow extends RowDataPacket {
+/**
+ * 账号身上的一条角色授权（`user_role` JOIN `role` 的结果）。
+ *
+ * 导出成公共类型是为了让「能不能操作这个账号」的判定能被单测直接喂数据 ——
+ * 这段逻辑踩过一次坑（最小角色让部门管理员成了只读），值得钉死。
+ */
+export interface AccountAccessRow {
+  name: string;
+  /** 角色编码，老库可能为空 */
+  code?: string | null;
+  rules: string | null;
+  /** 1 = 启用；停用角色不算数（超管判断会看它） */
+  status: number;
+}
+
+interface AccessRow extends AccountAccessRow, RowDataPacket {
   user_id: number;
   role_id: number;
-  name: string;
-  rules: string | null;
-  status: number;
 }
 
 export interface UserRoleBrief {
@@ -325,7 +337,7 @@ async function loadAccessMap(ids: readonly number[]): Promise<Map<number, Access
 
   const pool = getPool();
   const [rows] = await pool.query<AccessRow[]>(
-    `SELECT ur.\`user_id\`, ur.\`role_id\`, r.\`name\`, r.\`rules\`, r.\`status\`
+    `SELECT ur.\`user_id\`, ur.\`role_id\`, r.\`name\`, r.\`code\`, r.\`rules\`, r.\`status\`
        FROM \`user_role\` ur
        INNER JOIN \`role\` r ON r.\`id\` = ur.\`role_id\`
       WHERE ur.\`user_id\` IN (?)`,
@@ -339,23 +351,32 @@ async function loadAccessMap(ids: readonly number[]): Promise<Map<number, Access
   return map;
 }
 
-export function isSuperAccess(access: readonly AccessRow[]): boolean {
+export function isSuperAccess(access: readonly AccountAccessRow[]): boolean {
   return access.some((row) => parseRules(row.rules).includes('*') && row.status === 1);
 }
 
 /**
- * 能不能操作这个账号：
+ * 能不能操作这个账号（编辑、删除、改状态、重置口令都看它）：
  *   · 超管全通；
  *   · 不能碰别的超管；
- *   · 目标的所有角色规则必须 ⊆ 我的规则（否则就是「管理比自己权限大的人」）。
+ *   · 目标账号的其余角色规则必须 ⊆ 我的规则（否则就是「管理比自己权限大的人」）。
+ *
+ * 「最小角色」（普通用户 / 只读访客）不参与比较。它是每个账号的权限下界，里面有
+ * 仪表盘这类人人可见的展示节点，而部门管理员通常不勾这些展示节点 —— 严格比较会
+ * 让「管理员看自己部门里的普通用户全是只读」，编辑/删除按钮整片消失、接口也 403。
+ * 这和角色分配那处（`canAssignRole`）是同一个坑，两处口径必须一致：
+ * 下界角色不是「更高的权限」，不构成越权。
  */
-function canOperateAccount(context: AdminContext, access: readonly AccessRow[]): boolean {
+export function canOperateAccount(
+  context: AdminContext,
+  access: readonly AccountAccessRow[],
+): boolean {
   if (context.isSuper) return true;
   if (isSuperAccess(access)) return false;
   const mine = new Set(ruleIdsToNumbers(context.ruleIds));
-  return access.every((row) =>
-    ruleIdsToNumbers(parseRules(row.rules)).every((id) => mine.has(id)),
-  );
+  return access
+    .filter((row) => !isFloorRole({ code: String(row.code ?? ''), name: row.name }))
+    .every((row) => ruleIdsToNumbers(parseRules(row.rules)).every((id) => mine.has(id)));
 }
 
 /** 部门表整棵（含停用），部门数量是两位数级别，直接全量取来判断子树。 */

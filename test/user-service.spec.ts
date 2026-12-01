@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  canOperateAccount,
   maskBankAccount,
   maskBankCode,
   maskIdCard,
@@ -14,6 +15,7 @@ import {
   normalizeUserListQuery,
   normalizeUserPayload,
 } from '../server/utils/auth/user-service';
+import type { AdminContext } from '../server/utils/auth/rbac';
 
 const CREATE = { requireUsername: true, requirePassword: true } as const;
 const UPDATE = { requireUsername: false, requirePassword: false } as const;
@@ -253,5 +255,44 @@ describe('normalizeUserIds', () => {
   it('空列表与超量都会报错', () => {
     expect(() => normalizeUserIds([])).toThrow();
     expect(() => normalizeUserIds(Array.from({ length: 101 }, (_, index) => index + 1))).toThrow();
+  });
+});
+
+describe('canOperateAccount', () => {
+  /** 只用到 `isSuper` 与 `ruleIds`。 */
+  const context = (ruleIds: string[], isSuper = false): AdminContext =>
+    ({ isSuper, ruleIds }) as unknown as AdminContext;
+
+  /** 技术中心管理员：用户管理（4-8）、系统（15）、个人中心（37-39），没有仪表盘（1）。 */
+  const departmentAdmin = context(['4', '5', '6', '7', '8', '15', '37', '38', '39']);
+  const member = { code: 'member', name: '普通用户', rules: '1,37,38,39', status: 1 };
+
+  it('管得了部门里的普通用户：最小角色里的仪表盘不算越权', () => {
+    // 严格子集校验会在这里判 false —— 管理员没有节点 1，界面上编辑/删除会整片消失。
+    expect(canOperateAccount(departmentAdmin, [member])).toBe(true);
+  });
+
+  it('老库没有 code 时按名字认最小角色', () => {
+    expect(canOperateAccount(departmentAdmin, [{ name: '普通用户', rules: '1,37,38,39', status: 1 }])).toBe(
+      true,
+    );
+  });
+
+  it('多角色：最小角色被忽略，其余角色仍要落在我的范围内', () => {
+    const ownRole = { code: 'admin', name: '管理员', rules: '4,5,6,7,8,15,37,38,39', status: 1 };
+    const higher = { code: 'ops', name: '运营管理员', rules: '5,6,7,46', status: 1 };
+    expect(canOperateAccount(departmentAdmin, [member, ownRole])).toBe(true);
+    // 46（公告管理）不在我的规则里 —— 目标权限更高，仍然拒绝。
+    expect(canOperateAccount(departmentAdmin, [member, higher])).toBe(false);
+  });
+
+  it('超管账号谁都动不了，超管自己不受限', () => {
+    const superRole = { code: 'super', name: '超级管理员', rules: '*', status: 1 };
+    expect(canOperateAccount(departmentAdmin, [member, superRole])).toBe(false);
+    expect(canOperateAccount(context([], true), [superRole])).toBe(true);
+  });
+
+  it('没有任何角色的人按「无可比规则」放行', () => {
+    expect(canOperateAccount(departmentAdmin, [])).toBe(true);
   });
 });
