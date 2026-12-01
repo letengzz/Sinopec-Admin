@@ -931,7 +931,7 @@ async function syncDepartments(
 }
 
 /** 一批账号的全部项目：主项目放第一，映射表按 department_id 排序接在后面。 */
-async function loadUserDepartments(ids: readonly number[]): Promise<Map<number, number[]>> {
+export async function loadUserDepartments(ids: readonly number[]): Promise<Map<number, number[]>> {
   const map = new Map<number, number[]>();
   if (ids.length === 0) return map;
   const pool = getPool();

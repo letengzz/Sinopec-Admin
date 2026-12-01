@@ -623,36 +623,33 @@
         "sun": "Sun"
       }
     },
-    "salary": {
-      "export": "Export payslips",
-      "calculate": "Calculate payroll",
-      "period": "November 2026",
-      "stats": {
-        "total": "Gross payroll",
-        "paid": "Paid",
-        "pending": "Unpaid",
-        "average": "Average salary"
-      },
-      "filters": {
-        "all": "All",
-        "pending": "Unpaid",
-        "paid": "Paid"
-      },
+"salary": {
+      "searchPlaceholder": "Search name or account",
+      "projectAll": "All projects",
+      "stateAll": "All statuses",
+      "stateSet": "Set",
+      "stateUnset": "Not set",
+      "query": "Search",
+      "reset": "Reset",
+      "export": "Export payroll",
+      "settings": "Settings",
+      "settingsTodo": "Payroll settings are not available yet. Values come from the salary fields in user management.",
+      "empty": "No payroll records match the current filters",
+      "exported": "Exported {total} payroll records",
+      "exportTruncated": "Too many rows — only the first {total} were exported",
       "table": {
-        "employee": "Employee",
-        "department": "Project",
-        "month": "Pay month",
-        "base": "Base salary",
-        "bonus": "Bonus",
-        "deduction": "Deduction",
-        "net": "Net pay",
-        "status": "Status"
+        "seq": "No.",
+        "name": "Name",
+        "account": "Account",
+        "project": "Project",
+        "attendanceSalary": "Attendance salary",
+        "actualSalary": "Actual salary",
+        "state": "Pay status",
+        "accountStatus": "Account status"
       },
-      "departments": {
-        "tech": "Engineering",
-        "product": "Product & Design",
-        "market": "Marketing",
-        "finance": "Finance"
+      "accountStatus": {
+        "enable": "Active",
+        "disable": "Disabled"
       }
     },
     "systemSettings": {
@@ -986,6 +983,9 @@
       "unassignUsersSuccess": "{count} account(s) removed",
       "assignUsersNote": "If an account has no other role, it will only see an empty dashboard",
       "superRoleMinMember": "Super admin role must keep at least one member"
+    },
+    "salary": {
+      "exportLog": "Export payroll"
     },
     "user": {
       "title": "Users",

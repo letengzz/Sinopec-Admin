@@ -23,6 +23,7 @@ import type {
   UserListResult,
 } from '../types/permission';
 import type { LanguageEntryResult, LanguageOverview } from '../types/language';
+import type { SalaryListResult } from '../types/salary';
 import type {
   ListResult,
   LoginLogItem,
@@ -669,6 +670,58 @@ const routes: Route[] = [
     method: 'POST',
     path: '/api/admin/users/import',
     handler: () => fail('演示环境不支持导入账号，请部署后再使用'),
+  },
+
+  // 工资表：数据就是账号上的两个工资字段，筛选口径（项目范围 / 关键字 / 定薪状态）
+  // 与真实后端保持一致，免得演示站和线上看起来是两个页面。
+  {
+    method: 'GET',
+    path: '/api/admin/salary/list',
+    handler: ({ query }): ApiEnvelope<SalaryListResult> => {
+      const keyword = str(query, 'keyword').trim().toLowerCase();
+      const departmentId = num(query, 'departmentId', 0);
+      const salaryState = str(query, 'state');
+
+      let users = demoState.users;
+      if (departmentId) {
+        const scope = departmentSubtree(departmentId);
+        users = users.filter(
+          (user) => scope.has(user.departmentId) || user.departmentIds.some((id) => scope.has(id)),
+        );
+      }
+      if (keyword) {
+        users = users.filter((user) =>
+          [user.username, user.nickname].some((value) => value.toLowerCase().includes(keyword)),
+        );
+      }
+      if (salaryState === 'set') {
+        users = users.filter((user) => user.attendanceSalary !== null || user.actualSalary !== null);
+      } else if (salaryState === 'unset') {
+        users = users.filter((user) => user.attendanceSalary === null && user.actualSalary === null);
+      }
+
+      const { rows, page, limit } = paginate(users, num(query, 'page', 1), num(query, 'limit', 20));
+      return ok({
+        list: rows.map((user) => ({
+          id: user.id,
+          username: user.username,
+          nickname: user.nickname,
+          departmentName: user.departmentName,
+          position: user.position,
+          attendanceSalary: user.attendanceSalary,
+          actualSalary: user.actualSalary,
+          status: user.status,
+        })),
+        total: users.length,
+        page,
+        limit,
+      });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/admin/salary/export',
+    handler: () => fail('演示环境不支持导出工资表，请部署后再使用'),
   },
 
   // 角色

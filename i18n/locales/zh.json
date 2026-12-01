@@ -623,36 +623,33 @@
         "sun": "周日"
       }
     },
-    "salary": {
-      "export": "导出工资条",
-      "calculate": "核算工资",
-      "period": "2026 年 11 月",
-      "stats": {
-        "total": "应发合计",
-        "paid": "已发放",
-        "pending": "待发放",
-        "average": "平均薪资"
-      },
-      "filters": {
-        "all": "全部",
-        "pending": "待发放",
-        "paid": "已发放"
-      },
+"salary": {
+      "searchPlaceholder": "搜索姓名 / 账号",
+      "projectAll": "全部项目",
+      "stateAll": "全部状态",
+      "stateSet": "已定薪",
+      "stateUnset": "未定薪",
+      "query": "查询",
+      "reset": "重置",
+      "export": "导出工资表",
+      "settings": "设置",
+      "settingsTodo": "工资设置还没做，先按用户管理里维护的工资字段展示。",
+      "empty": "没有符合条件的工资数据",
+      "exported": "已导出 {total} 条工资记录",
+      "exportTruncated": "数据超过导出上限，只导出了前 {total} 条",
       "table": {
-        "employee": "员工",
-        "department": "项目",
-        "month": "薪资月份",
-        "base": "基本工资",
-        "bonus": "绩效奖金",
-        "deduction": "扣除",
-        "net": "实发工资",
-        "status": "状态"
+        "seq": "序号",
+        "name": "姓名",
+        "account": "账号",
+        "project": "项目",
+        "attendanceSalary": "考勤工资",
+        "actualSalary": "实际工资",
+        "state": "定薪状态",
+        "accountStatus": "账号状态"
       },
-      "departments": {
-        "tech": "技术中心",
-        "product": "产品设计中心",
-        "market": "市场运营中心",
-        "finance": "财务部"
+      "accountStatus": {
+        "enable": "启用",
+        "disable": "停用"
       }
     },
     "systemSettings": {
@@ -986,6 +983,9 @@
       "unassignUsersSuccess": "已移除 {count} 个账号",
       "assignUsersNote": "移除后该账号若没有其他角色，将只能看到空后台",
       "superRoleMinMember": "超级管理员角色至少保留一个成员，不能取消分配"
+    },
+    "salary": {
+      "exportLog": "导出工资表"
     },
     "user": {
       "title": "用户管理",
