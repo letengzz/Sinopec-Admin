@@ -28,6 +28,7 @@ import {
   fetchAttendanceTemplates,
   importDingTalkAttendance,
   saveAttendanceManual,
+  saveAttendanceManualBatch,
   uploadAttendanceTemplate,
   type AttendanceExportPersonOption,
   type AttendanceImportResult,
@@ -37,8 +38,10 @@ import { saveBase64File } from '../../../utils/download';
 import { fetchDepartments, fetchUsers } from '../../../services/permission';
 import type { DepartmentItem } from '../../../types/permission';
 import {
+  buildAttendanceBatchItems,
   judgeAttendanceDay,
   resolveDayHours,
+  type AttendanceBatchCandidate,
   type AttendanceDayStatus,
   type AttendanceDayVerdict,
   type AttendanceManualOverride,
@@ -557,6 +560,219 @@ const standardLines = computed(() =>
   }),
 );
 
+// --- 批量修改考勤 -----------------------------------------------------------
+
+/**
+ * 批量弹窗只改「当前人员 × 当前月份」，人换了、月份翻了要重新开一次 ——
+ * 本月三十来行的草稿与日历共用同一份数据，跨月跨人拼在一起会让改动落到别人头上。
+ *
+ * 草稿存 date（YYYY-MM-DD）→ 用户填的两个数字；null 表示留空（回到自动计算）。
+ * 真正提交哪些天由 buildAttendanceBatchItems 决定，口径见 utils/attendance.ts。
+ */
+const batchVisible = ref(false);
+const batchSaving = ref(false);
+const batchDraft = ref<Map<string, AttendanceManualOverride>>(new Map());
+/** 批量填入的日期区间（只能选本月） */
+const batchRange = ref<[Date, Date] | null>(null);
+const batchFillHours = ref<number | null>(null);
+const batchFillOvertime = ref<number | null>(null);
+
+const round1 = (value: number): number => Math.round(value * 10) / 10;
+
+function dayKeyOf(value: Date): string {
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+}
+
+/** 日期区间只能选本月：草稿是按当前月份建的，跨月的日期没有对应的行。 */
+function isOutsideMonth(value: Date): boolean {
+  return value.getFullYear() !== year.value || value.getMonth() !== month.value;
+}
+
+const batchPersonName = computed(
+  () => projectMembers.value.find((person) => person.id === selectedPerson.value)?.nickname ?? '',
+);
+
+/** 有考勤记录的天才允许改：空白格子（周末 / 没数据）没有自动值可比，改了也说不清算不算出勤。 */
+const batchCandidates = computed<AttendanceBatchCandidate[]>(() =>
+  calendarDays.value
+    .filter((day) => day.inMonth && day.record)
+    .map((day) => ({
+      workDate: `${currentMonthKey()}-${pad(day.date)}`,
+      autoHours: round1(day.record!.hours),
+      autoOvertime: round1(day.record!.overtime?.hours ?? 0),
+      hours: round1(day.hours),
+      overtime: round1(day.overtime),
+    })),
+);
+
+const batchChanges = computed(() =>
+  buildAttendanceBatchItems(batchCandidates.value, batchDraft.value),
+);
+
+/** 改过的天数（日期集合）：列表里给这几行描边，一眼看出改了哪些。 */
+const batchChangedKeys = computed(
+  () => new Set(batchChanges.value.map((item) => item.workDate)),
+);
+
+interface BatchRow {
+  dateKey: string;
+  dayNumber: number;
+  weekdayKey: (typeof weekdays)[number];
+  weekend: boolean;
+  status: DayStatus | null;
+  hasRecord: boolean;
+  /** 草稿值；null = 留空（按打卡自动计算） */
+  hours: number | null;
+  overtime: number | null;
+  changed: boolean;
+}
+
+const batchRows = computed<BatchRow[]>(() => {
+  const monthKey = currentMonthKey();
+  return calendarDays.value
+    .filter((day) => day.inMonth)
+    .map((day) => {
+      const dateKey = `${monthKey}-${pad(day.date)}`;
+      const weekday = new Date(year.value, month.value, day.date).getDay();
+      const draft = batchDraft.value.get(dateKey);
+      return {
+        dateKey,
+        dayNumber: day.date,
+        weekdayKey: weekdays[(weekday + 6) % 7]!,
+        weekend: weekday === 0 || weekday === 6,
+        status: day.record?.status ?? null,
+        hasRecord: Boolean(day.record),
+        hours: draft ? draft.hours : null,
+        overtime: draft ? draft.overtime : null,
+        changed: batchChangedKeys.value.has(dateKey),
+      };
+    });
+});
+
+/** 打开时把「当前生效值」灌进草稿：用户看到的就是日历上的数字，改起来只是微调。 */
+function initBatchDraft(): void {
+  const monthKey = currentMonthKey();
+  const next = new Map<string, AttendanceManualOverride>();
+  for (const day of calendarDays.value) {
+    if (!day.inMonth || !day.record) continue;
+    next.set(`${monthKey}-${pad(day.date)}`, {
+      hours: round1(day.hours),
+      overtime: round1(day.overtime),
+    });
+  }
+  batchDraft.value = next;
+}
+
+function openBatch(): void {
+  if (!selectedPerson.value) {
+    ElMessage.warning(t('layout.attendance.personEmpty'));
+    return;
+  }
+  initBatchDraft();
+  // 默认整月：最常见的用法是「这个月都按同一个数改」。
+  batchRange.value = [new Date(year.value, month.value, 1), new Date(year.value, month.value + 1, 0)];
+  batchFillHours.value = null;
+  batchFillOvertime.value = null;
+  batchVisible.value = true;
+}
+
+function setBatchValue(
+  dateKey: string,
+  field: 'hours' | 'overtime',
+  value: number | null | undefined,
+): void {
+  const current = batchDraft.value.get(dateKey) ?? { hours: null, overtime: null };
+  const next = new Map(batchDraft.value);
+  next.set(dateKey, { ...current, [field]: value ?? null });
+  batchDraft.value = next;
+}
+
+/** 单行恢复自动：两个数字都留空，相当于「这天按打卡算」。 */
+function resetBatchRow(dateKey: string): void {
+  const next = new Map(batchDraft.value);
+  next.set(dateKey, { hours: null, overtime: null });
+  batchDraft.value = next;
+}
+
+/** 区间内的日期（含两端）；两端顺序颠倒了也能用。 */
+function batchRangeKeys(): { start: string; end: string } | null {
+  const [from, to] = batchRange.value ?? [];
+  if (!from || !to) return null;
+  const start = dayKeyOf(from);
+  const end = dayKeyOf(to);
+  return start <= end ? { start, end } : { start: end, end: start };
+}
+
+/**
+ * 批量填入：把区间内每天改成同一个值。
+ * mode='fill' 只替换填了数的那一项（另一项保持原样）；mode='auto' 把两项都清空。
+ */
+function applyBatchFill(mode: 'fill' | 'auto'): void {
+  const range = batchRangeKeys();
+  if (!range) {
+    ElMessage.warning(t('layout.attendance.batch.rangeRequired'));
+    return;
+  }
+  if (mode === 'fill' && batchFillHours.value === null && batchFillOvertime.value === null) {
+    ElMessage.warning(t('layout.attendance.batch.valueRequired'));
+    return;
+  }
+
+  const next = new Map(batchDraft.value);
+  let count = 0;
+  for (const row of batchRows.value) {
+    if (!row.hasRecord || row.dateKey < range.start || row.dateKey > range.end) continue;
+    const current = next.get(row.dateKey) ?? { hours: null, overtime: null };
+    next.set(
+      row.dateKey,
+      mode === 'auto'
+        ? { hours: null, overtime: null }
+        : {
+            hours: batchFillHours.value === null ? current.hours : round1(batchFillHours.value),
+            overtime:
+              batchFillOvertime.value === null ? current.overtime : round1(batchFillOvertime.value),
+          },
+    );
+    count += 1;
+  }
+  batchDraft.value = next;
+
+  if (count === 0) ElMessage.warning(t('layout.attendance.batch.rangeEmpty'));
+  else if (mode === 'auto') ElMessage.success(t('layout.attendance.batch.autoApplied', { count }));
+  else ElMessage.success(t('layout.attendance.batch.filled', { count }));
+}
+
+async function submitBatch(): Promise<void> {
+  const userId = selectedPerson.value;
+  const items = batchChanges.value;
+  if (!userId) {
+    ElMessage.warning(t('layout.attendance.personEmpty'));
+    return;
+  }
+  if (items.length === 0) {
+    ElMessage.warning(t('layout.attendance.batch.nothing'));
+    return;
+  }
+
+  batchSaving.value = true;
+  try {
+    const result = await saveAttendanceManualBatch({ userId, items });
+    // 只合并本次写到的天：批量弹窗期间别的地方没改，整份覆盖也可以，但不清空更稳。
+    const next = new Map(monthOverrides.value);
+    for (const saved of result.saved) {
+      if (saved.manualHours === null && saved.manualOvertime === null) next.delete(saved.workDate);
+      else next.set(saved.workDate, { hours: saved.manualHours, overtime: saved.manualOvertime });
+    }
+    monthOverrides.value = next;
+    batchVisible.value = false;
+    ElMessage.success(t('layout.attendance.batch.saved', { count: result.count }));
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    batchSaving.value = false;
+  }
+}
+
 // --- 导入钉钉考勤 -----------------------------------------------------------
 
 const importVisible = ref(false);
@@ -970,7 +1186,7 @@ watch(selectedProject, () => {
 
 <template>
   <div>
-    <!-- 工具条分两组：筛选项（项目 / 人员）与操作（导入 / 导出 / 设置）。
+    <!-- 工具条分两组：筛选项（项目 / 人员）与操作（导入 / 导出 / 批量修改 / 设置）。
          宽屏仍是一整行；手机上两组各占一行，组内元素等分宽度。 -->
     <div class="nomi-page-toolbar nomi-page-toolbar--end attendance-toolbar">
       <div class="attendance-filters">
@@ -1013,6 +1229,9 @@ watch(selectedProject, () => {
         </button>
         <button type="button" class="nomi-btn nomi-btn--primary" @click="openExport">
           <NomiIcon name="external" :size="15" />{{ t('layout.attendance.export') }}
+        </button>
+        <button type="button" class="nomi-btn" @click="openBatch">
+          <NomiIcon name="sliders" :size="15" />{{ t('layout.attendance.batch.button') }}
         </button>
         <button type="button" class="nomi-btn" @click="openSettings">
           <NomiIcon name="settings" :size="15" />{{ t('layout.attendance.settings.button') }}
@@ -1535,6 +1754,167 @@ watch(selectedProject, () => {
         </ElButton>
         <ElButton type="primary" @click="orderVisible = false">
           {{ t('auth.common.close') }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!--
+      批量修改：一天一天点开改，补一周工时就要点七次。这里把当月有记录的天列成一张表，
+      既能逐行改，也能按日期区间一次填成同一个值（比如整周都记 8 小时）。
+      只改「记多少小时」，打卡记录和状态仍按打卡算 —— 和单日详情同一个口径。
+    -->
+    <ElDialog
+      v-model="batchVisible"
+      :title="t('layout.attendance.batch.title')"
+      :width="isMobile ? '94%' : '720px'"
+      append-to-body
+      align-center
+      destroy-on-close
+    >
+      <div class="batch-head">
+        <p class="batch-scope">
+          <NomiIcon name="user" :size="14" />
+          <strong>{{ batchPersonName }}</strong>
+          <em>·</em>
+          <span>{{ monthLabel }}</span>
+        </p>
+        <span class="batch-summary">
+          {{ t('layout.attendance.batch.summary', { count: batchChanges.length }) }}
+        </span>
+      </div>
+
+      <section class="batch-fill">
+        <h4 class="batch-fill-title">
+          {{ t('layout.attendance.batch.fillTitle') }}
+          <NomiFieldTip :content="t('layout.attendance.batch.fillHint')" />
+        </h4>
+        <div class="batch-fill-fields">
+          <label class="batch-field batch-field--range">
+            <span>{{ t('layout.attendance.batch.range') }}</span>
+            <ElDatePicker
+              v-model="batchRange"
+              type="daterange"
+              class="batch-range-picker"
+              :disabled-date="isOutsideMonth"
+              :start-placeholder="t('layout.attendance.batch.rangeStart')"
+              :end-placeholder="t('layout.attendance.batch.rangeEnd')"
+              unlink-panels
+            />
+          </label>
+          <label class="batch-field">
+            <span>{{ t('layout.attendance.detail.hours') }}</span>
+            <ElInputNumber
+              v-model="batchFillHours"
+              class="batch-fill-number"
+              :min="0"
+              :max="24"
+              :step="0.5"
+              :precision="1"
+              :placeholder="t('layout.attendance.batch.keep')"
+              controls-position="right"
+            />
+          </label>
+          <label class="batch-field">
+            <span>{{ t('layout.attendance.detail.overtime') }}</span>
+            <ElInputNumber
+              v-model="batchFillOvertime"
+              class="batch-fill-number"
+              :min="0"
+              :max="24"
+              :step="0.5"
+              :precision="1"
+              :placeholder="t('layout.attendance.batch.keep')"
+              controls-position="right"
+            />
+          </label>
+          <div class="batch-fill-actions">
+            <ElButton size="small" type="primary" plain @click="applyBatchFill('fill')">
+              {{ t('layout.attendance.batch.fillApply') }}
+            </ElButton>
+            <ElButton size="small" text @click="applyBatchFill('auto')">
+              {{ t('layout.attendance.batch.fillAuto') }}
+            </ElButton>
+          </div>
+        </div>
+      </section>
+
+      <div class="batch-list-head">
+        <span>{{ t('layout.attendance.batch.day') }}</span>
+        <span>{{ t('layout.attendance.detail.hours') }}</span>
+        <span>{{ t('layout.attendance.detail.overtime') }}</span>
+        <span aria-hidden="true" />
+      </div>
+
+      <ul v-if="batchRows.some((row) => row.hasRecord)" class="batch-list">
+        <li
+          v-for="row in batchRows"
+          :key="row.dateKey"
+          class="batch-row"
+          :class="{
+            'is-weekend': row.weekend,
+            'is-empty': !row.hasRecord,
+            'is-changed': row.changed,
+          }"
+        >
+          <span class="batch-date">
+            <strong>{{ row.dayNumber }}</strong>
+            <em class="batch-weekday">{{ t(`layout.attendance.weekdays.${row.weekdayKey}`) }}</em>
+            <span v-if="row.status" class="nomi-tag" :class="statusTag(row.status)">
+              {{ t(`layout.attendance.filters.${row.status}`) }}
+            </span>
+            <em v-else class="batch-muted">{{ t('layout.attendance.batch.noRecord') }}</em>
+          </span>
+          <ElInputNumber
+            :model-value="row.hours"
+            class="batch-number"
+            size="small"
+            :min="0"
+            :max="24"
+            :step="0.5"
+            :precision="1"
+            :disabled="!row.hasRecord"
+            :placeholder="t('layout.attendance.batch.auto')"
+            controls-position="right"
+            @update:model-value="(value) => setBatchValue(row.dateKey, 'hours', value)"
+          />
+          <ElInputNumber
+            :model-value="row.overtime"
+            class="batch-number"
+            size="small"
+            :min="0"
+            :max="24"
+            :step="0.5"
+            :precision="1"
+            :disabled="!row.hasRecord"
+            :placeholder="t('layout.attendance.batch.auto')"
+            controls-position="right"
+            @update:model-value="(value) => setBatchValue(row.dateKey, 'overtime', value)"
+          />
+          <button
+            type="button"
+            class="batch-reset"
+            :disabled="!row.hasRecord"
+            :title="t('layout.attendance.batch.rowAuto')"
+            :aria-label="t('layout.attendance.batch.rowAuto')"
+            @click="resetBatchRow(row.dateKey)"
+          >
+            <NomiIcon name="reset" :size="13" />
+          </button>
+        </li>
+      </ul>
+      <p v-else class="batch-empty">{{ t('layout.attendance.batch.empty') }}</p>
+
+      <p class="batch-hint">{{ t('layout.attendance.batch.hint') }}</p>
+
+      <template #footer>
+        <ElButton @click="batchVisible = false">{{ t('auth.common.cancel') }}</ElButton>
+        <ElButton
+          type="primary"
+          :loading="batchSaving"
+          :disabled="batchChanges.length === 0"
+          @click="submitBatch"
+        >
+          {{ t('layout.attendance.batch.save') }}
         </ElButton>
       </template>
     </ElDialog>
@@ -2636,6 +3016,266 @@ watch(selectedProject, () => {
   .detail-body {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
+  }
+}
+
+/* --- 批量修改 ------------------------------------------------------------ */
+
+.batch-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.batch-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.batch-scope strong {
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.batch-scope em {
+  font-style: normal;
+}
+
+/* 「待保存 N 天」钉在右侧：改了几处是关窗前最想知道的那个数。 */
+.batch-summary {
+  margin-left: auto;
+  padding: 2px 8px;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: var(--el-color-primary-light-9, #f0f5ff);
+  border-radius: 999px;
+}
+
+.batch-fill {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--nomi-page-bg);
+  border: 1px solid var(--nomi-border);
+  border-radius: var(--nomi-radius-sm);
+}
+
+.batch-fill-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.batch-fill-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 104px 104px max-content;
+  gap: 8px 10px;
+  align-items: end;
+}
+
+.batch-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.batch-range-picker {
+  width: 100%;
+}
+
+.batch-fill-number {
+  width: 100%;
+}
+
+.batch-fill-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 表头与行共用同一套列宽，数字框才对得齐。 */
+.batch-list-head,
+.batch-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px 104px 28px;
+  gap: 8px;
+  align-items: center;
+}
+
+.batch-list-head {
+  padding: 0 8px 6px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.batch-list {
+  max-height: 44vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--nomi-border);
+  border-radius: var(--nomi-radius-sm);
+}
+
+.batch-row {
+  padding: 6px 8px;
+  border-left: 3px solid transparent;
+}
+
+.batch-row + .batch-row {
+  border-top: 1px solid var(--nomi-border);
+}
+
+/* 改过的行用主色描左边：三十来行里一眼看得出动了哪几天。 */
+.batch-row.is-changed {
+  background: var(--el-color-primary-light-9, #f0f5ff);
+  border-left-color: var(--el-color-primary);
+}
+
+.batch-row.is-empty {
+  background: var(--nomi-page-bg);
+}
+
+.batch-date {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.batch-date strong {
+  min-width: 20px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-weekday {
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-style: normal;
+}
+
+.batch-row.is-weekend .batch-date strong,
+.batch-row.is-weekend .batch-weekday {
+  color: var(--fg-muted);
+}
+
+.batch-date .nomi-tag {
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.batch-muted {
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-style: normal;
+}
+
+.batch-reset {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 1px solid var(--nomi-border);
+  border-radius: var(--nomi-radius-sm);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.batch-reset:hover:not(:disabled) {
+  color: var(--el-color-primary);
+  border-color: var(--el-color-primary);
+}
+
+.batch-reset:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.batch-empty {
+  padding: 24px 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.batch-hint {
+  margin: 10px 0 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 手机上弹窗是屏宽九成：批量填入退回两列，数字框不固定宽度，避免被压成一条线。 */
+@media (max-width: 640px) {
+  .batch-fill-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* 日期区间和按钮各占整行，两个数字框并排。 */
+  .batch-field--range,
+  .batch-fill-actions {
+    grid-column: 1 / -1;
+  }
+
+  .batch-fill-actions {
+    justify-content: flex-end;
+  }
+
+  .batch-list-head {
+    display: none;
+  }
+
+  /* 列宽按 320px 反推：日期列 88 + 两个 78 的数字框 + 26 的重置键 + 间距。 */
+  .batch-list-head,
+  .batch-row {
+    grid-template-columns: minmax(74px, 1fr) 78px 78px 26px;
+    gap: 4px;
+  }
+
+  .batch-row {
+    padding: 6px 4px;
+    border-left-width: 2px;
+  }
+
+  .batch-date {
+    gap: 3px;
+  }
+
+  /* 窄屏日期列只有七十来像素，状态标签另起一行，不跟「03 周四」抢宽度。 */
+  .batch-date .nomi-tag,
+  .batch-muted {
+    flex: 1 1 100%;
+  }
+}
+
+/* 四个操作按钮在手机上按 2×2 排：一行放四个会把文字挤成两行。 */
+@media (max-width: 480px) {
+  .attendance-actions {
+    flex-wrap: wrap;
+  }
+
+  .attendance-actions > .nomi-btn {
+    flex: 1 1 calc(50% - 4px);
   }
 }
 

@@ -95,6 +95,27 @@ export function saveAttendanceManual(payload: {
   });
 }
 
+/** 批量改某人若干天的考勤时长 / 加班时长；hours 传 null 表示回到自动计算。 */
+export interface AttendanceBatchManualResult {
+  userId: number;
+  count: number;
+  saved: Array<{
+    workDate: string;
+    manualHours: number | null;
+    manualOvertime: number | null;
+  }>;
+}
+
+export function saveAttendanceManualBatch(payload: {
+  userId: number;
+  items: Array<{ workDate: string; hours: number | null; overtime: number | null }>;
+}): Promise<AttendanceBatchManualResult> {
+  return apiFetch<AttendanceBatchManualResult>('/api/admin/attendance/day-batch', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
 /** 导出模板：管理员上传的分包考勤表原件。 */
 export interface AttendanceTemplateItem {
   id: number;

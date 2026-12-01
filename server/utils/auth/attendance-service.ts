@@ -521,6 +521,27 @@ export async function listAttendanceMonth(userId: number, month: string): Promis
 /** 手动时长的合法区间：一天最多 24 小时，一位小数。 */
 const MAX_MANUAL_HOURS = 24;
 
+/**
+ * 考勤日期必须是真实存在的一天。
+ *
+ * 只校验 `YYYY-MM-DD` 的形状不够：`2026-13-40` 在非严格 sql_mode 下会被 MySQL
+ * 悄悄写成 `0000-00-00`，日历上就会多出一行谁也看不见、也删不掉的记录。
+ */
+export function normalizeWorkDate(value: unknown): string {
+  const workDate = typeof value === 'string' ? value.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) throw new ApiError('考勤日期格式不正确');
+  const [year, month, day] = workDate.split('-').map(Number) as [number, number, number];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    throw new ApiError('考勤日期不正确');
+  }
+  return workDate;
+}
+
 function normalizeManualHours(value: unknown, label: string): number | null {
   if (value === null || value === undefined || value === '') return null;
   const num = Number(value);
@@ -528,6 +549,37 @@ function normalizeManualHours(value: unknown, label: string): number | null {
     throw new ApiError(`${label}需要在 0 到 ${MAX_MANUAL_HOURS} 小时之间`);
   }
   return Math.round(num * 10) / 10;
+}
+
+/** 单日 / 批量共用的写入逻辑：连接池和事务连接都能传进来。 */
+interface Queryable {
+  query(sql: string, values: unknown[]): Promise<unknown>;
+}
+
+async function writeManualHours(
+  db: Queryable,
+  userId: number,
+  workDate: string,
+  manualHours: number | null,
+  manualOvertime: number | null,
+  ts: number,
+): Promise<void> {
+  if (manualHours === null && manualOvertime === null) {
+    await db.query(
+      'UPDATE `attendance_day` SET `manual_hours` = NULL, `manual_overtime` = NULL, `update_time` = ? WHERE `user_id` = ? AND `work_date` = ?',
+      [ts, userId, workDate],
+    );
+    await db.query(
+      "DELETE FROM `attendance_day` WHERE `user_id` = ? AND `work_date` = ? AND `punches` = ''",
+      [userId, workDate],
+    );
+    return;
+  }
+
+  await db.query(
+    "INSERT INTO `attendance_day` (`user_id`,`work_date`,`punches`,`source`,`update_time`,`manual_hours`,`manual_overtime`) VALUES (?, ?, '', 'manual', ?, ?, ?) ON DUPLICATE KEY UPDATE `manual_hours`=VALUES(`manual_hours`), `manual_overtime`=VALUES(`manual_overtime`), `update_time`=VALUES(`update_time`)",
+    [userId, workDate, ts, manualHours, manualOvertime],
+  );
 }
 
 /**
@@ -547,28 +599,70 @@ export async function saveAttendanceManual(
   overtime: unknown,
 ): Promise<{ manualHours: number | null; manualOvertime: number | null }> {
   if (!Number.isInteger(userId) || userId <= 0) throw new ApiError('请先选择人员');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) throw new ApiError('考勤日期格式不正确');
+  const day = normalizeWorkDate(workDate);
 
   const manualHours = normalizeManualHours(hours, '考勤时长');
   const manualOvertime = normalizeManualHours(overtime, '加班时长');
+  await writeManualHours(getPool(), userId, day, manualHours, manualOvertime, nowSeconds());
+  return { manualHours, manualOvertime };
+}
 
-  const pool = getPool();
-  const ts = nowSeconds();
-  if (manualHours === null && manualOvertime === null) {
-    await pool.query(
-      'UPDATE `attendance_day` SET `manual_hours` = NULL, `manual_overtime` = NULL, `update_time` = ? WHERE `user_id` = ? AND `work_date` = ?',
-      [ts, userId, workDate],
-    );
-    await pool.query(
-      "DELETE FROM `attendance_day` WHERE `user_id` = ? AND `work_date` = ? AND `punches` = ''",
-      [userId, workDate],
-    );
-    return { manualHours: null, manualOvertime: null };
+/** 批量改的上限：一个月 31 天，两月一起改也够用，避免一次请求写太多行。 */
+const MAX_BATCH_DAYS = 62;
+
+export interface AttendanceBatchSaved {
+  workDate: string;
+  manualHours: number | null;
+  manualOvertime: number | null;
+}
+
+/**
+ * 批量改某人若干天的考勤时长 / 加班时长。
+ *
+ * 整批放在一个事务里：三十来天里有一条不合法就整批不写，否则日历上会出现
+ * 「改了一半」的状态，比不改更让人困惑。同一天出现多次以最后一条为准。
+ */
+export async function saveAttendanceManualBatch(
+  userId: number,
+  items: unknown,
+): Promise<AttendanceBatchSaved[]> {
+  if (!Number.isInteger(userId) || userId <= 0) throw new ApiError('请先选择人员');
+  if (!Array.isArray(items) || items.length === 0) throw new ApiError('请先选择要修改的日期');
+  if (items.length > MAX_BATCH_DAYS) throw new ApiError(`一次最多修改 ${MAX_BATCH_DAYS} 天`);
+
+  const byDate = new Map<string, { manualHours: number | null; manualOvertime: number | null }>();
+  for (const raw of items) {
+    const item = (raw ?? {}) as { workDate?: unknown; hours?: unknown; overtime?: unknown };
+    const workDate = normalizeWorkDate(item.workDate);
+    byDate.set(workDate, {
+      manualHours: normalizeManualHours(item.hours, '考勤时长'),
+      manualOvertime: normalizeManualHours(item.overtime, '加班时长'),
+    });
   }
 
-  await pool.query(
-    "INSERT INTO `attendance_day` (`user_id`,`work_date`,`punches`,`source`,`update_time`,`manual_hours`,`manual_overtime`) VALUES (?, ?, '', 'manual', ?, ?, ?) ON DUPLICATE KEY UPDATE `manual_hours`=VALUES(`manual_hours`), `manual_overtime`=VALUES(`manual_overtime`), `update_time`=VALUES(`update_time`)",
-    [userId, workDate, ts, manualHours, manualOvertime],
-  );
-  return { manualHours, manualOvertime };
+  const connection = await getPool().getConnection();
+  const ts = nowSeconds();
+  try {
+    await connection.beginTransaction();
+    for (const [workDate, value] of byDate) {
+      await writeManualHours(
+        connection,
+        userId,
+        workDate,
+        value.manualHours,
+        value.manualOvertime,
+        ts,
+      );
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+
+  return [...byDate.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([workDate, value]) => ({ workDate, ...value }));
 }

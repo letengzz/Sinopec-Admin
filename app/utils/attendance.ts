@@ -140,6 +140,62 @@ export function resolveDayHours(
   };
 }
 
+/** 批量改时长时的一行：这一天的自动值（按打卡算）与当前生效值（可能已带人工值）。 */
+export interface AttendanceBatchCandidate {
+  workDate: string;
+  autoHours: number;
+  autoOvertime: number;
+  hours: number;
+  overtime: number;
+}
+
+/** 批量提交的一条：null 表示这一项回到「按打卡自动计算」。 */
+export interface AttendanceBatchItem {
+  workDate: string;
+  hours: number | null;
+  overtime: number | null;
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/**
+ * 从批量弹窗的草稿里挑出真正要写库的天。
+ *
+ * 三条口径，和单日详情弹窗保持一致：
+ *   1. 没动过（目标值等于当前生效值）的天不提交 —— 一个月三十来行，只写改过的；
+ *   2. 草稿留空 = 回到自动：目标值取当天按打卡算出来的数；
+ *   3. 目标值和自动值一样时存 null，避免「手动」标记常挂在明细上。
+ */
+export function buildAttendanceBatchItems(
+  candidates: readonly AttendanceBatchCandidate[],
+  drafts: ReadonlyMap<string, AttendanceManualOverride>,
+): AttendanceBatchItem[] {
+  const items: AttendanceBatchItem[] = [];
+  for (const candidate of candidates) {
+    const draft = drafts.get(candidate.workDate);
+    if (!draft) continue;
+
+    const autoHours = round1(candidate.autoHours);
+    const autoOvertime = round1(candidate.autoOvertime);
+    const targetHours = draft.hours === null ? autoHours : round1(draft.hours);
+    const targetOvertime = draft.overtime === null ? autoOvertime : round1(draft.overtime);
+
+    const unchanged =
+      Math.abs(targetHours - round1(candidate.hours)) < 0.05 &&
+      Math.abs(targetOvertime - round1(candidate.overtime)) < 0.05;
+    if (unchanged) continue;
+
+    items.push({
+      workDate: candidate.workDate,
+      hours: Math.abs(targetHours - autoHours) < 0.05 ? null : targetHours,
+      overtime: Math.abs(targetOvertime - autoOvertime) < 0.05 ? null : targetOvertime,
+    });
+  }
+  return items;
+}
+
 export function toMinutes(time: string): number {
   const [hour = 0, minute = 0] = time.split(':').map(Number);
   return hour * 60 + minute;

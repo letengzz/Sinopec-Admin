@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1148 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1173 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -398,6 +398,31 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.analytics.visits', module: 'layout', zh: '访问数', en: 'Visits' },
   { key: 'layout.analytics.year', module: 'layout', zh: '2026 年', en: '2026' },
   { key: 'layout.attendance.adjust', module: 'layout', zh: '补卡申请', en: 'Correction request' },
+  { key: 'layout.attendance.batch.auto', module: 'layout', zh: '自动', en: 'Auto' },
+  { key: 'layout.attendance.batch.autoApplied', module: 'layout', zh: '已把 {count} 天恢复为自动计算，点「保存修改」后生效', en: '{count} days back to automatic — click Save changes to apply' },
+  { key: 'layout.attendance.batch.button', module: 'layout', zh: '批量修改', en: 'Batch edit' },
+  { key: 'layout.attendance.batch.day', module: 'layout', zh: '日期', en: 'Date' },
+  { key: 'layout.attendance.batch.empty', module: 'layout', zh: '本月还没有考勤数据，先导入钉钉考勤报表。', en: 'No attendance this month yet. Import a DingTalk attendance report first.' },
+  { key: 'layout.attendance.batch.fillApply', module: 'layout', zh: '填入', en: 'Fill' },
+  { key: 'layout.attendance.batch.fillAuto', module: 'layout', zh: '恢复自动', en: 'Reset to auto' },
+  { key: 'layout.attendance.batch.fillHint', module: 'layout', zh: '选好日期范围，填上工时或加班后点「填入」，这段日期就都改成这个数；留空的项保持原样。「恢复自动」把这段日期改回按打卡计算。', en: 'Pick a date range, enter hours or overtime, then click Fill to set every day in it to that value. Blank fields stay unchanged; Reset to auto puts the range back to the punch-based calculation.' },
+  { key: 'layout.attendance.batch.fillTitle', module: 'layout', zh: '按日期批量填入', en: 'Fill a date range' },
+  { key: 'layout.attendance.batch.filled', module: 'layout', zh: '已填入 {count} 天，点「保存修改」后生效', en: 'Filled {count} days — click Save changes to apply' },
+  { key: 'layout.attendance.batch.hint', module: 'layout', zh: '只改「这一天记多少小时」，打卡记录和上下班状态仍按打卡算；重新导入考勤报表后，这些手工值会被报表结果覆盖。', en: 'Only the hours recorded for each day change. Punch records and status still follow the punches, and these manual values are overwritten the next time attendance is imported.' },
+  { key: 'layout.attendance.batch.keep', module: 'layout', zh: '不修改', en: 'Keep' },
+  { key: 'layout.attendance.batch.noRecord', module: 'layout', zh: '无记录', en: 'No record' },
+  { key: 'layout.attendance.batch.nothing', module: 'layout', zh: '还没有改动', en: 'Nothing changed yet' },
+  { key: 'layout.attendance.batch.range', module: 'layout', zh: '日期范围', en: 'Date range' },
+  { key: 'layout.attendance.batch.rangeEmpty', module: 'layout', zh: '这段日期里没有可修改的考勤记录', en: 'No editable attendance in this range' },
+  { key: 'layout.attendance.batch.rangeEnd', module: 'layout', zh: '结束日期', en: 'End date' },
+  { key: 'layout.attendance.batch.rangeRequired', module: 'layout', zh: '请先选择日期范围', en: 'Pick a date range first' },
+  { key: 'layout.attendance.batch.rangeStart', module: 'layout', zh: '开始日期', en: 'Start date' },
+  { key: 'layout.attendance.batch.rowAuto', module: 'layout', zh: '恢复自动计算', en: 'Back to automatic' },
+  { key: 'layout.attendance.batch.save', module: 'layout', zh: '保存修改', en: 'Save changes' },
+  { key: 'layout.attendance.batch.saved', module: 'layout', zh: '已修改 {count} 天考勤', en: 'Updated attendance for {count} days' },
+  { key: 'layout.attendance.batch.summary', module: 'layout', zh: '待保存 {count} 天', en: '{count} days to save' },
+  { key: 'layout.attendance.batch.title', module: 'layout', zh: '批量修改考勤', en: 'Batch edit attendance' },
+  { key: 'layout.attendance.batch.valueRequired', module: 'layout', zh: '请先填写工时或加班时长', en: 'Enter hours or overtime first' },
   { key: 'layout.attendance.departments.finance', module: 'layout', zh: '财务部', en: 'Finance' },
   { key: 'layout.attendance.departments.market', module: 'layout', zh: '市场运营中心', en: 'Marketing' },
   { key: 'layout.attendance.departments.product', module: 'layout', zh: '产品设计中心', en: 'Product & Design' },
