@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # 多阶段构建：只在产物镜像里留下「跑起来需要的东西」。
 #
 # 三个阶段的分工不能合并：
@@ -20,7 +21,14 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 # pnpm 场景下这条命令自带 `corepack enable` —— alpine 基础镜像不自带 pnpm。
 # corepack 会挑一个当前稳定的 pnpm；要钉死版本就在 package.json 里加 packageManager 字段。
-RUN corepack enable && pnpm install --frozen-lockfile
+#
+# 挂一个 pnpm store 缓存：改一个依赖就会让「依赖层」失效、整层重装，
+# 没有缓存时每次都要重新下载几百 MB（在学校/公司网络里能拖几分钟）。
+# `--prefer-offline` 让 pnpm 优先用本地 store，缺的才去网上取；
+# 锁文件里的 integrity 仍会校验，不会装到版本不对的包。
+# 需要 BuildKit（Docker 23+ 默认开启，compose build 走的就是它）。
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+    corepack enable && pnpm install --frozen-lockfile --prefer-offline
 
 # ---------------------------------------------------------------------------
 # build：构建层
@@ -40,11 +48,16 @@ WORKDIR /app
 # `pnpm build` 报 exit 1，日志上方躺着 `JavaScript heap out of memory`。
 # 那 40 多分钟基本都耗在 GC 上，不是在编译。
 #
+# ⚠️ 这个值**不是越大越好**：堆上限超过机器内存时，Node 会认为「还有很多余量」，
+# 继续往里塞对象，于是进程被换页到 swap —— 表现就是内存打满、CPU 也被
+# kswapd 和 GC 一起打满，构建时间反而从几分钟变成几十分钟。
+# 经验值：`NODE_MAX_OLD_SPACE` ≈ 物理内存的 60%，且**必须**留够给 MySQL 和系统。
+#
 # 用 build arg 按机器内存调，不必改文件：
-#   2~4G 机器：--build-arg NODE_MAX_OLD_SPACE=2048
-#   8G 以上  ：--build-arg NODE_MAX_OLD_SPACE=4096
-# 这只是「允许用多少」，不是「一定会用」。机器本身内存不够时（比如 2G 还要同时
-# 跑 MySQL），要么加 swap，要么在别处构建好再把镜像传上来 —— 见 docs/部署指南.md。
+#   2G 机器（同时跑 MySQL）：1536，并加 2G swap
+#   4G 机器            ：2048~2560
+#   8G 以上            ：4096
+# 机器实在太小就在本地/CI 构建好再把镜像传上来 —— 见 docs/部署指南.md 7.3。
 ARG NODE_MAX_OLD_SPACE=3072
 ENV NODE_OPTIONS="--max-old-space-size=${NODE_MAX_OLD_SPACE}"
 # 构建期不做匿名上报，省掉一次失败的网络等待。
