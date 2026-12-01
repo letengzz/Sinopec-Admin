@@ -48,6 +48,12 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # 构建期 Node 堆上限（MB）。pnpm build 在「打包 nitro」这一步要 1G 以上，
+        # 堆不够时表现为「构建几十分钟、进度几乎不动，最后 exit 1」。
+        # 小内存机器在 .env 里写 NODE_MAX_OLD_SPACE=2048 并确保有 swap，
+        # 详见 docs/部署指南.md 7.3。
+        NODE_MAX_OLD_SPACE: ${NODE_MAX_OLD_SPACE:-3072}
     image: nomi-admin-nuxt:local
     restart: unless-stopped
     # 应用不再直接暴露端口：对外由 nginx 占用 3000，再转发到容器网络内的 app:3000。

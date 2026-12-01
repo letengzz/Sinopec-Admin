@@ -33,6 +33,23 @@ RUN corepack enable && pnpm install --frozen-lockfile
 FROM deps AS build
 WORKDIR /app
 
+# 构建期的堆上限：内存尖峰集中在「打 client bundle」和「nitro 打包」两步。
+#
+# 不写这一条时，Node 按机器的物理内存自己算默认上限（通常是内存的一半），
+# 在 2~4G 的测试机上很容易先撞上限：症状是构建卡很久、进度几乎不动，最后
+# `pnpm build` 报 exit 1，日志上方躺着 `JavaScript heap out of memory`。
+# 那 40 多分钟基本都耗在 GC 上，不是在编译。
+#
+# 用 build arg 按机器内存调，不必改文件：
+#   2~4G 机器：--build-arg NODE_MAX_OLD_SPACE=2048
+#   8G 以上  ：--build-arg NODE_MAX_OLD_SPACE=4096
+# 这只是「允许用多少」，不是「一定会用」。机器本身内存不够时（比如 2G 还要同时
+# 跑 MySQL），要么加 swap，要么在别处构建好再把镜像传上来 —— 见 docs/部署指南.md。
+ARG NODE_MAX_OLD_SPACE=3072
+ENV NODE_OPTIONS="--max-old-space-size=${NODE_MAX_OLD_SPACE}"
+# 构建期不做匿名上报，省掉一次失败的网络等待。
+ENV NUXT_TELEMETRY_DISABLED=1
+
 COPY . .
 RUN pnpm build
 
