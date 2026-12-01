@@ -1208,12 +1208,20 @@ watch(selectedProject, () => {
         </label>
         <label class="attendance-filter">
           <span>{{ t('layout.attendance.person') }}</span>
+          <!-- 人员可以点选，也可以直接敲姓名过滤（回车选第一个）：
+               项目下几十上百号人时，翻列表比打字慢得多。搜索范围就是当前项目的人，
+               不跨项目 —— 人员列表本来就按项目收窄，跨项目找人要换项目。 -->
           <ElSelect
             v-model="selectedPerson"
             class="attendance-person-select"
             :loading="projectLoading"
+            filterable
+            default-first-option
             :placeholder="t('layout.attendance.personEmpty')"
           >
+            <template #prefix>
+              <NomiIcon name="search" :size="14" class="attendance-person-search-icon" />
+            </template>
             <ElOption
               v-for="person in projectMembers"
               :key="person.id"
@@ -2127,8 +2135,15 @@ watch(selectedProject, () => {
   width: 190px;
 }
 
+/* 人员下拉可输入过滤，比项目下拉宽一点，容得下搜索图标 + 三个字的名字。 */
 .attendance-person-select {
-  width: 150px;
+  width: 168px;
+}
+
+/* 搜索图标：让人一眼看出这个下拉可以直接打字过滤。 */
+.attendance-person-search-icon {
+  flex-shrink: 0;
+  color: var(--fg-muted);
 }
 
 .attendance-month-nav {
