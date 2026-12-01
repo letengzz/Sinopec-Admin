@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1173 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1174 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -498,6 +498,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.attendance.import.diffSampleTitle', module: 'layout', zh: '本次变化的打卡记录', en: 'Punches that changed' },
   { key: 'layout.attendance.import.done', module: 'layout', zh: '考勤导入完成', en: 'Attendance imported' },
   { key: 'layout.attendance.import.emptyMonth', module: 'layout', zh: '本月还没有考勤数据，先导入钉钉考勤报表。', en: 'No attendance data this month yet. Import a DingTalk report first.' },
+  { key: 'layout.attendance.import.gridSource', module: 'layout', zh: '这份报表没有「原始记录」表，已按「打卡时间」表逐格切分导入：一格里的每个时刻都会拆成独立的打卡记录。', en: 'This report has no “Raw records” sheet, so punches were split out of the “Clock-in time” grid: every time inside a cell becomes its own punch record.' },
   { key: 'layout.attendance.import.invalidRows', module: 'layout', zh: '有 {count} 行因缺少姓名 / 身份证号或时间格式异常被跳过', en: '{count} rows skipped (missing name / ID number or invalid time)' },
   { key: 'layout.attendance.import.matched', module: 'layout', zh: '已匹配 {people} 人，写入 {days} 天打卡记录', en: 'Matched {people} people, wrote {days} day records' },
   { key: 'layout.attendance.import.noPunch', module: 'layout', zh: '当月无打卡', en: 'no punches' },

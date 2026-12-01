@@ -563,6 +563,7 @@
         "diffMore": "{count} more changed days not listed",
         "invalidRows": "{count} rows skipped (missing name / ID number or invalid time)",
         "range": "Report period {from} to {to}",
+        "gridSource": "This report has no “Raw records” sheet, so punches were split out of the “Clock-in time” grid: every time inside a cell becomes its own punch record.",
         "replaced": "Old punches of these people in {months} were replaced for the whole month (including anyone with no punch at all); the calendar now reflects this report.",
         "unmatched": "People without a matching account ({count})",
         "unmatchedHint": "Add their name and ID number in Users, save, then import again.",

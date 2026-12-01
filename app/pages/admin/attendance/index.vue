@@ -1416,6 +1416,10 @@ watch(selectedProject, () => {
             })
           }}
         </p>
+        <!-- 报表没有「原始记录」表时，数据是从「打卡时间」的格子里一格一天切出来的 -->
+        <p v-if="importResult.source === 'grid'" class="import-line import-line--muted">
+          {{ t('layout.attendance.import.gridSource') }}
+        </p>
         <p
           v-if="importResult.matchedPeople > 0 && importResult.months.length"
           class="import-line import-line--muted"

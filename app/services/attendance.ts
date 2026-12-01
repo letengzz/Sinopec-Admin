@@ -40,7 +40,7 @@ export interface AttendanceImportDiff {
 
 export interface AttendanceImportResult {
   fileName: string;
-  /** 报表里读到的明细行数 */
+  /** 报表里读到的打卡条数（明细表按行、格子表按切分出的时刻） */
   totalRows: number;
   /** 匹配到账号的人数 */
   matchedPeople: number;
@@ -54,6 +54,8 @@ export interface AttendanceImportResult {
   months: string[];
   /** 报表表头的统计区间，老报表没写时为 null */
   range: { from: string; to: string } | null;
+  /** 数据来源：`detail` = 原始记录明细；`grid` = 只有「打卡时间」表，逐格切分 */
+  source: 'detail' | 'grid';
   /** 与库里旧值的差异 */
   diff: AttendanceImportDiff;
 }

@@ -2,11 +2,16 @@
  * 钉钉考勤报表导入。
  *
  * 钉钉导出的工作簿有两个 sheet：
- *   - `原始记录`：一次打卡一行，是**明细**，导入只认它；
- *   - `打卡时间`：按「人 × 日」把当天所有时刻挤在一个单元格里，只适合人眼看。
+ *   - `原始记录`：一次打卡一行，是**明细**，每行自带完整日期；
+ *   - `打卡时间`：按「人 × 日」把当天所有时刻挤在一个单元格里，日期只写在表头的
+ *     「1,2,3,六,日,中秋节」标签里。
  *
- * 为什么不用 `打卡时间`：它的日期表头是「1,2,3,六,日,中秋节」这种标签，
- * 只能按列偏移猜日期；而 `原始记录` 每行自带完整日期，解析时不需要猜。
+ * 优先用 `原始记录`：日期不用猜，一行一个时刻，最不容易出错。
+ *
+ * 但有的报表**只有 `打卡时间`**（管理员按「只看打卡时间」的口径导出，或者报表被
+ * 二次整理过）。这种文件不能直接拒收 —— 内容其实一模一样，只是粒度不同，所以
+ * 退回按格子解析：拿报表横幅里的「统计日期：A 至 B」当日期基准，把每个格子里的
+ * 时刻切分开，一天攒成一个 `punches` 串再落库。
  *
  * 落库口径：**只存事实**（某人某天几点打的卡），不存「正常/迟到/半天」——
  * 判定规则是设置里可改的，状态必须由前端按当前设置实时算，否则改一次设置
@@ -25,14 +30,14 @@ import { decryptSecretSafe } from '../security/secret-crypto';
 export const MAX_ATTENDANCE_IMPORT_BYTES = 5 * 1024 * 1024;
 /** 行数上限：1782 行对应 16 人一个月，5 万行足够一个中型公司。 */
 const MAX_ROWS = 50000;
-/** 列数上限：钉钉标准报表是 20 列。 */
-const MAX_COLUMNS = 64;
+/** 列数上限：明细表 20 列；「打卡时间」表是 6 个信息列 + 每天一列（整月 37 列）。 */
+const MAX_COLUMNS = 128;
 /** 单天打卡时刻上限：一天刷十几次脸的极端情况也要能装下。 */
 const MAX_PUNCHES_PER_DAY = 20;
 
 export interface AttendanceImportResult {
   fileName: string;
-  /** 读到的明细行数 */
+  /** 读到的打卡条数：明细表按行数，格子表按切分出的时刻数 */
   totalRows: number;
   /** 匹配到账号的人数 */
   matchedPeople: number;
@@ -46,6 +51,8 @@ export interface AttendanceImportResult {
   months: string[];
   /** 报表表头的统计区间（「统计日期：A 至 B」），旧版报表没写时为 null */
   range: AttendanceReportRange | null;
+  /** 数据来自哪张表：`原始记录` 明细，还是只有 `打卡时间` 时的格子表 */
+  source: AttendanceReportSource;
   /** 与库里旧值的差异：用来回答「我明明改了文件，为什么日历没变」 */
   diff: AttendanceImportDiff;
 }
@@ -74,6 +81,14 @@ export interface AttendanceReportRange {
   from: string;
   to: string;
 }
+
+/**
+ * 打卡数据的来源表。
+ *
+ *   detail：`原始记录`，一行一个时刻，日期在行里；
+ *   grid  ：`打卡时间`，一人一行一天一列，时刻挤在格子里（导入时切分）。
+ */
+export type AttendanceReportSource = 'detail' | 'grid';
 
 interface ParsedPerson {
   name: string;
@@ -145,9 +160,108 @@ export function monthSpanOf(range: AttendanceReportRange): string[] {
   return months;
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+/** `2026-09-05` 加 n 天（跨月、跨年都对）。 */
+function addDays(date: string, days: number): string {
+  const [year = 1970, month = 1, day = 1] = date.split('-').map(Number);
+  const value = new Date(Date.UTC(year, month - 1, day + days));
+  return `${value.getUTCFullYear()}-${pad2(value.getUTCMonth() + 1)}-${pad2(value.getUTCDate())}`;
+}
+
+/** 报表区间覆盖的天数（含首末两日）。 */
+function spanDays(range: AttendanceReportRange): number {
+  const [year = 1970, month = 1, day = 1] = range.from.split('-').map(Number);
+  const [endYear = 1970, endMonth = 1, endDay = 1] = range.to.split('-').map(Number);
+  const start = Date.UTC(year, month - 1, day);
+  const end = Date.UTC(endYear, endMonth - 1, endDay);
+  return Math.round((end - start) / 86400000) + 1;
+}
+
+/**
+ * 一格里的所有打卡时刻。
+ *
+ * `打卡时间` 表的一个格子长这样：`06:30  \n11:31  \n13:20  \n18:01  `，也可能
+ * 掺着「补卡」「外勤」「缺卡」这类文字。只认 `HH:mm`（带秒的 `HH:mm:ss` 也认，
+ * 秒丢掉，和 `原始记录` 的粒度保持一致）。
+ */
+export function splitPunchCell(raw: string): string[] {
+  const times: string[] = [];
+  for (const match of raw.matchAll(/(\d{1,2}):(\d{2})(?::\d{2})?/g)) {
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (!Number.isInteger(hour) || !Number.isInteger(minute)) continue;
+    if (hour > 23 || minute > 59) continue;
+    times.push(`${pad2(hour)}:${pad2(minute)}`);
+  }
+  return times;
+}
+
+/**
+ * `打卡时间` 表的日期表头 → 每一列对应的日期。
+ *
+ * 表头长这样：`1,2,3,4,六,日,7,8,9,10,11,六,日,14,…,中秋节,…,30`。
+ * 数字是几号，`六/日/节假日` 只是那一天的标签，所以日期只能靠**列序**推：
+ *
+ *   1. 列数正好等于区间天数（钉钉导整月/整段时都是这样）→ 直接按区间首日顺延；
+ *   2. 列数多了（表头前有空白列、或末尾多出空列）→ 拿「几号」标签当锚点，
+ *      再用其余数字标签验一遍，对得上才用。
+ *
+ * 两步都推不出来就报错，而不是猜 —— 日期错一位，整月考勤就全错行了。
+ */
+export function resolveGridDates(
+  labels: readonly string[],
+  range: AttendanceReportRange,
+): Array<string | null> {
+  const clean = labels.map((label) => String(label ?? '').trim());
+  const fromDay = Number(range.from.slice(8, 10));
+  const days = spanDays(range);
+
+  // 按锚点列展开成日期，区间外的列（表头前后的空白）留 null。
+  const expand = (anchorIndex: number, anchorDate: string): Array<string | null> =>
+    clean.map((_, index) => {
+      const date = addDays(anchorDate, index - anchorIndex);
+      return date >= range.from && date <= range.to ? date : null;
+    });
+
+  // 数字标签与推出来的日期对不对得上：只要漏一个，就说明锚点选错了。
+  const matches = (dates: Array<string | null>): boolean => {
+    let checked = 0;
+    for (const [index, label] of clean.entries()) {
+      if (!/^\d{1,2}$/.test(label)) continue;
+      checked += 1;
+      const date = dates[index];
+      if (!date || Number(label) !== Number(date.slice(8, 10))) return false;
+    }
+    return checked > 0;
+  };
+
+  if (clean.length === days) {
+    const dates = expand(0, range.from);
+    if (matches(dates)) return dates;
+  }
+
+  // ① 「首日」标签（多数情况是 1 号）当锚点；② 再退到「1 号」标签 = 月初。
+  for (const anchorDay of [fromDay, 1]) {
+    const anchorIndex = clean.findIndex(
+      (label) => /^\d{1,2}$/.test(label) && Number(label) === anchorDay,
+    );
+    if (anchorIndex < 0) continue;
+    const anchorDate = `${range.from.slice(0, 7)}-${pad2(anchorDay)}`;
+    const dates = expand(anchorIndex, anchorDate);
+    if (matches(dates)) return dates;
+  }
+
+  throw new ApiError(
+    '「打卡时间」表里的日期和报表统计区间对不上，无法确定每列是哪一天；请重新导出钉钉考勤报表（带「原始记录」表的那种）',
+  );
+}
+
 /**
  * 花名册：`打卡时间` sheet 一人一行、带姓名和工号，**整月零打卡的人也在里面**。
- * 只取名单，不取打卡内容（那张表的日期表头是「1,2,3,六,日」这种标签，猜不准）。
+ * 只取名单；打卡内容走 `parsePunchGrid`（同一张表，格子里的时刻要切分）。
  */
 function parseRoster(workbook: XLSX.WorkBook): {
   entries: Array<{ name: string; idCard: string }>;
@@ -189,6 +303,8 @@ function parseRoster(workbook: XLSX.WorkBook): {
 /**
  * 解析工作簿：只返回「姓名 + 身份证号 + 日期 + 打卡时刻」，不碰数据库。
  * 抽成纯函数是为了能单测，也为了把「解析失败」和「匹配不上」两类错误分开。
+ *
+ * 两种报表都收：有 `原始记录` 走明细行，只有 `打卡时间` 就走格子表。
  */
 export function parseDingTalkAttendance(buffer: Buffer): {
   sheetName: string;
@@ -196,13 +312,14 @@ export function parseDingTalkAttendance(buffer: Buffer): {
   people: ParsedPerson[];
   invalidRows: number;
   range: AttendanceReportRange | null;
+  source: AttendanceReportSource;
 } {
   assertSpreadsheetReadable(buffer);
 
   const workbook = XLSX.read(buffer, { type: 'buffer' });
-  const sheetName = workbook.SheetNames.includes('原始记录')
-    ? '原始记录'
-    : (workbook.SheetNames[0] ?? '');
+  const detailSheetName = workbook.SheetNames.find((name) => name.includes('原始记录'));
+  const gridSheetName = workbook.SheetNames.find((name) => name.includes('打卡时间'));
+  const sheetName = detailSheetName ?? gridSheetName ?? (workbook.SheetNames[0] ?? '');
   const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
   if (!sheet) throw new ApiError('没有找到可读的工作表，请确认是钉钉导出的考勤报表');
 
@@ -233,6 +350,77 @@ export function parseDingTalkAttendance(buffer: Buffer): {
     if (title && !columns.has(title)) columns.set(title, index);
   });
 
+  const roster = parseRoster(workbook);
+  // 统计区间：主表横幅优先，没有再看花名册横幅。
+  const reportRange = findReportRange(rows) ?? findReportRange(roster.rows);
+
+  // 没有明细表才走格子表：格子表要按表头标签推日期，能走明细就不猜。
+  const grid = !detailSheetName && Boolean(gridSheetName);
+  const parsed = grid
+    ? parsePunchGrid(rows, headerIndex, columns, reportRange)
+    : parsePunchDetail(rows, headerIndex, columns);
+
+  // 花名册补人：整月一次卡都没打的人只出现在「打卡时间」里，明细里查不到。
+  // 不把他们补进来，这批人上个月的旧记录就永远不会被覆盖。
+  //
+  // 必须先补人再判断「有没有解析到记录」：明细里一条打卡都没有、但花名册有名单
+  // 的报表（比如整月全员休假）也应该能导入 —— 它的作用就是把这批人的旧记录清掉。
+  for (const entry of roster.entries) {
+    const key = `${entry.name}|${entry.idCard}`;
+    if (!parsed.people.has(key)) {
+      parsed.people.set(key, { name: entry.name, idCard: entry.idCard, days: new Map(), rows: 0 });
+    }
+  }
+
+  if (parsed.people.size === 0) {
+    throw new ApiError('没有解析到有效的打卡记录，请检查报表内容');
+  }
+
+  return {
+    sheetName,
+    totalRows: parsed.totalRows,
+    people: [...parsed.people.values()],
+    invalidRows: parsed.invalidRows,
+    range: reportRange,
+    source: grid ? 'grid' : 'detail',
+  };
+}
+
+interface ParsedPunches {
+  people: Map<string, ParsedPerson>;
+  /** 读到的打卡次数：明细表是行数，格子表是切出来的时刻数 */
+  totalRows: number;
+  invalidRows: number;
+}
+
+/** 把一批时刻并进某人名下（同一人可能出现在多行里）。 */
+function mergePerson(
+  people: Map<string, ParsedPerson>,
+  name: string,
+  idCard: string,
+  days: Map<string, Set<string>>,
+  punches: number,
+): void {
+  const key = `${name}|${idCard}`;
+  const existing = people.get(key);
+  if (!existing) {
+    people.set(key, { name, idCard, days, rows: punches });
+    return;
+  }
+  existing.rows += punches;
+  for (const [date, times] of days) {
+    const bucket = existing.days.get(date) ?? new Set<string>();
+    for (const time of times) bucket.add(time);
+    existing.days.set(date, bucket);
+  }
+}
+
+/** 明细表 `原始记录`：一次打卡一行，行里自带完整日期。 */
+function parsePunchDetail(
+  rows: unknown[][],
+  headerIndex: number,
+  columns: Map<string, number>,
+): ParsedPunches {
   const nameIndex = columns.get('姓名')!;
   // 钉钉把身份证号放在「工号」列；部分版本导出成「身份证号」「证件号码」。
   const idIndex = columns.get('工号') ?? columns.get('身份证号') ?? columns.get('证件号码');
@@ -268,26 +456,86 @@ export function parseDingTalkAttendance(buffer: Buffer): {
     people.set(key, person);
   }
 
-  // 花名册补人：整月一次卡都没打的人只出现在「打卡时间」里，明细里查不到。
-  // 不把他们补进来，这批人上个月的旧记录就永远不会被覆盖。
-  //
-  // 必须先补人再判断「有没有解析到记录」：明细里一条打卡都没有、但花名册有名单
-  // 的报表（比如整月全员休假）也应该能导入 —— 它的作用就是把这批人的旧记录清掉。
-  const roster = parseRoster(workbook);
-  for (const entry of roster.entries) {
-    const key = `${entry.name}|${entry.idCard}`;
-    if (!people.has(key)) {
-      people.set(key, { name: entry.name, idCard: entry.idCard, days: new Map(), rows: 0 });
+  return { people, totalRows, invalidRows };
+}
+
+/** 日期表头里「这一天」的第一列：数字几号，或 `一…六 / 日` 的星期标签。 */
+function findFirstDayColumn(labelRow: readonly unknown[]): number {
+  const index = labelRow.findIndex((cell) =>
+    /^(?:\d{1,2}|[一二三四五六日])$/u.test(String(cell ?? '').trim()),
+  );
+  return index < 0 ? 0 : index;
+}
+
+/**
+ * 格子表 `打卡时间`：一人一行，一列一天，格子里挤着当天所有时刻。
+ *
+ * 格子的内容按 `splitPunchCell` 切分后与明细表口径完全一致（去重 + 升序）：
+ * 一行一个时刻的行集合换成了一天一个时刻集合，落库后页面拿到的 `punches` 一模一样。
+ */
+function parsePunchGrid(
+  rows: unknown[][],
+  headerIndex: number,
+  columns: Map<string, number>,
+  range: AttendanceReportRange | null,
+): ParsedPunches {
+  const nameIndex = columns.get('姓名');
+  const idIndex = columns.get('工号') ?? columns.get('身份证号') ?? columns.get('证件号码');
+  if (nameIndex === undefined) {
+    throw new ApiError('未找到「姓名」列，请确认是钉钉导出的考勤报表');
+  }
+  if (idIndex === undefined) {
+    throw new ApiError('未找到身份证号列（钉钉报表里通常是「工号」列）');
+  }
+  if (!range) {
+    throw new ApiError(
+      '这份报表没有「统计日期」区间，无法确定「打卡时间」表里每列的日期；请导出带「原始记录」表的钉钉报表',
+    );
+  }
+
+  // 日期标签在列名行的下一行：每列一个「1、2、六、日、中秋节」。
+  const labelRow = rows[headerIndex + 1] ?? [];
+  const firstDayColumn = columns.get('打卡时间') ?? findFirstDayColumn(labelRow);
+  const dates = resolveGridDates(
+    labelRow.slice(firstDayColumn).map((cell) => String(cell ?? '')),
+    range,
+  );
+
+  const people = new Map<string, ParsedPerson>();
+  let totalRows = 0;
+  let invalidRows = 0;
+
+  for (let index = headerIndex + 2; index < rows.length; index += 1) {
+    const row = rows[index] ?? [];
+    const name = cleanName(clampCellText(String(row[nameIndex] ?? '')));
+    const idCard = cleanIdCard(clampCellText(String(row[idIndex] ?? '')));
+    if (!name && !idCard) continue;
+
+    const days = new Map<string, Set<string>>();
+    let punches = 0;
+    for (const [offset, date] of dates.entries()) {
+      if (!date) continue;
+      const times = splitPunchCell(String(row[firstDayColumn + offset] ?? ''));
+      if (times.length === 0) continue;
+      punches += times.length;
+      const bucket = days.get(date) ?? new Set<string>();
+      for (const time of times) bucket.add(time);
+      days.set(date, bucket);
     }
+
+    const valid = Boolean(name) && /^\d{17}[\dX]$/.test(idCard);
+    // 没有打卡又没有可用身份：空行，跳过。整月零打卡但有身份的留下 —— 他要参与整月清旧。
+    if (punches === 0 && !valid) continue;
+
+    totalRows += punches;
+    if (!valid) {
+      invalidRows += 1;
+      continue;
+    }
+    mergePerson(people, name, idCard, days, punches);
   }
 
-  if (people.size === 0) {
-    throw new ApiError('没有解析到有效的打卡记录，请检查报表内容');
-  }
-
-  // 统计区间：主表横幅优先，没有再看花名册横幅。
-  const reportRange = findReportRange(rows) ?? findReportRange(roster.rows);
-  return { sheetName, totalRows, people: [...people.values()], invalidRows, range: reportRange };
+  return { people, totalRows, invalidRows };
 }
 
 /** 分块写库：一条 INSERT 塞太多值会顶到 max_allowed_packet。 */
@@ -403,6 +651,7 @@ export async function importDingTalkAttendance(
       invalidRows: parsed.invalidRows,
       months: [],
       range: parsed.range,
+      source: parsed.source,
       diff: { added: 0, changed: 0, unchanged: 0, removed: 0, samples: [] },
     };
   }
@@ -472,6 +721,7 @@ export async function importDingTalkAttendance(
       invalidRows: parsed.invalidRows,
       months,
       range: parsed.range,
+      source: parsed.source,
       diff,
     };
   } catch (error) {

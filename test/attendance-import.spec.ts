@@ -16,6 +16,8 @@ import {
   importDingTalkAttendance,
   monthSpanOf,
   parseDingTalkAttendance,
+  resolveGridDates,
+  splitPunchCell,
 } from '../server/utils/auth/attendance-service';
 
 // vi.mock 会被提升到 import 之前，所以假连接在模块加载时就生效。
@@ -239,6 +241,243 @@ describe('parseDingTalkAttendance', () => {
     const parsed = parseDingTalkAttendance(buffer);
     expect(parsed.people).toHaveLength(1);
     expect(parsed.invalidRows).toBe(2);
+  });
+});
+
+// --- 只有「打卡时间」表的报表（没有原始记录） ---------------------------------
+//
+// 有的报表只有格子表：一人一行、一列一天，格子里挤着当天所有时刻。内容其实和
+// 明细表等价，所以要能导入 —— 把手里的「06:30 \n11:31 \n13:20」切开再落库。
+
+/** 格子表：列名行 + 日期标签行 + 人员行。日期标签从「打卡时间」列（第 7 列）开始。 */
+function gridSheet(
+  labels: string[],
+  people: Array<{ name: string; idCard: string; cells: string[] }>,
+  banner = '打卡时间 统计日期：2026-09-01 至 2026-09-30',
+): unknown[][] {
+  return [
+    [banner],
+    ['报表生成时间：2026-10-07 17:35'],
+    ['姓名', '考勤组', '部门', '工号', '职位', 'UserId', '打卡时间', ...labels.map(() => '')],
+    ['', '', '', '', '', '', ...labels],
+    ...people.map((person) => [
+      person.name,
+      '石炼检修',
+      '项目部',
+      person.idCard,
+      '普工',
+      '1',
+      ...person.cells,
+    ]),
+  ];
+}
+
+describe('splitPunchCell', () => {
+  it('把一格里的多个时刻切开，按出现顺序返回', () => {
+    expect(splitPunchCell('06:30  \n11:31  \n13:20  \n18:01  ')).toEqual([
+      '06:30',
+      '11:31',
+      '13:20',
+      '18:01',
+    ]);
+    expect(splitPunchCell('17:01')).toEqual(['17:01']);
+  });
+
+  it('一位数的小时补齐成 HH:mm，带秒的丢掉秒', () => {
+    expect(splitPunchCell('6:30 18:05:23')).toEqual(['06:30', '18:05']);
+  });
+
+  it('文字标记不算打卡时刻', () => {
+    expect(splitPunchCell('')).toEqual([]);
+    expect(splitPunchCell('  外勤  ')).toEqual([]);
+    expect(splitPunchCell('补卡 08:30')).toEqual(['08:30']);
+    expect(splitPunchCell('缺卡')).toEqual([]);
+  });
+
+  it('不合法的时刻被丢掉（25:99 不是时间）', () => {
+    expect(splitPunchCell('25:99 08:70 09:15')).toEqual(['09:15']);
+  });
+});
+
+describe('resolveGridDates', () => {
+  it('列数与区间天数一致时，直接按区间首日顺延（星期/节假日标签也顺延）', () => {
+    const dates = resolveGridDates(
+      ['1', '2', '3', '4', '六', '日', '7', '8', '9', '10'],
+      { from: '2026-09-01', to: '2026-09-10' },
+    );
+    // 9 月 5 日是星期六、6 日是星期日：标签是「六/日」，日期仍要连续。
+    expect(dates).toEqual([
+      '2026-09-01',
+      '2026-09-02',
+      '2026-09-03',
+      '2026-09-04',
+      '2026-09-05',
+      '2026-09-06',
+      '2026-09-07',
+      '2026-09-08',
+      '2026-09-09',
+      '2026-09-10',
+    ]);
+  });
+
+  it('表头前多出空白列时，用「几号」标签当锚点对齐', () => {
+    const dates = resolveGridDates(['', '', '1', '2', '3', '4', '六'], {
+      from: '2026-09-01',
+      to: '2026-09-05',
+    });
+    expect(dates).toEqual([null, null, '2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04', '2026-09-05']);
+  });
+
+  it('跨月报表的第二个「1 号」按区间首日所在月份推', () => {
+    const dates = resolveGridDates(['29', '30', '1', '2'], {
+      from: '2026-09-29',
+      to: '2026-10-02',
+    });
+    expect(dates).toEqual(['2026-09-29', '2026-09-30', '2026-10-01', '2026-10-02']);
+  });
+
+  it('对不上就报错，不猜日期', () => {
+    expect(() => resolveGridDates(['5', '6', '7', '8'], { from: '2026-09-01', to: '2026-09-10' })).toThrow(
+      /对不上/,
+    );
+  });
+});
+
+describe('parseDingTalkAttendance：只有打卡时间表', () => {
+  it('按格子切分，一天攒成多个时刻（顺序与明细表一致）', () => {
+    const buffer = workbookBuffer({
+      打卡时间: gridSheet(
+        ['1', '2', '3', '4', '六'],
+        [
+          {
+            name: '张三',
+            idCard: ID_A,
+            cells: ['06:30  \n11:31  \n13:20  \n18:01  ', '', '', '08:25  \n18:05  ', '07:00'],
+          },
+        ],
+        '打卡时间 统计日期：2026-09-01 至 2026-09-05',
+      ),
+    });
+
+    const parsed = parseDingTalkAttendance(buffer);
+    expect(parsed.people).toHaveLength(1);
+    const zhang = parsed.people[0]!;
+    expect([...zhang.days.keys()].sort()).toEqual(['2026-09-01', '2026-09-04', '2026-09-05']);
+    expect([...zhang.days.get('2026-09-01')!].sort()).toEqual(['06:30', '11:31', '13:20', '18:01']);
+    // 一格取一个字：格子表里「读到的记录数」是切出来的时刻数（4 + 2 + 1）。
+    expect(parsed.totalRows).toBe(7);
+    expect(parsed.invalidRows).toBe(0);
+    expect(parsed.range).toEqual({ from: '2026-09-01', to: '2026-09-05' });
+  });
+
+  it('同一格里重复的同一时刻只留一次', () => {
+    const buffer = workbookBuffer({
+      打卡时间: gridSheet(
+        ['1'],
+        [{ name: '张三', idCard: ID_A, cells: ['07:21  \n07:21  \n18:00'] }],
+        '打卡时间 统计日期：2026-09-01 至 2026-09-01',
+      ),
+    });
+
+    expect([...parseDingTalkAttendance(buffer).people[0]!.days.get('2026-09-01')!].sort()).toEqual([
+      '07:21',
+      '18:00',
+    ]);
+  });
+
+  it('整月零打卡的人留在名单里（他上月的旧记录要跟着清）', () => {
+    const buffer = workbookBuffer({
+      打卡时间: gridSheet(
+        ['1', '2'],
+        [
+          { name: '张三', idCard: ID_A, cells: ['08:00', '08:10'] },
+          { name: '李四', idCard: ID_B, cells: ['', ''] },
+        ],
+        '打卡时间 统计日期：2026-09-01 至 2026-09-02',
+      ),
+    });
+
+    const parsed = parseDingTalkAttendance(buffer);
+    const li = parsed.people.find((person) => person.name === '李四')!;
+    expect(li.days.size).toBe(0);
+    expect(li.rows).toBe(0);
+  });
+
+  it('身份证号填不出来的行被跳过并计数', () => {
+    const buffer = workbookBuffer({
+      打卡时间: gridSheet(
+        ['1', '2'],
+        [
+          { name: '张三', idCard: '110101', cells: ['08:00', '08:10'] },
+          { name: '李四', idCard: ID_B, cells: ['08:00', '08:10'] },
+        ],
+        '打卡时间 统计日期：2026-09-01 至 2026-09-02',
+      ),
+    });
+
+    const parsed = parseDingTalkAttendance(buffer);
+    expect(parsed.people.map((person) => person.name)).toEqual(['李四']);
+    expect(parsed.invalidRows).toBe(1);
+  });
+
+  it('没有「统计日期」区间时不猜日期，直接报错', () => {
+    const buffer = workbookBuffer({
+      打卡时间: gridSheet(['1', '2'], [{ name: '张三', idCard: ID_A, cells: ['08:00', '08:10'] }], '打卡时间'),
+    });
+
+    expect(() => parseDingTalkAttendance(buffer)).toThrow(/统计日期/);
+  });
+
+  it('同时有两张表时仍以「原始记录」为准（明细无需猜日期）', () => {
+    const buffer = workbookBuffer({
+      打卡时间: gridSheet(
+        ['1', '2'],
+        [{ name: '张三', idCard: ID_A, cells: ['06:00', '06:10'] }],
+        '打卡时间 统计日期：2026-09-01 至 2026-09-02',
+      ),
+      原始记录: [
+        BANNER,
+        ['报表生成时间：2026-10-07 17:35'],
+        HEADER,
+        punchRow('张三', ID_A, '2026-09-04 08:25'),
+      ],
+    });
+
+    const parsed = parseDingTalkAttendance(buffer);
+    expect(parsed.sheetName).toBe('原始记录');
+    expect([...parsed.people[0]!.days.keys()]).toEqual(['2026-09-04']);
+  });
+});
+
+describe('importDingTalkAttendance：只有打卡时间表也能落库', () => {
+  beforeEach(() => {
+    mockState.calls.length = 0;
+    mockState.days.clear();
+    mockState.users = [{ id: 3, nickname: '张三', id_card: ID_A }];
+  });
+
+  it('切分后的时刻按天写入，口径与明细表一致（升序、逗号分隔）', async () => {
+    const buffer = workbookBuffer({
+      打卡时间: gridSheet(
+        ['1', '2'],
+        [
+          {
+            name: '张三',
+            idCard: ID_A,
+            cells: ['18:01  \n06:30  \n13:20  \n11:31', '08:25  \n18:05'],
+          },
+        ],
+        '打卡时间 统计日期：2026-09-01 至 2026-09-02',
+      ),
+    });
+
+    const result = await importDingTalkAttendance(buffer, 'grid-only.xlsx');
+
+    expect(mockState.days.get('3|2026-09-01')).toBe('06:30,11:31,13:20,18:01');
+    expect(mockState.days.get('3|2026-09-02')).toBe('08:25,18:05');
+    expect(result.importedDays).toBe(2);
+    expect(result.matchedPeople).toBe(1);
+    expect(deleteCall()!.params).toEqual([[3], '2026-09-%']);
   });
 });
 
