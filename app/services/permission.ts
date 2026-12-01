@@ -49,6 +49,17 @@ export function fetchRoles(): Promise<RoleListResult> {
   return apiFetch<RoleListResult>('/api/admin/roles/list');
 }
 
+/** 账号表单 / 分配角色弹窗用的角色下拉：只要 id + 名字，且已按「可分配」过滤。 */
+export interface AssignableRole {
+  id: number;
+  name: string;
+  pid: number;
+}
+
+export function fetchAssignableRoles(): Promise<{ list: AssignableRole[]; total: number }> {
+  return apiFetch<{ list: AssignableRole[]; total: number }>('/api/admin/roles/assignable');
+}
+
 export interface RolePayload {
   id?: number;
   name: string;
@@ -197,6 +208,28 @@ export function addUser(payload: UserPayload): Promise<{ id: number }> {
 
 export function editUser(payload: UserPayload & { id: number }): Promise<{ id: number }> {
   return apiFetch<{ id: number }>('/api/admin/users/edit', { method: 'POST', body: payload });
+}
+
+/**
+ * 分配角色：只改角色归属，不动账号其它资料。
+ * 独立接口对应独立权限节点（`system/user/assignRole`），不比编辑接口权限高。
+ */
+export function assignUserRoles(id: number, roles: number[]): Promise<{ id: number }> {
+  return apiFetch<{ id: number }>('/api/admin/users/roles', {
+    method: 'POST',
+    body: { id, roles },
+  });
+}
+
+/** 分配项目：只改项目归属（空数组 = 未分配）。 */
+export function assignUserDepartments(
+  id: number,
+  departmentIds: number[],
+): Promise<{ id: number }> {
+  return apiFetch<{ id: number }>('/api/admin/users/departments', {
+    method: 'POST',
+    body: { id, departmentIds },
+  });
 }
 
 export function deleteUsers(ids: number[]): Promise<{ deleted: number }> {

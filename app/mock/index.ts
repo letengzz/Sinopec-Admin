@@ -571,6 +571,44 @@ const routes: Route[] = [
     },
   },
   {
+    // 分配角色：只改角色归属，对应独立的 system/user/assignRole 节点。
+    method: 'POST',
+    path: '/api/admin/users/roles',
+    handler: ({ body }) => {
+      const id = bodyNum(body, 'id');
+      const user = demoState.users.find((item) => item.id === id);
+      if (!user) return fail('账号不存在');
+      const roleIds = bodyList(body, 'roles');
+      if (roleIds.length === 0) return fail('至少需要一个角色');
+      user.roles = roleIds.map((roleId) => ({
+        id: roleId,
+        name: demoState.roles.find((role) => role.id === roleId)?.name ?? '普通用户',
+      }));
+      user.isSuper = roleIds.includes(1);
+      refreshRoleCounts();
+      return ok({ id });
+    },
+  },
+  {
+    // 分配项目：只改项目归属，主项目取多选的第一项。
+    method: 'POST',
+    path: '/api/admin/users/departments',
+    handler: ({ body }) => {
+      const id = bodyNum(body, 'id');
+      const user = demoState.users.find((item) => item.id === id);
+      if (!user) return fail('账号不存在');
+      const departmentIds = bodyList(body, 'departmentIds');
+      user.departmentId = departmentIds[0] ?? 0;
+      user.departmentIds = departmentIds;
+      user.departmentName =
+        departmentIds
+          .map((deptId) => demoState.departments.find((item) => item.id === deptId)?.name ?? '')
+          .filter(Boolean)
+          .join('、') || '未分配';
+      return ok({ id });
+    },
+  },
+  {
     // 列表只给脱敏值，完整银行信息按需单条取（真实后端会写操作日志）。
     method: 'POST',
     path: '/api/admin/users/bank',
@@ -634,6 +672,18 @@ const routes: Route[] = [
   },
 
   // 角色
+  {
+    // 账号表单 / 分配角色弹窗用的下拉：只给 id + 名字，且按「可分配」过滤。
+    method: 'GET',
+    path: '/api/admin/roles/assignable',
+    handler: () => {
+      refreshRoleCounts();
+      const list = demoState.roles
+        .filter((role) => role.status === 1 && role.userAssignable)
+        .map((role) => ({ id: role.id, name: role.name, pid: role.pid }));
+      return ok({ list, total: list.length });
+    },
+  },
   {
     method: 'GET',
     path: '/api/admin/roles/list',

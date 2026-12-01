@@ -51,12 +51,14 @@ import { usePermission } from '../../../composables/usePermission';
 import { usePermissionStore } from '../../../stores/permission';
 import {
   addUser,
+  assignUserDepartments,
+  assignUserRoles,
   deleteUsers,
   editUser,
   exportUsers,
+  fetchAssignableRoles,
   fetchDepartments,
   fetchLogs,
-  fetchRoles,
   fetchUserBankInfo,
   fetchUserImportTemplate,
   fetchUsers,
@@ -415,10 +417,10 @@ async function loadDepartments(): Promise<void> {
 async function ensureRoleOptions(): Promise<void> {
   if (roleOptions.value.length > 0) return;
   try {
-    const result = await fetchRoles();
-    roleOptions.value = result.list
-      .filter((role) => role.userAssignable && role.status === 1)
-      .map((role) => ({ id: role.id, name: role.name }));
+    // 走「可分配角色」接口而不是角色列表：只被授予新增/编辑/分配角色的人
+    // 没有角色管理的查看权限，也能正常选角色。
+    const result = await fetchAssignableRoles();
+    roleOptions.value = result.list.map((role) => ({ id: role.id, name: role.name }));
   } catch {
     roleOptions.value = [];
   }
@@ -788,20 +790,8 @@ async function submitAssign(): Promise<void> {
 
   assignSubmitting.value = true;
   try {
-    await editUser({
-      id: row.id,
-      username: row.username,
-      nickname: row.nickname,
-      position: row.position ?? '',
-      email: row.email,
-      mobile: row.mobile,
-      motto: row.motto,
-      gender: row.gender || 'unknown',
-      status: row.status,
-      departmentIds: projectIdsOf(row),
-      departmentId: row.departmentId,
-      roles: assignRoles.value,
-    });
+    // 只提交角色：账号的其它字段（昵称、项目、涉密资料）一律不碰。
+    await assignUserRoles(row.id, assignRoles.value);
     ElMessage.success(t('auth.common.success'));
     assignVisible.value = false;
     await load();
@@ -840,20 +830,8 @@ async function submitAssignDepartment(): Promise<void> {
   if (!row) return;
   deptAssignSubmitting.value = true;
   try {
-    await editUser({
-      id: row.id,
-      username: row.username,
-      nickname: row.nickname,
-      position: row.position ?? '',
-      email: row.email,
-      mobile: row.mobile,
-      motto: row.motto,
-      gender: row.gender || 'unknown',
-      status: row.status,
-      departmentIds: deptAssignIds.value,
-      departmentId: deptAssignIds.value[0] ?? 0,
-      roles: row.roles.map((role) => role.id),
-    });
+    // 只提交项目归属：主项目取多选的第一项由服务端统一处理。
+    await assignUserDepartments(row.id, deptAssignIds.value);
     ElMessage.success(t('auth.common.success'));
     deptAssignVisible.value = false;
     await load();
@@ -1306,7 +1284,7 @@ onMounted(() => {
                   写死成 transparent，圆点想要一块 hover 底色得反复提优先级，不值当。
                 -->
                 <ElDropdown
-                  v-if="(auth('edit') && row.operable) || (auth('del') && row.operable && !row.self)"
+                  v-if="row.operable && (auth('assignRole') || auth('assignDept') || (auth('del') && !row.self))"
                   class="row-more-dropdown"
                   trigger="click"
                   placement="bottom-end"
@@ -1323,10 +1301,10 @@ onMounted(() => {
                   </button>
                   <template #dropdown>
                     <ElDropdownMenu>
-                      <ElDropdownItem v-if="auth('edit') && row.operable" command="roles">
+                      <ElDropdownItem v-if="auth('assignRole') && row.operable" command="roles">
                         {{ t('auth.user.assignRole') }}
                       </ElDropdownItem>
-                      <ElDropdownItem v-if="auth('edit') && row.operable" command="department">
+                      <ElDropdownItem v-if="auth('assignDept') && row.operable" command="department">
                         {{ t('auth.user.assignDepartment') }}
                       </ElDropdownItem>
                       <ElDropdownItem

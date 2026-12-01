@@ -65,6 +65,10 @@ export const SEED_RULES: readonly RuleSeed[] = [
   { id: 8, pid: 4, type: 'button', name: 'system/user/del', path: '', title: 'auth.action.delete' },
   { id: 40, pid: 4, type: 'button', name: 'system/user/status', path: '', title: 'auth.action.status' },
   { id: 41, pid: 4, type: 'button', name: 'system/user/resetPwd', path: '', title: 'auth.action.resetPwd' },
+  // 分配角色 / 分配项目：从「编辑」里拆出来的独立节点。id 取 80/81 是因为 42+ 已被
+  // 部门、通知等模块占用；升级已有安装时由迁移按节点名补齐并回授给有编辑权限的角色。
+  { id: 80, pid: 4, type: 'button', name: 'system/user/assignRole', path: '', title: 'auth.action.assignRole' },
+  { id: 81, pid: 4, type: 'button', name: 'system/user/assignDept', path: '', title: 'auth.action.assignDept' },
 
   // 部门管理
   { id: 42, pid: 15, type: 'menu', name: 'system/department', path: '/admin/system/departments', title: 'layout.menu.departments', icon: 'department', weigh: 50 },
@@ -140,7 +144,7 @@ export const SEED_ROLES: readonly RoleSeed[] = [
     rules: [
       1, 2, 3, 9, 10, 11, 12, 14,
       70, 71, 72, 73, 75, 76, 77, 78,
-      4, 5, 6, 7, 8, 40, 41,
+      4, 5, 6, 7, 8, 40, 41, 80, 81,
       42, 43, 44, 45, 46,
       64, 65, 66, 67, 68,
       16, 17, 18,

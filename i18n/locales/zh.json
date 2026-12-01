@@ -896,7 +896,9 @@
       "search": "搜索",
       "reset": "重置",
       "status": "启用/停用",
-      "resetPwd": "重置密码"
+      "resetPwd": "重置密码",
+      "assignRole": "分配角色",
+      "assignDept": "分配项目"
     },
     "common": {
       "yes": "是",

@@ -622,6 +622,22 @@ async function addUserSalaryFields(pool: Pool): Promise<void> {
 }
 
 /**
+ * 把「分配角色 / 分配项目」从「编辑」里拆成独立权限节点。
+ *
+ * 之前两者的显隐与接口都挂在 `system/user/edit` 下：给了编辑就等于给了分配角色
+ * 和调整项目归属，粒度太粗。拆成独立节点后，升级必须保持行为不变 —— 已经拥有
+ * 「编辑」的角色自动补上这两个节点，否则那些管理员升级后会突然看不到这两个入口。
+ * 之后想单独授予（比如「只能调项目、不能改资料」）再在角色管理里拆开勾。
+ */
+async function addUserAssignRuleNodes(pool: Pool): Promise<void> {
+  const nodes = await ensureRuleNodes(pool, 'system/user', [
+    { name: 'system/user/assignRole', title: 'auth.action.assignRole' },
+    { name: 'system/user/assignDept', title: 'auth.action.assignDept' },
+  ]);
+  await grantRulesToRolesWith(pool, 'system/user/edit', [...nodes.values()]);
+}
+
+/**
  * 涉密列加宽到 255。
  *
  * `enc:v1:` + base64(iv 12B + tag 16B + 密文) 会占掉明文的 2 倍左右：
@@ -1438,6 +1454,9 @@ const MIGRATIONS: readonly Migration[] = [
   // 人员管理新增「考勤工资 / 实际工资」：先加列（可空），再同步列表、表单、导入导出的文案。
   { name: '2026-11-30-add-user-salary-fields', run: addUserSalaryFields },
   { name: '2026-11-30-sync-user-salary-entries', run: syncLanguageSeedEntries },
+  // 分配角色 / 分配项目拆成独立节点：老库插入节点，并把已有「编辑」权限的角色补齐。
+  { name: '2026-12-01-add-user-assign-rule-nodes', run: addUserAssignRuleNodes },
+  { name: '2026-12-01-sync-user-assign-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

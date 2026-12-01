@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1146 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1148 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -20,6 +20,8 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'app.loading', module: 'app', zh: '正在加载…', en: 'Loading…' },
   { key: 'auth.action.add', module: 'auth', zh: '新增', en: 'Add' },
   { key: 'auth.action.assign', module: 'auth', zh: '分配权限', en: 'Assign' },
+  { key: 'auth.action.assignDept', module: 'auth', zh: '分配项目', en: 'Assign projects' },
+  { key: 'auth.action.assignRole', module: 'auth', zh: '分配角色', en: 'Assign roles' },
   { key: 'auth.action.delete', module: 'auth', zh: '删除', en: 'Delete' },
   { key: 'auth.action.edit', module: 'auth', zh: '编辑', en: 'Edit' },
   { key: 'auth.action.reset', module: 'auth', zh: '重置', en: 'Reset' },

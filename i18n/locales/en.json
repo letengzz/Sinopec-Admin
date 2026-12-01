@@ -896,7 +896,9 @@
       "search": "Search",
       "reset": "Reset",
       "status": "Toggle status",
-      "resetPwd": "Reset password"
+      "resetPwd": "Reset password",
+      "assignRole": "Assign roles",
+      "assignDept": "Assign projects"
     },
     "common": {
       "yes": "Yes",

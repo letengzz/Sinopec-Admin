@@ -864,12 +864,15 @@ export function normalizeUserIds(raw: unknown): number[] {
  * 没有角色就没有任何菜单和接口权限，登录进去是一个空后台 —— 与其让人
  * 事后排查「为什么什么都点不了」，不如在保存时就拦住。
  */
-async function resolveRoles(context: AdminContext, input: UserPayload): Promise<number[]> {
-  if (input.roleIds.length === 0) throw new ApiError('至少需要一个角色');
+async function resolveRoleIds(
+  context: AdminContext,
+  roleIds: readonly number[],
+): Promise<number[]> {
+  if (roleIds.length === 0) throw new ApiError('至少需要一个角色');
 
   const roles = await listRoleRows();
   const byId = new Map(roles.map((role) => [role.id, role]));
-  for (const id of input.roleIds) {
+  for (const id of roleIds) {
     const role = byId.get(id);
     if (!role) throw new ApiError(`角色不存在：${id}`);
     if (role.status !== 1) throw new ApiError(`角色已停用：${role.name}`);
@@ -877,7 +880,7 @@ async function resolveRoles(context: AdminContext, input: UserPayload): Promise<
       throw new ApiError(`不能分配角色「${role.name}」：它的权限超出你的范围`);
     }
   }
-  return input.roleIds;
+  return [...roleIds];
 }
 
 /**
@@ -887,31 +890,31 @@ async function resolveRoles(context: AdminContext, input: UserPayload): Promise<
  * 用一次编辑把账号从自己可见范围里抹掉（或者塞进别人的范围里）。
  * 多选时逐项校验，任何一项越界都整单拒绝，不做「部分成功」。
  */
-async function resolveDepartments(
+async function resolveDepartmentIds(
   context: AdminContext,
-  input: UserPayload,
+  departmentIds: readonly number[],
   target?: { id: number; departmentId: number },
 ): Promise<number[]> {
   const scope: DepartmentScope = await resolveDepartmentScope(context);
-  if (input.departmentIds.length === 0) {
+  if (departmentIds.length === 0) {
     // 只有「本来就没项目的本人」才允许在编辑里保留 0（见 assertDepartmentAssignable）。
     assertDepartmentAssignable(scope, 0, target);
     return [];
   }
-  for (const id of input.departmentIds) assertDepartmentAssignable(scope, id);
+  for (const id of departmentIds) assertDepartmentAssignable(scope, id);
 
   const pool = getPool();
   const [rows] = await pool.query<Array<{ id: number; status: number } & RowDataPacket>>(
     'SELECT `id`,`status` FROM `department` WHERE `id` IN (?)',
-    [input.departmentIds],
+    [departmentIds],
   );
   const byId = new Map(rows.map((row) => [Number(row.id), row]));
-  for (const id of input.departmentIds) {
+  for (const id of departmentIds) {
     const dept = byId.get(id);
     if (!dept) throw new ApiError(`所属项目不存在：${id}`);
     if (dept.status !== 1) throw new ApiError(`项目已停用，请选择其它项目：${id}`);
   }
-  return input.departmentIds;
+  return [...departmentIds];
 }
 
 /** 账号 ↔ 项目 映射整份重写：与 syncRoles 同样的「先删后插」口径。 */
@@ -970,8 +973,8 @@ async function syncRoles(
 
 export async function createUser(context: AdminContext, input: UserPayload): Promise<number> {
   await assertUsernameFree(input.username);
-  const roleIds = await resolveRoles(context, input);
-  const departments = await resolveDepartments(context, input);
+  const roleIds = await resolveRoleIds(context, input.roleIds);
+  const departments = await resolveDepartmentIds(context, input.departmentIds);
 
   const pool = getPool();
   const connection = await pool.getConnection();
@@ -1051,6 +1054,27 @@ export async function countSupers(): Promise<number> {
   return total;
 }
 
+/**
+ * 把唯一的超管降级，等于系统里再没人能改权限 —— 和「删掉最后一个超管」是同一件事。
+ *
+ * 判据是「改完之后还算不算超管」，不是「有没有动过角色」：给最后一个超管改昵称
+ * 不该被拦。编辑账号与「分配角色」两个入口都走它，避免只堵住其中一条。
+ */
+async function assertSuperRemains(
+  access: readonly AccountAccessRow[],
+  nextRoleIds: readonly number[],
+): Promise<void> {
+  if (!isSuperAccess(access)) return;
+  if ((await countSupers()) > 1) return;
+
+  const roles = await listRoleRows();
+  const stillSuper = nextRoleIds.some((roleId) => {
+    const role = roles.find((item) => item.id === roleId);
+    return role ? parseRules(role.rules).includes('*') : false;
+  });
+  if (!stillSuper) throw new ApiError('这是最后一个超级管理员，不能移除它的超管角色');
+}
+
 /** 编辑账号。账号名不可改：改账号会让历史日志对不上人。 */
 export async function updateUser(
   context: AdminContext,
@@ -1062,29 +1086,17 @@ export async function updateUser(
   assertOperable(context, access);
 
   const self = id === context.admin.id;
-  const targetIsSuper = isSuperAccess(access);
-
   if (self && input.status === 'disable') {
     throw new ApiError('不能停用自己的账号');
   }
 
-  const roleIds = await resolveRoles(context, input);
-  const departments = await resolveDepartments(context, input, {
+  const roleIds = await resolveRoleIds(context, input.roleIds);
+  const departments = await resolveDepartmentIds(context, input.departmentIds, {
     id,
     departmentId: Number(row.department_id ?? 0),
   });
 
-  // 把唯一的超管降级，等于系统里再没人能改权限 —— 和「删掉最后一个超管」是同一件事。
-  // 注意判据是「改完之后还算不算超管」，不是「有没有动过角色」：
-  // 给最后一个超管改昵称不该被拦。
-  if (targetIsSuper && (await countSupers()) <= 1) {
-    const roles = await listRoleRows();
-    const stillSuper = roleIds.some((roleId) => {
-      const role = roles.find((item) => item.id === roleId);
-      return role ? parseRules(role.rules).includes('*') : false;
-    });
-    if (!stillSuper) throw new ApiError('这是最后一个超级管理员，不能移除它的超管角色');
-  }
+  await assertSuperRemains(access, roleIds);
 
   const pool = getPool();
   const connection = await pool.getConnection();
@@ -1147,6 +1159,81 @@ export async function updateUser(
 
   // 停用或换了密码，都要让已签发的 token 立即失效。
   if (input.status === 'disable' || input.password) await revokeTokens([id]);
+}
+
+/**
+ * 只重写账号的角色（用户管理 → 分配角色）。
+ *
+ * 为什么单独一个入口，而不是复用 `updateUser`：
+ *   · 权限节点独立（`system/user/assignRole`）：只被授予这个节点的人也要能调通；
+ *   · `updateUser` 的基础字段（昵称/邮箱/项目/状态）是整段写入，局部调用必须把
+ *     其余字段原样回传才能不覆盖 —— 那是很容易出错的分工，专用入口只要角色。
+ * 校验口径与编辑完全一致：目标在部门范围内、权限不高于我、角色我能分配、不动最后一个超管。
+ */
+export async function assignUserRoles(
+  context: AdminContext,
+  id: number,
+  roleIds: readonly number[],
+): Promise<void> {
+  const { row, access } = await loadTarget(id);
+  await assertUsersInScope(context, [row]);
+  assertOperable(context, access);
+
+  const nextRoleIds = await resolveRoleIds(context, roleIds);
+  await assertSuperRemains(access, nextRoleIds);
+
+  const pool = getPool();
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await syncRoles(connection, id, nextRoleIds);
+    await connection.query('UPDATE `user` SET `update_time` = ? WHERE `id` = ?', [nowSeconds(), id]);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+/**
+ * 只重写账号的项目归属（用户管理 → 分配项目）。
+ *
+ * 与 `assignUserRoles` 同构：不动账号表里的其它字段，主项目取多选的第一项。
+ * 项目必须存在、启用，且落在当前登录账号的数据范围内（越界整单拒绝，不做部分成功）。
+ */
+export async function assignUserDepartments(
+  context: AdminContext,
+  id: number,
+  departmentIds: readonly number[],
+): Promise<void> {
+  const { row, access } = await loadTarget(id);
+  await assertUsersInScope(context, [row]);
+  assertOperable(context, access);
+
+  const nextIds = await resolveDepartmentIds(context, departmentIds, {
+    id,
+    departmentId: Number(row.department_id ?? 0),
+  });
+
+  const pool = getPool();
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await syncDepartments(connection, id, nextIds);
+    await connection.query('UPDATE `user` SET `department_id` = ?, `update_time` = ? WHERE `id` = ?', [
+      nextIds[0] ?? 0,
+      nowSeconds(),
+      id,
+    ]);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 export interface UserBankInfo {
