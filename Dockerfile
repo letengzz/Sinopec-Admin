@@ -26,7 +26,9 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 # 没有缓存时每次都要重新下载几百 MB（在学校/公司网络里能拖几分钟）。
 # `--prefer-offline` 让 pnpm 优先用本地 store，缺的才去网上取；
 # 锁文件里的 integrity 仍会校验，不会装到版本不对的包。
-# 需要 BuildKit（Docker 23+ 默认开启，compose build 走的就是它）。
+# 需要 BuildKit（Docker 23+ 默认开启，compose build 走的也是它）。
+# 万一报「the --mount option requires BuildKit」：升级 Docker，或把上面那行
+# 的 `--mount=... \` 去掉改回普通 RUN —— 只是失去缓存，构建仍能完成。
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     corepack enable && pnpm install --frozen-lockfile --prefer-offline
 
@@ -62,6 +64,14 @@ ARG NODE_MAX_OLD_SPACE=3072
 ENV NODE_OPTIONS="--max-old-space-size=${NODE_MAX_OLD_SPACE}"
 # 构建期不做匿名上报，省掉一次失败的网络等待。
 ENV NUXT_TELEMETRY_DISABLED=1
+
+# 构建期开关，默认值就是「最省资源」的那一档（详见 nuxt.config.ts 的注释）：
+#   NUXT_COMPRESS_BROTLI：额外产一份 .br（Nitro 用 q11 压，很费 CPU），默认关
+#   NUXT_NITRO_MINIFY   ：压服务端 bundle，默认开；置 0 可换成「产物大一点但更快」
+ARG NUXT_COMPRESS_BROTLI=0
+ARG NUXT_NITRO_MINIFY=1
+ENV NUXT_COMPRESS_BROTLI=${NUXT_COMPRESS_BROTLI}
+ENV NUXT_NITRO_MINIFY=${NUXT_NITRO_MINIFY}
 
 COPY . .
 RUN pnpm build

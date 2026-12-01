@@ -79,7 +79,9 @@ const withBase = (path: string): string => `${appBaseURL.replace(/\/+$/, '')}${p
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-10-01',
-  devtools: { enabled: true },
+  // DevTools 只在开发期装：`nuxt build` 时 NODE_ENV 已经是 production，
+  // 生产产物里不需要这层客户端注入与调试面板。
+  devtools: { enabled: process.env.NODE_ENV === 'development' },
 
   // >>> TEMPLATE:MODULES
   modules: ['@element-plus/nuxt', '@unocss/nuxt', '@pinia/nuxt', '@vueuse/nuxt', '@nuxtjs/i18n', '@nuxt/icon', '@nuxt/image', '@nuxtjs/seo', '@nuxt/eslint'],
@@ -131,6 +133,9 @@ export default defineNuxtConfig({
       // 中后台的 vendor chunk（Element Plus + Vue 全家桶）本来就大，
       // 默认 500KB 的警告线只会制造噪音，真正要看的是有没有异常膨胀。
       chunkSizeWarningLimit: 2000,
+      // 不额外算每个 chunk 的 gzip 体积：那只是构建日志里的一列数字，
+      // 却要在构建末尾对每个产物再压一遍。真要体积报告，单独跑 `pnpm analyze`。
+      reportCompressedSize: false,
     },
   },
   // <<< TEMPLATE:VITE
@@ -207,10 +212,27 @@ export default defineNuxtConfig({
   spaLoadingTemplate: 'spa-loading-template.html',
 
   // 构建期预压缩：等价于传统 Vite 项目里的 vite-plugin-compression，
-  // 但由 Nitro 直接产出 .gz / .br。Nginx 打开 gzip_static 后直接吐静态压缩文件，
-  // 省掉每个请求的实时压缩。只作用于 public/ 与预渲染产物，不碰 server 代码。
+  // 但由 Nitro 直接产出 .gz（brotli 见下面的开关）。Nginx 打开 gzip_static 后
+  // 直接吐静态压缩文件，省掉每个请求的实时压缩。只作用于 public/ 与预渲染产物，
+  // 不碰 server 代码。
   nitro: {
-    compressPublicAssets: { gzip: true, brotli: true },
+    // 预压缩默认只出 .gz，brotli 改成按需打开（`NUXT_COMPRESS_BROTLI=1`）。
+    //
+    // Nitro 的 brotli 用的是 **最高档 q11**（nitropack 里写死 BROTLI_MAX_QUALITY），
+    // 对「每个产物文件」都跑一遍。实测本仓库 256 个产物 / 6.4MB：
+    //   brotli q11 —— 17.1s CPU，1.6MB
+    //   brotli q5  ——  0.5s CPU，1.8MB
+    //   gzip -9    ——  0.3s CPU，2.0MB
+    // 也就是说 q11 用 30 倍以上的 CPU 只换来 0.4MB，而在 2 核机器上这段时间是
+    // 纯 CPU 打满的尾巴，构建机内存吃紧时还会和 GC 抢时间。
+    // Nginx 侧只开 `gzip_static` 的话，.br 根本不会被读到，等于白压。
+    compressPublicAssets: { gzip: true, brotli: process.env.NUXT_COMPRESS_BROTLI === '1' },
+    // 服务端 bundle 的压缩默认开着；`NUXT_NITRO_MINIFY=0` 可以关掉。
+    //
+    // 「打包 nitro 服务端 + 压缩」是整个构建里内存与 CPU 最集中的一步（1G 堆就
+    // 在这步 OOM）。内存实在不够、又必须在原地构建时，关掉它只是产物大一点、
+    // 启动慢几毫秒，功能完全不变 —— 比构建失败强。
+    minify: process.env.NUXT_NITRO_MINIFY !== '0',
     // xlsx 0.18.5 是 CJS 包，内部用 require('./dist/cpexcel.js') 加载码表。
     // 一旦被当成外部依赖（externals）放过，Nitro 会把那条 require 改写成
     // `import ... from 'F:\\...\\cpexcel.js'` 这种绝对路径裸标识符，Node 的 ESM
