@@ -577,19 +577,29 @@ const routes: Route[] = [
     // 分配角色：只改角色归属，对应独立的 system/user/assignRole 节点。
     method: 'POST',
     path: '/api/admin/users/roles',
+    // 单条（id）与批量（ids + mode）共用：批量只多做一次「合并 or 覆盖」。
     handler: ({ body }) => {
-      const id = bodyNum(body, 'id');
-      const user = demoState.users.find((item) => item.id === id);
-      if (!user) return fail('账号不存在');
+      const ids = body.ids === undefined ? [bodyNum(body, 'id')] : bodyList(body, 'ids');
+      if (ids.length === 0) return fail('请先选择账号');
       const roleIds = bodyList(body, 'roles');
       if (roleIds.length === 0) return fail('至少需要一个角色');
-      user.roles = roleIds.map((roleId) => ({
-        id: roleId,
-        name: demoState.roles.find((role) => role.id === roleId)?.name ?? '普通用户',
-      }));
-      user.isSuper = roleIds.includes(1);
+      const append = bodyStr(body, 'mode') === 'append';
+      let updated = 0;
+      for (const id of ids) {
+        const user = demoState.users.find((item) => item.id === id);
+        if (!user) continue;
+        const nextIds = append
+          ? [...new Set([...user.roles.map((role) => role.id), ...roleIds])]
+          : roleIds;
+        user.roles = nextIds.map((roleId) => ({
+          id: roleId,
+          name: demoState.roles.find((role) => role.id === roleId)?.name ?? '普通用户',
+        }));
+        user.isSuper = nextIds.includes(1);
+        updated += 1;
+      }
       refreshRoleCounts();
-      return ok({ id });
+      return ok({ id: ids[0], updated });
     },
   },
   {
@@ -597,18 +607,31 @@ const routes: Route[] = [
     method: 'POST',
     path: '/api/admin/users/departments',
     handler: ({ body }) => {
-      const id = bodyNum(body, 'id');
-      const user = demoState.users.find((item) => item.id === id);
-      if (!user) return fail('账号不存在');
+      const ids = body.ids === undefined ? [bodyNum(body, 'id')] : bodyList(body, 'ids');
+      if (ids.length === 0) return fail('请先选择账号');
       const departmentIds = bodyList(body, 'departmentIds');
-      user.departmentId = departmentIds[0] ?? 0;
-      user.departmentIds = departmentIds;
-      user.departmentName =
-        departmentIds
-          .map((deptId) => demoState.departments.find((item) => item.id === deptId)?.name ?? '')
-          .filter(Boolean)
-          .join('、') || '未分配';
-      return ok({ id });
+      if (bodyStr(body, 'mode') === 'append' && departmentIds.length === 0) {
+        return fail('请选择要追加的项目');
+      }
+      let updated = 0;
+      for (const id of ids) {
+        const user = demoState.users.find((item) => item.id === id);
+        if (!user) continue;
+        // 追加把新项目补在后面：项目顺序就是「谁是主项目」，不能因为追加把它改掉。
+        const nextIds =
+          bodyStr(body, 'mode') === 'append'
+            ? [...new Set([...user.departmentIds, ...departmentIds])]
+            : departmentIds;
+        user.departmentId = nextIds[0] ?? 0;
+        user.departmentIds = nextIds;
+        user.departmentName =
+          nextIds
+            .map((deptId) => demoState.departments.find((item) => item.id === deptId)?.name ?? '')
+            .filter(Boolean)
+            .join('、') || '未分配';
+        updated += 1;
+      }
+      return ok({ id: ids[0], updated });
     },
   },
   {

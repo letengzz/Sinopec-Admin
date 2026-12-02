@@ -234,6 +234,36 @@ export function assignUserDepartments(
   });
 }
 
+/**
+ * 批量分配方式：`replace` 覆盖成新选的，`append` 在原有基础上追加。
+ * 追加时老值排在前面 —— 项目顺序就是「谁是主项目」，追加不该改人的主项目。
+ */
+export type AssignMode = 'replace' | 'append';
+
+/** 批量改角色：覆盖或追加，返回实际改动的账号数。 */
+export function batchAssignUserRoles(
+  ids: number[],
+  roles: number[],
+  mode: AssignMode,
+): Promise<{ updated: number }> {
+  return apiFetch<{ updated: number }>('/api/admin/users/roles', {
+    method: 'POST',
+    body: { ids, roles, mode },
+  });
+}
+
+/** 批量改项目：覆盖或追加，返回实际改动的账号数。 */
+export function batchAssignUserDepartments(
+  ids: number[],
+  departmentIds: number[],
+  mode: AssignMode,
+): Promise<{ updated: number }> {
+  return apiFetch<{ updated: number }>('/api/admin/users/departments', {
+    method: 'POST',
+    body: { ids, departmentIds, mode },
+  });
+}
+
 export function deleteUsers(ids: number[]): Promise<{ deleted: number }> {
   return apiFetch<{ deleted: number }>('/api/admin/users/del', { method: 'POST', body: { ids } });
 }

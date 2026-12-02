@@ -11,6 +11,7 @@ import {
   maskBankAccount,
   maskBankCode,
   maskIdCard,
+  mergeAssignIds,
   normalizeUserIds,
   normalizeUserListQuery,
   normalizeUserPayload,
@@ -255,6 +256,27 @@ describe('normalizeUserIds', () => {
   it('空列表与超量都会报错', () => {
     expect(() => normalizeUserIds([])).toThrow();
     expect(() => normalizeUserIds(Array.from({ length: 101 }, (_, index) => index + 1))).toThrow();
+  });
+});
+
+describe('mergeAssignIds', () => {
+  it('替换：只留新选的，老值全部丢掉', () => {
+    expect(mergeAssignIds([1, 2, 3], [3, 4], 'replace')).toEqual([3, 4]);
+  });
+
+  it('追加：老值在前、新值补在后面，重复的不新增', () => {
+    // 顺序有意义：项目列表第一个就是主项目，追加不能把它顶掉。
+    expect(mergeAssignIds([1, 2], [2, 3], 'append')).toEqual([1, 2, 3]);
+  });
+
+  it('两边都空 / 只有老值：追加和替换结果一致', () => {
+    expect(mergeAssignIds([], [], 'append')).toEqual([]);
+    expect(mergeAssignIds([5], [], 'append')).toEqual([5]);
+    expect(mergeAssignIds([5], [], 'replace')).toEqual([]);
+  });
+
+  it('非法值与 0 一律丢掉（0 不是项目，也不是角色）', () => {
+    expect(mergeAssignIds([0, -1, 1.5, 2], [0, 3], 'append')).toEqual([2, 3]);
   });
 });
 

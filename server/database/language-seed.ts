@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1216 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1235 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -239,10 +239,29 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'auth.user.bankRevealHint', module: 'auth', zh: '完整账号仅在本次弹窗展示，本次查看会记录到操作日志。', en: 'Full details are shown only in this dialog; this access is recorded in the operation log.' },
   { key: 'auth.user.bankRevealLog', module: 'auth', zh: '查看完整银行信息', en: 'Reveal bank details' },
   { key: 'auth.user.basicInfo', module: 'auth', zh: '基本信息', en: 'Profile' },
+  { key: 'auth.user.batchConfirm', module: 'auth', zh: '确定修改', en: 'Apply' },
   { key: 'auth.user.batchDelete', module: 'auth', zh: '批量删除', en: 'Delete selected' },
+  { key: 'auth.user.batchDepartments', module: 'auth', zh: '批量修改项目', en: 'Change projects in bulk' },
+  { key: 'auth.user.batchDeptAppendHint', module: 'auth', zh: '原有项目全部保留，选中的项目补在后面，主项目不变。', en: 'Existing projects are kept and the selected ones are appended. The primary project does not change.' },
+  { key: 'auth.user.batchDeptEmpty', module: 'auth', zh: '请至少选择一个项目', en: 'Select at least one project' },
+  { key: 'auth.user.batchDeptHint', module: 'auth', zh: '追加 = 补上选中的项目，原有项目（含主项目）不动；替换 = 整份重写成选中的项目', en: 'Add = append the selected projects, keeping existing ones (and the primary); Replace = rewrite the whole list' },
+  { key: 'auth.user.batchDeptReplaceHint', module: 'auth', zh: '原有项目会被清空，只保留选中的项目，第一个成为主项目。', en: 'Existing projects are cleared and only the selected ones remain. The first one becomes the primary project.' },
   { key: 'auth.user.batchDisable', module: 'auth', zh: '批量停用', en: 'Disable selected' },
+  { key: 'auth.user.batchDone', module: 'auth', zh: '已更新 {count} 个账号', en: '{count} accounts updated' },
   { key: 'auth.user.batchEnable', module: 'auth', zh: '批量启用', en: 'Enable selected' },
+  { key: 'auth.user.batchMode', module: 'auth', zh: '修改方式', en: 'How to apply' },
+  { key: 'auth.user.batchModeAppend', module: 'auth', zh: '追加', en: 'Add' },
+  { key: 'auth.user.batchModeReplace', module: 'auth', zh: '替换', en: 'Replace' },
+  { key: 'auth.user.batchRoleAppendHint', module: 'auth', zh: '原有角色全部保留，选中的角色追加进去，不会移除任何人已有的角色。', en: 'Existing roles are kept and the selected roles are added. Nobody loses a role.' },
+  { key: 'auth.user.batchRoleHint', module: 'auth', zh: '追加 = 保留原有角色再加这些；替换 = 原有角色清空，只留选中的这些', en: 'Add = keep existing roles and add these; Replace = drop existing roles and keep only these' },
+  { key: 'auth.user.batchRoleReplaceHint', module: 'auth', zh: '原有角色会被清空，只保留选中的角色；账号的菜单与接口权限随之立即变化。', en: 'Existing roles are cleared and only the selected roles remain. Menus and API permissions change immediately.' },
+  { key: 'auth.user.batchRoles', module: 'auth', zh: '批量修改角色', en: 'Change roles in bulk' },
+  { key: 'auth.user.batchTarget', module: 'auth', zh: '将对选中的 {count} 个账号生效', en: 'Applies to the {count} selected accounts' },
   { key: 'auth.user.confirmBatchDelete', module: 'auth', zh: '确定删除选中的 {count} 个账号吗？此操作不可撤销。', en: 'Delete the {count} selected accounts? This cannot be undone.' },
+  { key: 'auth.user.confirmBatchDeptAppend', module: 'auth', zh: '将把勾选的项目追加给选中的 {count} 个账号，原有项目保留。确定继续吗？', en: 'The selected projects will be added to the {count} selected accounts; existing projects stay. Continue?' },
+  { key: 'auth.user.confirmBatchDeptReplace', module: 'auth', zh: '将把选中的 {count} 个账号的项目替换为勾选的项目，原有项目会被清空。确定继续吗？', en: 'The projects of the {count} selected accounts will be replaced by the selected projects; existing projects are cleared. Continue?' },
+  { key: 'auth.user.confirmBatchRoleAppend', module: 'auth', zh: '将给选中的 {count} 个账号追加勾选的角色，原有角色保留。确定继续吗？', en: 'The selected roles will be added to the {count} selected accounts; existing roles stay. Continue?' },
+  { key: 'auth.user.confirmBatchRoleReplace', module: 'auth', zh: '将把选中的 {count} 个账号的角色替换为勾选的角色，原有角色会被清空。确定继续吗？', en: 'The roles of the {count} selected accounts will be replaced by the selected roles; existing roles are cleared. Continue?' },
   { key: 'auth.user.confirmDisable', module: 'auth', zh: '停用后这 {count} 个账号将立即失去登录状态，确定继续吗？', en: 'Disabling these {count} accounts signs them out immediately. Continue?' },
   { key: 'auth.user.contact', module: 'auth', zh: '联系方式', en: 'Contact' },
   { key: 'auth.user.createTime', module: 'auth', zh: '注册时间', en: 'Registered' },

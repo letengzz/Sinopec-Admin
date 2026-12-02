@@ -31,7 +31,7 @@ import {
   ElMessageBox,
   ElOption,
   ElPagination,
-  ElRadio,
+  ElRadioButton,
   ElRadioGroup,
   ElSelect,
   ElSwitch,
@@ -54,6 +54,8 @@ import {
   addUser,
   assignUserDepartments,
   assignUserRoles,
+  batchAssignUserDepartments,
+  batchAssignUserRoles,
   deleteUsers,
   editUser,
   exportUsers,
@@ -66,6 +68,7 @@ import {
   importUsers,
   resetUserPassword,
   setUsersStatus,
+  type AssignMode,
   type UserBankInfo,
   type UserPayload,
 } from '../../../services/permission';
@@ -102,6 +105,8 @@ const limit = ref(10);
 const keyword = ref('');
 const status = ref<'' | 'enable' | 'disable'>('');
 const gender = ref<'' | 'unknown' | 'male' | 'female'>('');
+/** 角色筛选：0 = 不限。服务端本来就支持 roleId，这里只是把它露到界面上。 */
+const roleFilter = ref(0);
 /** 全库账号总数（不带任何筛选）：项目树根节点专用，不随筛选变化。 */
 const allTotal = ref(0);
 const selection = ref<UserItem[]>([]);
@@ -243,7 +248,10 @@ function rowAction(raw: unknown): ImportAction {
   return 'create';
 }
 
-const canBatch = computed(() => auth('del') || auth('status'));
+// 只要能做其中一件事，选择列就该出现：批量条里按节点各自显隐按钮。
+const canBatch = computed(
+  () => auth('del') || auth('status') || auth('assignRole') || auth('assignDept'),
+);
 
 /**
  * 首屏加载：列表还是空的、请求还在飞。
@@ -389,6 +397,7 @@ async function load(): Promise<void> {
       status: status.value,
       gender: gender.value,
       departmentId: departmentId.value,
+      roleId: roleFilter.value,
     });
     list.value = result.list;
     total.value = result.total;
@@ -439,6 +448,7 @@ function resetFilter(): void {
   status.value = '';
   gender.value = '';
   departmentId.value = 0;
+  roleFilter.value = 0;
   deptKeyword.value = '';
   page.value = 1;
   void load();
@@ -451,6 +461,17 @@ function onDeptClick(data: DepartmentNode): void {
   page.value = 1;
   void load();
 }
+
+/** 工具栏的「项目」下拉：和左树是同一个筛选条件，改哪边都一样。 */
+function onDeptFilterChange(): void {
+  page.value = 1;
+  void load();
+}
+
+/** 从下拉换了项目，树的选中态要跟过去，否则两边显示的不是同一个条件。 */
+watch(departmentId, (value) => {
+  deptTreeRef.value?.setCurrentKey(value);
+});
 
 /** el-tree 自带的过滤：命中的节点连同它的父链一起保留。 */
 function filterDept(value: string, data: unknown): boolean {
@@ -728,6 +749,106 @@ function batchStatus(next: 'enable' | 'disable'): void {
     selection.value.map((row) => row.id),
     next,
   );
+}
+
+// --- 批量修改角色 / 项目 -----------------------------------------------------
+
+/*
+ * 两件事都走「ids + mode」的批量接口：服务端先整单校验、再一个事务写入，不做部分成功。
+ *
+ * 默认方式的取法不一样，是按误操作的代价来的：
+ *   · 角色默认「替换」——「这批人统一成某个角色」是最常见的诉求；
+ *   · 项目默认「追加」——替换会把别人原有项目全删掉（主项目也会变），而追加只是补一个。
+ */
+const batchRoleVisible = ref(false);
+const batchRoleMode = ref<AssignMode>('replace');
+const batchRoleIds = ref<number[]>([]);
+const batchRoleSubmitting = ref(false);
+const batchDeptVisible = ref(false);
+const batchDeptMode = ref<AssignMode>('append');
+const batchDeptIds = ref<number[]>([]);
+const batchDeptSubmitting = ref(false);
+
+function openBatchRoles(): void {
+  if (selection.value.length === 0) return;
+  batchRoleMode.value = 'replace';
+  batchRoleIds.value = [];
+  batchRoleVisible.value = true;
+  void ensureRoleOptions();
+}
+
+async function submitBatchRoles(): Promise<void> {
+  const ids = selection.value.map((row) => row.id);
+  if (ids.length === 0) return;
+  if (batchRoleIds.value.length === 0) {
+    ElMessage.warning(t('auth.user.assignEmpty'));
+    return;
+  }
+
+  const okToRun = await confirm(
+    t(
+      batchRoleMode.value === 'replace'
+        ? 'auth.user.confirmBatchRoleReplace'
+        : 'auth.user.confirmBatchRoleAppend',
+      { count: ids.length },
+    ),
+    t('auth.user.batchRoles'),
+    t('auth.user.batchConfirm'),
+  );
+  if (!okToRun) return;
+
+  batchRoleSubmitting.value = true;
+  try {
+    const result = await batchAssignUserRoles(ids, batchRoleIds.value, batchRoleMode.value);
+    ElMessage.success(t('auth.user.batchDone', { count: result.updated }));
+    batchRoleVisible.value = false;
+    await load();
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    batchRoleSubmitting.value = false;
+  }
+}
+
+function openBatchDepartments(): void {
+  if (selection.value.length === 0) return;
+  batchDeptMode.value = 'append';
+  batchDeptIds.value = [];
+  batchDeptVisible.value = true;
+  if (departments.value.length === 0) void loadDepartments();
+}
+
+async function submitBatchDepartments(): Promise<void> {
+  const ids = selection.value.map((row) => row.id);
+  if (ids.length === 0) return;
+  if (batchDeptIds.value.length === 0) {
+    ElMessage.warning(t('auth.user.batchDeptEmpty'));
+    return;
+  }
+
+  const okToRun = await confirm(
+    t(
+      batchDeptMode.value === 'replace'
+        ? 'auth.user.confirmBatchDeptReplace'
+        : 'auth.user.confirmBatchDeptAppend',
+      { count: ids.length },
+    ),
+    t('auth.user.batchDepartments'),
+    t('auth.user.batchConfirm'),
+  );
+  if (!okToRun) return;
+
+  batchDeptSubmitting.value = true;
+  try {
+    const result = await batchAssignUserDepartments(ids, batchDeptIds.value, batchDeptMode.value);
+    ElMessage.success(t('auth.user.batchDone', { count: result.updated }));
+    batchDeptVisible.value = false;
+    await load();
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    batchDeptSubmitting.value = false;
+  }
 }
 
 /**
@@ -1020,6 +1141,7 @@ async function doExport(): Promise<void> {
       status: status.value,
       gender: gender.value,
       departmentId: departmentId.value,
+      roleId: roleFilter.value,
     });
     saveBase64File(file);
     ElMessage.success(t('auth.user.exportDone', { total: file.total ?? 0 }));
@@ -1034,6 +1156,8 @@ async function doExport(): Promise<void> {
 onMounted(() => {
   void load();
   void loadDepartments();
+  // 角色筛选的选项：拿不到「可分配角色」就保持空数组，页面上那个下拉会自动隐藏。
+  void ensureRoleOptions();
 });
 </script>
 
@@ -1087,6 +1211,37 @@ onMounted(() => {
             @keyup.enter="search"
             @clear="search"
           />
+          <!--
+            项目筛选与左树是同一个条件（改哪边都同步）；角色筛选只有拿得到
+            「可分配角色」时才显示 —— 没有这个权限的人照样能正常看列表。
+          -->
+          <ElSelect
+            v-model="departmentId"
+            class="toolbar-dept"
+            filterable
+            @change="onDeptFilterChange"
+          >
+            <!-- 非超管的「全部」其实只是本项目及下级，文案和左树根节点保持一致 -->
+            <ElOption
+              :label="isScoped ? t('auth.user.departmentScope') : t('auth.user.departmentAll')"
+              :value="0"
+            />
+            <ElOption
+              v-for="dept in departments"
+              :key="dept.id"
+              :label="dept.name"
+              :value="dept.id"
+            />
+          </ElSelect>
+          <ElSelect
+            v-if="roleOptions.length > 0"
+            v-model="roleFilter"
+            class="toolbar-role"
+            @change="search"
+          >
+            <ElOption :label="t('auth.common.all')" :value="0" />
+            <ElOption v-for="role in roleOptions" :key="role.id" :label="role.name" :value="role.id" />
+          </ElSelect>
           <ElSelect v-model="status" class="toolbar-status" clearable @change="search">
             <ElOption :label="t('auth.common.all')" value="" />
             <ElOption :label="t('auth.common.enabled')" value="enable" />
@@ -1128,6 +1283,12 @@ onMounted(() => {
           </ElButton>
           <ElButton v-if="auth('status')" size="small" @click="batchStatus('disable')">
             {{ t('auth.user.batchDisable') }}
+          </ElButton>
+          <ElButton v-if="auth('assignRole')" size="small" @click="openBatchRoles">
+            {{ t('auth.user.batchRoles') }}
+          </ElButton>
+          <ElButton v-if="auth('assignDept')" size="small" @click="openBatchDepartments">
+            {{ t('auth.user.batchDepartments') }}
           </ElButton>
           <ElButton v-if="auth('del')" size="small" type="danger" plain @click="batchRemove">
             {{ t('auth.user.batchDelete') }}
@@ -1785,6 +1946,111 @@ onMounted(() => {
       </template>
     </ElDialog>
 
+    <!--
+      批量修改：和上面的单条「分配角色」长得一样，多了「追加 / 替换」和一行影响面提示。
+      替换会覆盖原有设置，所以确认文案里把这件事写清楚，而不是只说「确定吗」。
+    -->
+    <ElDialog
+      v-model="batchRoleVisible"
+      :title="t('auth.user.batchRoles')"
+      :width="isMobile ? '92%' : '480px'"
+      destroy-on-close
+    >
+      <p class="assign-target">{{ t('auth.user.batchTarget', { count: selection.length }) }}</p>
+      <ElForm class="tip-form" label-width="auto">
+        <ElFormItem :label="t('auth.user.batchMode')">
+          <ElRadioGroup v-model="batchRoleMode" size="small">
+            <ElRadioButton value="replace">{{ t('auth.user.batchModeReplace') }}</ElRadioButton>
+            <ElRadioButton value="append">{{ t('auth.user.batchModeAppend') }}</ElRadioButton>
+          </ElRadioGroup>
+        </ElFormItem>
+        <ElFormItem>
+          <template #label>
+            <span class="form-label">
+              {{ t('auth.user.roles') }}
+              <NomiFieldTip :content="t('auth.user.batchRoleHint')" />
+            </span>
+          </template>
+          <ElSelect v-model="batchRoleIds" multiple class="full">
+            <ElOption
+              v-for="role in roleOptions"
+              :key="role.id"
+              :label="role.name"
+              :value="role.id"
+            />
+          </ElSelect>
+        </ElFormItem>
+      </ElForm>
+      <p class="batch-hint">
+        {{
+          batchRoleMode === 'replace'
+            ? t('auth.user.batchRoleReplaceHint')
+            : t('auth.user.batchRoleAppendHint')
+        }}
+      </p>
+      <template #footer>
+        <ElButton @click="batchRoleVisible = false">{{ t('auth.common.cancel') }}</ElButton>
+        <ElButton type="primary" :loading="batchRoleSubmitting" @click="submitBatchRoles">
+          {{ t('auth.user.batchConfirm') }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog
+      v-model="batchDeptVisible"
+      :title="t('auth.user.batchDepartments')"
+      :width="isMobile ? '92%' : '480px'"
+      destroy-on-close
+    >
+      <p class="assign-target">{{ t('auth.user.batchTarget', { count: selection.length }) }}</p>
+      <ElForm class="tip-form" label-width="auto">
+        <ElFormItem :label="t('auth.user.batchMode')">
+          <ElRadioGroup v-model="batchDeptMode" size="small">
+            <ElRadioButton value="append">{{ t('auth.user.batchModeAppend') }}</ElRadioButton>
+            <ElRadioButton value="replace">{{ t('auth.user.batchModeReplace') }}</ElRadioButton>
+          </ElRadioGroup>
+        </ElFormItem>
+        <ElFormItem>
+          <template #label>
+            <span class="form-label">
+              {{ t('auth.user.department') }}
+              <NomiFieldTip :content="t('auth.user.batchDeptHint')" />
+            </span>
+          </template>
+          <ElSelect
+            v-model="batchDeptIds"
+            class="full"
+            multiple
+            filterable
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+          >
+            <ElOption
+              v-for="dept in departments"
+              :key="dept.id"
+              :label="dept.name"
+              :value="dept.id"
+              :disabled="dept.status === 0"
+            />
+          </ElSelect>
+        </ElFormItem>
+      </ElForm>
+      <p class="batch-hint">
+        {{
+          batchDeptMode === 'replace'
+            ? t('auth.user.batchDeptReplaceHint')
+            : t('auth.user.batchDeptAppendHint')
+        }}
+      </p>
+      <template #footer>
+        <ElButton @click="batchDeptVisible = false">{{ t('auth.common.cancel') }}</ElButton>
+        <ElButton type="primary" :loading="batchDeptSubmitting" @click="submitBatchDepartments">
+          {{ t('auth.user.batchConfirm') }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
     <ElDialog v-model="passwordVisible" :title="t('auth.user.resetTitle')" width="420px" destroy-on-close>
       <ElForm
         ref="passwordFormRef"
@@ -2256,6 +2522,22 @@ onMounted(() => {
   width: 110px;
 }
 
+/* 项目名普遍比状态长，给宽一点；角色名和性别宽度接近。 */
+.toolbar-dept {
+  width: 160px;
+}
+
+.toolbar-role {
+  width: 130px;
+}
+
+.batch-hint {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .batch-bar {
   display: flex;
   align-items: center;
@@ -2361,7 +2643,9 @@ onMounted(() => {
 @media (max-width: 640px) {
   .toolbar-search,
   .toolbar-status,
-  .toolbar-gender {
+  .toolbar-gender,
+  .toolbar-dept,
+  .toolbar-role {
     width: 100%;
   }
 }

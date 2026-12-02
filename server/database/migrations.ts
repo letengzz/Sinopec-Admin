@@ -1633,6 +1633,8 @@ const MIGRATIONS: readonly Migration[] = [
   // 差价改为「(考勤工资 − 实际工资) × 考勤天数」：补「考勤工时 / 考勤天数」两条词条，
   // 并把设置说明与预览那句改成新口径。
   { name: '2026-12-02-sync-deduction-difference-rule', run: syncDeductionDifferenceRule },
+  // 用户管理新增「项目 / 角色筛选」与「批量修改角色 / 项目」：这批按钮、弹窗与提示文案。
+  { name: '2026-12-02-sync-user-batch-assign-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

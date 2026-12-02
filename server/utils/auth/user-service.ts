@@ -394,19 +394,29 @@ async function listDepartmentNodes(): Promise<Array<{ id: number; pid: number; n
   return rows.map((row) => ({ id: row.id, pid: row.pid, name: row.name }));
 }
 
-/** 写操作护栏：目标账号必须在当前登录账号的部门范围内（本人永远算在内）。 */
+/**
+ * 写操作护栏：目标账号必须在当前登录账号的部门范围内（本人永远算在内）。
+ *
+ * 归属以 `user_department` 为准，而且**任一项目落在范围内就算可见** —— 一个账号
+ * 可以同时属于 A、B 两个项目，只拿主项目判定会把他当成「范围外的人」，和列表的
+ * 口径也对不上（列表是 `user_id IN (SELECT ... department_id IN (?))`）。
+ * 调用方传进来的 department_id 只在映射表里查不到这个账号时兜底。
+ */
 export async function assertUsersInScope(
   context: AdminContext,
-  targets: ReadonlyArray<{ id: number; department_id: number }>,
+  targets: ReadonlyArray<{ id: number; department_id?: number | null }>,
 ): Promise<void> {
   const scope = await resolveDepartmentScope(context);
+  if (scope.departmentIds === null) return;
+  const allowed = scope.departmentIds;
+
+  const map = await loadUserDepartments(targets.map((row) => Number(row.id)));
   for (const row of targets) {
-    if (
-      !isUserVisible(scope, {
-        id: Number(row.id),
-        departmentId: Number(row.department_id ?? 0),
-      })
-    ) {
+    const id = Number(row.id);
+    if (id === scope.selfId) continue;
+    const fallback = Number(row.department_id ?? 0);
+    const departments = map.get(id) ?? (fallback > 0 ? [fallback] : []);
+    if (!departments.some((departmentId) => allowed.includes(departmentId))) {
       throw new ApiError('只能操作本项目及下级项目的账号');
     }
   }
@@ -1261,6 +1271,115 @@ export async function assignUserDepartments(
   } finally {
     connection.release();
   }
+}
+
+/** 批量分配的两种方式：替换（覆盖成新选的）/ 追加（在原有基础上补）。 */
+export type AssignMode = 'replace' | 'append';
+
+/**
+ * 批量分配后的最终集合。
+ *
+ * 追加时**老值排在前面**：项目列表的顺序就是「谁是主项目」，把新项目塞到最前面
+ * 等于顺手改了别人的主项目 —— 调岗一次就把一批人的登录归属和可见范围全挪了。
+ */
+export function mergeAssignIds(
+  existing: readonly number[],
+  next: readonly number[],
+  mode: AssignMode,
+): number[] {
+  const base = mode === 'append' ? [...existing, ...next] : [...next];
+  return [...new Set(base.filter((id) => Number.isInteger(id) && id > 0))];
+}
+
+/**
+ * 批量改角色（用户管理 → 批量修改角色）。
+ *
+ * 与单条分配同一套校验：目标必须在数据范围内、权限不高于自己、角色可分配；
+ * 但**先整单校验、再一个事务写入**，不做「改了一半报错」—— 批量操作的半成功
+ * 比直接失败更难收拾。
+ */
+export async function assignUserRolesToMany(
+  context: AdminContext,
+  ids: readonly number[],
+  roleIds: readonly number[],
+  mode: AssignMode = 'replace',
+): Promise<number> {
+  if (mode === 'append' && roleIds.length === 0) throw new ApiError('请选择要追加的角色');
+  const targets = await assertBatchOperable(context, ids);
+  const nextRoleIds = await resolveRoleIds(context, roleIds);
+
+  const plan = targets.map(({ row, access }) => ({
+    id: Number(row.id),
+    access,
+    finalIds: mergeAssignIds(
+      access.map((item) => Number(item.role_id)),
+      nextRoleIds,
+      mode,
+    ),
+  }));
+
+  // 覆盖模式最容易把「最后一个超管」顺手降成普通账号，逐个确认后再写。
+  for (const item of plan) await assertSuperRemains(item.access, item.finalIds);
+
+  const pool = getPool();
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const ts = nowSeconds();
+    for (const item of plan) {
+      await syncRoles(connection, item.id, item.finalIds);
+      await connection.query('UPDATE `user` SET `update_time` = ? WHERE `id` = ?', [ts, item.id]);
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  return plan.length;
+}
+
+/**
+ * 批量改项目（用户管理 → 批量修改项目）。
+ *
+ * 追加 = 原有的项目全保留，新选的补在后面（主项目不动）；替换 = 整份重写成新选的，
+ * 第一个成为主项目。非超管在「替换成空」时会被 resolveDepartmentIds 拦下：
+ * 那样等于把人从自己的可见范围里抹掉。
+ */
+export async function assignUserDepartmentsToMany(
+  context: AdminContext,
+  ids: readonly number[],
+  departmentIds: readonly number[],
+  mode: AssignMode = 'replace',
+): Promise<number> {
+  if (mode === 'append' && departmentIds.length === 0) throw new ApiError('请选择要追加的项目');
+  const targets = await assertBatchOperable(context, ids);
+  const requested = await resolveDepartmentIds(context, departmentIds);
+  const existing = await loadUserDepartments(targets.map(({ row }) => Number(row.id)));
+
+  const plan = targets.map(({ row }) => {
+    const id = Number(row.id);
+    return { id, ids: mergeAssignIds(existing.get(id) ?? [], requested, mode) };
+  });
+
+  const pool = getPool();
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const ts = nowSeconds();
+    for (const item of plan) {
+      await syncDepartments(connection, item.id, item.ids);
+      await connection.query('UPDATE `user` SET `update_time` = ? WHERE `id` = ?', [ts, item.id]);
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  return plan.length;
 }
 
 export interface UserBankInfo {
