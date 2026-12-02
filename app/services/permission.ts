@@ -166,6 +166,8 @@ export interface UserPayload {
    */
   attendanceSalary?: number | null;
   actualSalary?: number | null;
+  /** 离职日期 YYYY-MM-DD；省略 = 不修改，空串 = 恢复在职 */
+  resignDate?: string;
   /**
    * 开户行名称 / 工资银行账号 / 银行行号。
    * 省略 = 不修改（局部编辑用），传空串 = 清空；完整值只由「查看完整」接口返回。

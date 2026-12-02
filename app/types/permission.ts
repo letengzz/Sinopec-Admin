@@ -155,8 +155,10 @@ export interface UserItem {
   position: string;
   /** 考勤工资（元），未填 = null（与 0 元区分） */
   attendanceSalary: number | null;
-  /** 实际工资（元），未填 = null */
+  /** 实际工资（元/日），未填 = null */
   actualSalary: number | null;
+  /** 离职日期 YYYY-MM-DD；空串 = 在职 */
+  resignDate: string;
   /** 开户行名称（明文展示，用于辨认工资卡）/ 工资银行账号、银行行号（**只返回脱敏值**），未填 = 空串 */
   bankName: string;
   bankAccount: string;

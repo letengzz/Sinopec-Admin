@@ -435,7 +435,11 @@
         "unit": "h",
         "short": "h",
         "summary": "Worked {total} h this month · {average} h per day · {overtime} h overtime",
-        "overtime": "Overtime {hours} h"
+        "overtime": "Overtime {hours} h",
+        "deduct-amount": "Amount deduction",
+        "deduct-difference": "Difference deduction",
+        "deducted": "{kind} {hours} h",
+        "deductedSummary": "Deducted {total} h this month (amount {amount} / difference {difference})"
       },
       "detail": {
         "title": "Attendance detail",
@@ -463,7 +467,8 @@
         "restoreHint": "Clear the manual hours and overtime of this day and go back to the punch-based result.",
         "morning": "Morning",
         "afternoon": "Afternoon",
-        "fullDay": "Full day"
+        "fullDay": "Full day",
+        "deduction": "Resignation deduction"
       },
       "batch": {
         "button": "Batch edit",
@@ -583,7 +588,36 @@
         "middleOnly": "Only morning-out + afternoon-in still counts",
         "middleOnlyHint": "Checked: counts as a half day. Unchecked: treated as missing.",
         "lateStay": "Working late counts as a full day",
-        "lateStayHint": "When the last punch is 30+ minutes past the afternoon end time, the day counts as full even if a middle punch is missing (e.g. an afternoon-in punch made in the evening gets grouped under the end time). Hours are topped up to a full day and the extra time is counted as overtime. Unchecked: previous rules apply."
+        "lateStayHint": "When the last punch is 30+ minutes past the afternoon end time, the day counts as full even if a middle punch is missing (e.g. an afternoon-in punch made in the evening gets grouped under the end time). Hours are topped up to a full day and the extra time is counted as overtime. Unchecked: previous rules apply.",
+        "deductAmount": "Deduct an amount from resigned staff",
+        "deductAmountHint": "When checked, fill in an amount for a resigned person under 「Resignation deduction」: it is converted to hours by amount ÷ attendance daily wage × standard daily hours (rounded to 0.5 h), then deducted from the last attendance day backwards. Overtime on that day counts as deductible hours too.",
+        "deductDifference": "Deduct the wage difference from resigned staff",
+        "deductDifferenceHint": "When checked the difference is calculated automatically: daily difference = attendance wage − actual wage, total difference = daily difference × attendance days (attendance hours ÷ standard daily hours), then converted to hours by amount ÷ attendance wage × standard daily hours — same rule as the amount deduction. No deduction when the actual wage is not lower than the attendance wage."
+      },
+      "deduct": {
+        "button": "Resignation deduction",
+        "title": "Resignation deduction",
+        "resignDate": "Resignation date",
+        "resignDatePlaceholder": "Pick a resignation date",
+        "resignDateRequired": "Pick the resignation date first",
+        "dailyWage": "Attendance wage (daily)",
+        "actualWage": "Actual wage (daily)",
+        "attendanceHours": "Attendance hours",
+        "attendanceDays": "{days} days",
+        "wageMissing": "This person has no attendance wage yet. Fill in the daily wage under User management, otherwise the deductible hours cannot be calculated.",
+        "amount": "Deduction amount (CNY)",
+        "amountPlaceholder": "Amount to deduct",
+        "amountHint": "The amount is converted to hours and deducted from the last attendance day backwards; if that day is not enough, it continues on the previous attendance day.",
+        "previewTitle": "Preview",
+        "amountHours": "{hours} h to deduct",
+        "differenceHours": "{hours} h to deduct (daily difference {diff} CNY × {days} days = {amount} CNY)",
+        "startDate": "Starts from",
+        "deducted": "Actually deducted",
+        "deductedHours": "{total} h in total (amount {amount} / difference {difference})",
+        "empty": "Nothing to deduct with the current options: check the amount, the daily wage, or enable a deduction in Settings.",
+        "unallocated": "Not enough attendance hours: {hours} h left undeducted",
+        "disabled": "Enable 「Deduct an amount…」 or 「Deduct the wage difference…」 in Settings first",
+        "saved": "Resignation deduction saved"
       },
       "stats": {
         "total": "Expected",
@@ -1017,6 +1051,9 @@
       "salary": "Salary",
       "attendanceSalary": "Attendance salary",
       "actualSalary": "Actual salary",
+      "resignDate": "Resignation date",
+      "resignDateHint": "Leave empty while still employed",
+      "resignDateEmpty": "Employed",
       "attendanceSalaryShort": "Att.",
       "actualSalaryShort": "Actual",
       "bankName": "Bank name",

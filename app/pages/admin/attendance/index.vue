@@ -23,21 +23,34 @@ import { useMobileLayout } from '../../../composables/useMobileLayout';
 import {
   deleteAttendanceTemplate,
   exportAttendance,
+  fetchAttendanceDeduction,
   fetchAttendanceExportPeople,
   fetchAttendanceMembers,
   fetchAttendanceMonth,
   fetchAttendanceProjects,
   fetchAttendanceTemplates,
   importDingTalkAttendance,
+  saveAttendanceDeduction,
   saveAttendanceManual,
   saveAttendanceManualBatch,
   uploadAttendanceTemplate,
+  type AttendanceDeductionSource,
   type AttendanceExportPersonOption,
   type AttendanceImportResult,
   type AttendanceTemplateItem,
 } from '../../../services/attendance';
 import { saveBase64File } from '../../../utils/download';
 import type { DepartmentItem } from '../../../types/permission';
+import {
+  deductionHoursOf,
+  differenceAmountOf,
+  differenceHoursOf,
+  planAttendanceDeduction,
+  standardWorkMinutes,
+  type AttendanceDeductionKind,
+  type AttendanceDeductionPlan,
+  type AttendanceDeductionRequest,
+} from '../../../utils/attendance-deduction';
 import {
   buildAttendanceBatchItems,
   judgeAttendanceDay,
@@ -77,6 +90,10 @@ interface AttendanceSettings {
   middleOnlyCounts: boolean;
   /** 加班晚走（比下班时间晚半小时以上）是否也算一天 */
   lateStayCounts: boolean;
+  /** 离职人员扣除金额：给离职的人填一笔钱，按日工资折成工时扣掉 */
+  deductAmount: boolean;
+  /** 离职人员扣除差价：(考勤工资 − 实际工资) × 考勤天数 折成工时扣掉 */
+  deductDifference: boolean;
 }
 
 function createDefaultSettings(): AttendanceSettings {
@@ -91,6 +108,8 @@ function createDefaultSettings(): AttendanceSettings {
     missingMiddleCounts: false,
     middleOnlyCounts: false,
     lateStayCounts: true,
+    deductAmount: false,
+    deductDifference: false,
   };
 }
 
@@ -107,6 +126,8 @@ function normalizeSettings(source: Partial<AttendanceSettings> | null | undefine
     missingMiddleCounts: source?.missingMiddleCounts ?? defaults.missingMiddleCounts,
     middleOnlyCounts: source?.middleOnlyCounts ?? defaults.middleOnlyCounts,
     lateStayCounts: source?.lateStayCounts ?? defaults.lateStayCounts,
+    deductAmount: source?.deductAmount ?? defaults.deductAmount,
+    deductDifference: source?.deductDifference ?? defaults.deductDifference,
   };
 }
 
@@ -299,6 +320,8 @@ interface CalendarDay {
   overtime: number;
   hoursManual: boolean;
   overtimeManual: boolean;
+  /** 当天被离职扣除的工时（同一天可能既有扣金额又有扣差价） */
+  deductions: Array<{ kind: AttendanceDeductionKind; hours: number }>;
 }
 
 /** 判定一天的规则写在 utils/attendance.ts 里，页面只负责把设置传进去。 */
@@ -325,6 +348,7 @@ const calendarDays = computed<CalendarDay[]>(() => {
     overtime: 0,
     hoursManual: false,
     overtimeManual: false,
+    deductions: [],
   });
 
   for (let index = 0; index < 42; index += 1) {
@@ -364,6 +388,7 @@ const calendarDays = computed<CalendarDay[]>(() => {
       overtime: resolved?.overtime ?? 0,
       hoursManual: resolved?.hoursManual ?? false,
       overtimeManual: resolved?.overtimeManual ?? false,
+      deductions: deductionByDate.value.get(dateKey) ?? [],
     });
   }
   return cells;
@@ -485,6 +510,12 @@ function openDayDetail(day: CalendarDay): void {
 }
 
 const detailPunches = computed(() => activeDetail.value?.record?.notes ?? []);
+
+/** 当天被离职扣除的工时（详情里也标出来，和日历一致）。 */
+const activeDeductions = computed(() => {
+  const key = activeDetail.value?.dateKey;
+  return key ? (deductionByDate.value.get(key) ?? []) : [];
+});
 const detailHalves = computed(() => activeDetail.value?.record?.halves ?? []);
 /** 只有拿到当天记录才允许改；整月没数据 / 周末空白的格子不进这里。 */
 const detailEditable = computed(() => Boolean(activeDetail.value?.record));
@@ -543,6 +574,8 @@ async function saveDetailHours(): Promise<void> {
       overtime,
     });
     applyManualOverride(detail.dateKey, saved);
+    // 扣除额度是按「当天工时 + 加班」算的，人工值一改就要重算，否则会按旧工时扣。
+    void loadDeduction();
     detailHoursInput.value = saved.manualHours ?? autoHours;
     detailOvertimeInput.value = saved.manualOvertime ?? autoOvertime;
     ElMessage.success(t('layout.attendance.detail.saved'));
@@ -582,6 +615,7 @@ async function restoreDetailHours(): Promise<void> {
       overtime: null,
     });
     applyManualOverride(detail.dateKey, saved);
+    void loadDeduction();
     ElMessage.success(t('layout.attendance.detail.restored'));
     // 和保存一样关掉详情：日历上那天的时长会立刻变回按打卡算的结果。
     detailVisible.value = false;
@@ -809,12 +843,261 @@ async function submitBatch(): Promise<void> {
       else next.set(saved.workDate, { hours: saved.manualHours, overtime: saved.manualOvertime });
     }
     monthOverrides.value = next;
+    void loadDeduction();
     batchVisible.value = false;
     ElMessage.success(t('layout.attendance.batch.saved', { count: result.count }));
   } catch (error) {
     ElMessage.error((error as Error).message);
   } finally {
     batchSaving.value = false;
+  }
+}
+
+// --- 离职扣除 ---------------------------------------------------------------
+
+/**
+ * 离职扣除：把「一笔钱」折成「几个工时」，从最后一次考勤往前扣。
+ *
+ * 数据分两处：离职日期 / 金额 / 日工资 / 全部打卡记录从服务端取（这些是事实），
+ * 折算与分摊在本地做 —— 它依赖设置里的标准日工时，设置一改日历就该立刻跟着变，
+ * 不该再跑一趟接口把一份算好的结果读回来。
+ */
+const deductionInfo = ref<AttendanceDeductionSource | null>(null);
+const deductionLoading = ref(false);
+const deductionVisible = ref(false);
+const deductionSaving = ref(false);
+/** 弹窗里的草稿：离职日期 + 金额，保存前只影响预览 */
+const deductionForm = ref<{ resignDate: string; amount: number | null }>({
+  resignDate: '',
+  amount: null,
+});
+
+async function loadDeduction(): Promise<void> {
+  const userId = selectedPerson.value;
+  if (!userId) {
+    deductionInfo.value = null;
+    return;
+  }
+  deductionLoading.value = true;
+  try {
+    const info = await fetchAttendanceDeduction(userId);
+    // 请求回来时可能已经换了人：别把上一个人的工资和打卡扣到当前人头上。
+    if (selectedPerson.value !== userId) return;
+    deductionInfo.value = info;
+  } catch (error) {
+    deductionInfo.value = null;
+    ElMessage.error((error as Error).message);
+  } finally {
+    deductionLoading.value = false;
+  }
+}
+
+watch(selectedPerson, () => void loadDeduction(), { immediate: true });
+
+/** 标准日工时（分钟）：设置里的上午段 + 下午段，金额就是按它折工时的。 */
+const standardMinutes = computed(() => standardWorkMinutes(activeSettings.value));
+
+/**
+ * 某人的每天可扣工时：正班 + 加班。
+ *
+ * 用的是「最终展示值」（人工改过的优先），否则日历上写着 4.0 小时、扣的时候却按
+ * 打卡算出的 3.5 小时扣，两处对不上。
+ */
+function deductionDaysOf(
+  info: AttendanceDeductionSource,
+): Array<{ workDate: string; hours: number }> {
+  return info.days.map((day) => {
+    const verdict = judgeAttendanceDay(day.punches, activeSettings.value);
+    const resolved = resolveDayHours(verdict, {
+      hours: day.manualHours,
+      overtime: day.manualOvertime,
+    });
+    return { workDate: day.workDate, hours: resolved.hours + resolved.overtime };
+  });
+}
+
+/** 当前人员每天的可扣工时（正班 + 加班），分摊和差价共用一份。 */
+const deductionDays = computed(() =>
+  deductionInfo.value ? deductionDaysOf(deductionInfo.value) : [],
+);
+
+/** 考勤工时合计（小时）：差价按「日差价 × 考勤天数」算，天数是它除标准日工时得来的。 */
+const deductionAttendanceHours = computed(() =>
+  round1(deductionDays.value.reduce((sum, day) => sum + day.hours, 0)),
+);
+
+/** 考勤天数（天）：用于把日差价累成总金额，也让弹窗能说清「按几天算的」。 */
+const deductionAttendanceDays = computed(() => {
+  const standardHours = standardMinutes.value / 60;
+  return standardHours > 0 ? round1(deductionAttendanceHours.value / standardHours) : 0;
+});
+
+/**
+ * 当前设置 + 金额对应的扣除请求。
+ *
+ * 没离职日期就不扣（那还是在职的人）；两条都没勾、或日工资没填，也扣不出东西来。
+ * 金额为 0 时 `deductionHoursOf` 返回 0，直接跳过，不会凭空多扣半点。
+ */
+function deductionRequestsOf(
+  info: AttendanceDeductionSource,
+  amount: number | null,
+): AttendanceDeductionRequest[] {
+  const requests: AttendanceDeductionRequest[] = [];
+  if (!info.resignDate) return requests;
+  const minutes = standardMinutes.value;
+  if (activeSettings.value.deductAmount) {
+    const hours = deductionHoursOf(amount, info.dailyWage, minutes);
+    if (hours > 0) requests.push({ kind: 'amount', hours });
+  }
+  if (activeSettings.value.deductDifference) {
+    const hours = differenceHoursOf(
+      info.dailyWage,
+      info.actualWage,
+      deductionAttendanceHours.value,
+      minutes,
+    );
+    if (hours > 0) requests.push({ kind: 'difference', hours });
+  }
+  return requests;
+}
+
+/** 已保存的扣除：日历上的色块和本月合计都用它。 */
+const deductionPlan = computed<AttendanceDeductionPlan | null>(() => {
+  const info = deductionInfo.value;
+  if (!info) return null;
+  const requests = deductionRequestsOf(info, info.amount);
+  if (requests.length === 0) return null;
+  return planAttendanceDeduction(requests, deductionDays.value);
+});
+
+/** 弹窗预览：跟着输入框里的金额走，还没保存就能看到会扣到哪几天。 */
+const deductionPreview = computed<AttendanceDeductionPlan | null>(() => {
+  const info = deductionInfo.value;
+  if (!info) return null;
+  const requests = deductionRequestsOf(info, deductionForm.value.amount);
+  if (requests.length === 0) return null;
+  return planAttendanceDeduction(requests, deductionDays.value);
+});
+
+/** 日期 → 当天被扣的明细（同一天可能既有扣金额又有扣差价）。 */
+const deductionByDate = computed(() => {
+  const map = new Map<string, Array<{ kind: AttendanceDeductionKind; hours: number }>>();
+  for (const entry of deductionPlan.value?.entries ?? []) {
+    const list = map.get(entry.workDate) ?? [];
+    list.push({ kind: entry.kind, hours: entry.hours });
+    map.set(entry.workDate, list);
+  }
+  return map;
+});
+
+/** 本月合计里的扣除（只统计当前显示月份，跨月扣的部分各自算各自的月）。 */
+const deductionTotals = computed(() => {
+  const plan = deductionPlan.value;
+  if (!plan) return { amount: 0, difference: 0, total: 0 };
+  const monthKey = currentMonthKey();
+  let amount = 0;
+  let difference = 0;
+  for (const entry of plan.entries) {
+    if (!entry.workDate.startsWith(monthKey)) continue;
+    if (entry.kind === 'amount') amount += entry.hours;
+    else difference += entry.hours;
+  }
+  return { amount: round1(amount), difference: round1(difference), total: round1(amount + difference) };
+});
+
+const deductionPersonName = computed(
+  () => projectMembers.value.find((person) => person.id === selectedPerson.value)?.nickname ?? '',
+);
+
+/** 日差价（元/天）：考勤工资 − 实际工资，负数当作没有（那是实际更高，不该倒扣）。 */
+const deductionDifferenceValue = computed(() => {
+  const info = deductionInfo.value;
+  if (!info?.dailyWage || info.actualWage === null) return 0;
+  return round1(Math.max(0, info.dailyWage - info.actualWage));
+});
+
+/** 差价总额（元）：日差价 × 考勤天数 —— 弹窗里展示「这笔差价是怎么来的」。 */
+const deductionDifferenceAmount = computed(() =>
+  differenceAmountOf(
+    deductionInfo.value?.dailyWage ?? null,
+    deductionInfo.value?.actualWage ?? null,
+    deductionAttendanceHours.value,
+    standardMinutes.value,
+  ),
+);
+
+const deductionAmountHours = computed(() =>
+  deductionHoursOf(deductionForm.value.amount, deductionInfo.value?.dailyWage ?? null, standardMinutes.value),
+);
+
+const deductionDifferenceHours = computed(() =>
+  differenceHoursOf(
+    deductionInfo.value?.dailyWage ?? null,
+    deductionInfo.value?.actualWage ?? null,
+    deductionAttendanceHours.value,
+    standardMinutes.value,
+  ),
+);
+
+const deductionEnabled = computed(
+  () => activeSettings.value.deductAmount || activeSettings.value.deductDifference,
+);
+
+/** 金额展示：没定薪显示破折号 —— 「0 元」和「没填」是两件事。 */
+function money(value: number | null): string {
+  return value === null ? '—' : value.toFixed(2);
+}
+
+/** 日工资没填时算不出工时：弹窗里直接提示去补，而不是静默扣 0 小时。 */
+const deductionWageMissing = computed(() => {
+  const info = deductionInfo.value;
+  if (!info) return false;
+  return !info.dailyWage || info.dailyWage <= 0;
+});
+
+function openDeduction(): void {
+  if (!selectedPerson.value) {
+    ElMessage.warning(t('layout.attendance.personEmpty'));
+    return;
+  }
+  if (!deductionEnabled.value) {
+    ElMessage.warning(t('layout.attendance.deduct.disabled'));
+    openSettings();
+    return;
+  }
+  deductionForm.value = {
+    resignDate: deductionInfo.value?.resignDate ?? '',
+    amount: deductionInfo.value?.amount ?? null,
+  };
+  deductionVisible.value = true;
+  if (!deductionInfo.value) void loadDeduction();
+}
+
+async function submitDeduction(): Promise<void> {
+  const userId = selectedPerson.value;
+  if (!userId) return;
+  // 有金额就必须有离职日期：否则「扣谁的钱」说不清。两者都空 = 撤销这笔扣除。
+  if (!deductionForm.value.resignDate && deductionForm.value.amount !== null) {
+    ElMessage.warning(t('layout.attendance.deduct.resignDateRequired'));
+    return;
+  }
+
+  deductionSaving.value = true;
+  try {
+    const saved = await saveAttendanceDeduction({
+      userId,
+      resignDate: deductionForm.value.resignDate,
+      amount: deductionForm.value.amount,
+    });
+    // 就地更新，不必再拉一次全部打卡：只有日期和金额变了。
+    if (deductionInfo.value) deductionInfo.value = { ...deductionInfo.value, ...saved };
+    else await loadDeduction();
+    deductionVisible.value = false;
+    ElMessage.success(t('layout.attendance.deduct.saved'));
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    deductionSaving.value = false;
   }
 }
 
@@ -885,6 +1168,8 @@ async function runImport(file: File): Promise<void> {
     } else {
       await loadMonth();
     }
+    // 报表换了，扣除的可扣工时也换了：不刷新会按上一次导入的时长扣。
+    void loadDeduction();
   } catch (error) {
     ElMessage.error((error as Error).message);
   } finally {
@@ -1286,6 +1571,9 @@ watch(selectedProject, () => {
         <button type="button" class="nomi-btn" @click="openBatch">
           <NomiIcon name="sliders" :size="15" />{{ t('layout.attendance.batch.button') }}
         </button>
+        <button type="button" class="nomi-btn" @click="openDeduction">
+          <NomiIcon name="wallet" :size="15" />{{ t('layout.attendance.deduct.button') }}
+        </button>
         <button type="button" class="nomi-btn" @click="openSettings">
           <NomiIcon name="settings" :size="15" />{{ t('layout.attendance.settings.button') }}
         </button>
@@ -1323,12 +1611,27 @@ watch(selectedProject, () => {
         <span v-for="status in statuses" :key="status" class="nomi-tag" :class="statusTag(status)">
           {{ t(`layout.attendance.filters.${status}`) }}
         </span>
+        <span v-if="activeSettings.deductAmount" class="nomi-tag nomi-tag--deduct-amount">
+          {{ t('layout.attendance.hours.deduct-amount') }}
+        </span>
+        <span v-if="activeSettings.deductDifference" class="nomi-tag nomi-tag--deduct-difference">
+          {{ t('layout.attendance.hours.deduct-difference') }}
+        </span>
         <span class="attendance-hours-total">
           {{
             t('layout.attendance.hours.summary', {
               total: monthHours.total.toFixed(1),
               overtime: monthHours.overtime.toFixed(1),
               average: monthHours.average.toFixed(1),
+            })
+          }}
+        </span>
+        <span v-if="deductionTotals.total > 0" class="attendance-hours-total attendance-hours-deduct">
+          {{
+            t('layout.attendance.hours.deductedSummary', {
+              total: deductionTotals.total.toFixed(1),
+              amount: deductionTotals.amount.toFixed(1),
+              difference: deductionTotals.difference.toFixed(1),
             })
           }}
         </span>
@@ -1349,6 +1652,8 @@ watch(selectedProject, () => {
             'is-outside': !day.inMonth,
             'is-today': day.isToday,
             'is-clickable': day.inMonth,
+            'is-deduct-amount': day.deductions.some((item) => item.kind === 'amount'),
+            'is-deduct-difference': day.deductions.some((item) => item.kind === 'difference'),
           }"
           :tabindex="day.inMonth ? 0 : -1"
           @click="openDayDetail(day)"
@@ -1362,22 +1667,43 @@ watch(selectedProject, () => {
             <span v-if="day.record.punches.length" class="attendance-day-time">
               {{ day.record.checkIn }} - {{ day.record.checkOut }}
             </span>
-            <span v-if="day.hours > 0 || day.overtime > 0" class="attendance-day-hours">
-              <span v-if="day.hours > 0" :class="{ 'is-manual': day.hoursManual }">
-                {{ day.hours.toFixed(1) }}{{ t('layout.attendance.hours.short') }}
+            <span
+              v-if="day.hours > 0 || day.overtime > 0 || day.deductions.length"
+              class="attendance-day-meta"
+            >
+              <span v-if="day.hours > 0 || day.overtime > 0" class="attendance-day-hours">
+                <span v-if="day.hours > 0" :class="{ 'is-manual': day.hoursManual }">
+                  {{ day.hours.toFixed(1) }}{{ t('layout.attendance.hours.short') }}
+                </span>
+                <em
+                  v-if="day.overtime > 0"
+                  class="attendance-day-overtime"
+                  :class="{ 'is-manual': day.overtimeManual }"
+                  :title="
+                    t('layout.attendance.hours.overtime', {
+                      hours: day.overtime.toFixed(1),
+                    })
+                  "
+                >
+                  +{{ day.overtime.toFixed(1) }}{{ t('layout.attendance.hours.short') }}
+                </em>
               </span>
-              <em
-                v-if="day.overtime > 0"
-                class="attendance-day-overtime"
-                :class="{ 'is-manual': day.overtimeManual }"
-                :title="
-                  t('layout.attendance.hours.overtime', {
-                    hours: day.overtime.toFixed(1),
-                  })
-                "
-              >
-                +{{ day.overtime.toFixed(1) }}{{ t('layout.attendance.hours.short') }}
-              </em>
+              <!-- 离职扣除：扣金额红、扣差价紫，同一格两种都有就两条并排。 -->
+              <span v-if="day.deductions.length" class="attendance-day-deduct">
+                <em
+                  v-for="item in day.deductions"
+                  :key="item.kind"
+                  :class="`is-${item.kind}`"
+                  :title="
+                    t('layout.attendance.hours.deducted', {
+                      kind: t(`layout.attendance.hours.deduct-${item.kind}`),
+                      hours: item.hours.toFixed(1),
+                    })
+                  "
+                >
+                  −{{ item.hours.toFixed(1) }}{{ t('layout.attendance.hours.short') }}
+                </em>
+              </span>
             </span>
           </template>
           <span v-else-if="day.inMonth && hasMonthData" class="attendance-day-rest">
@@ -1591,6 +1917,27 @@ watch(selectedProject, () => {
         </div>
       </div>
 
+      <!-- 离职扣除是两个「要不要扣」的开关；具体扣多少钱在考勤页按人填（工具栏「离职扣除」）。 -->
+      <div class="attendance-settings-section">
+        <h3 class="settings-section-title">{{ t('layout.attendance.deduct.title') }}</h3>
+        <div class="rule-item">
+          <ElCheckbox v-model="draftSettings.deductAmount">
+            {{ t('layout.attendance.rules.deductAmount') }}
+            <span class="rule-tip" @click.stop.prevent>
+              <NomiFieldTip :content="t('layout.attendance.rules.deductAmountHint')" />
+            </span>
+          </ElCheckbox>
+        </div>
+        <div class="rule-item">
+          <ElCheckbox v-model="draftSettings.deductDifference">
+            {{ t('layout.attendance.rules.deductDifference') }}
+            <span class="rule-tip" @click.stop.prevent>
+              <NomiFieldTip :content="t('layout.attendance.rules.deductDifferenceHint')" />
+            </span>
+          </ElCheckbox>
+        </div>
+      </div>
+
       <div class="attendance-settings-section">
         <h3 class="settings-section-title">{{ t('layout.attendance.template.title') }}</h3>
         <p class="template-hint">{{ t('layout.attendance.template.hint') }}</p>
@@ -1687,6 +2034,134 @@ watch(selectedProject, () => {
         <ElButton @click="exportVisible = false">{{ t('auth.common.cancel') }}</ElButton>
         <ElButton type="primary" :loading="exporting" @click="submitExport">
           {{ t('layout.attendance.exportDialog.confirm') }}
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <!--
+      离职扣除：一笔钱 → 几个工时，从最后一次考勤往前扣。
+      预览用草稿里的金额实时算，保存前就能看到「扣到哪几天、还剩多少没扣完」。
+    -->
+    <ElDialog
+      v-model="deductionVisible"
+      :title="t('layout.attendance.deduct.title')"
+      :width="isMobile ? '94%' : '560px'"
+      append-to-body
+      align-center
+      destroy-on-close
+    >
+      <div v-loading="deductionLoading" class="deduct-body">
+        <p class="deduct-person">
+          <NomiIcon name="user" :size="14" />
+          <strong>{{ deductionPersonName }}</strong>
+        </p>
+
+        <label class="deduct-field">
+          <span>{{ t('layout.attendance.deduct.resignDate') }}</span>
+          <ElDatePicker
+            v-model="deductionForm.resignDate"
+            class="deduct-date"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :placeholder="t('layout.attendance.deduct.resignDatePlaceholder')"
+          />
+        </label>
+
+        <div class="deduct-wages">
+          <span>
+            {{ t('layout.attendance.deduct.dailyWage') }}
+            <strong>{{ money(deductionInfo?.dailyWage ?? null) }}</strong>
+          </span>
+          <span>
+            {{ t('layout.attendance.deduct.actualWage') }}
+            <strong>{{ money(deductionInfo?.actualWage ?? null) }}</strong>
+          </span>
+          <span>
+            {{ t('layout.attendance.deduct.attendanceHours') }}
+            <strong>{{ deductionAttendanceHours.toFixed(1) }}</strong>
+            <em class="deduct-days">
+              （{{ t('layout.attendance.deduct.attendanceDays', { days: deductionAttendanceDays.toFixed(1) }) }}）
+            </em>
+          </span>
+        </div>
+        <p v-if="deductionWageMissing" class="deduct-warn">
+          {{ t('layout.attendance.deduct.wageMissing') }}
+        </p>
+
+        <label class="deduct-field">
+          <span>{{ t('layout.attendance.deduct.amount') }}</span>
+          <ElInputNumber
+            v-model="deductionForm.amount"
+            class="deduct-amount"
+            :min="0"
+            :max="9999999999.99"
+            :precision="2"
+            :step="50"
+            controls-position="right"
+            :value-on-clear="null"
+            :placeholder="t('layout.attendance.deduct.amountPlaceholder')"
+          />
+        </label>
+        <p class="deduct-hint">{{ t('layout.attendance.deduct.amountHint') }}</p>
+
+        <div class="deduct-preview">
+          <h4 class="deduct-preview-title">{{ t('layout.attendance.deduct.previewTitle') }}</h4>
+          <ul v-if="deductionPreview" class="deduct-preview-list">
+            <li v-if="activeSettings.deductAmount">
+              <span>{{ t('layout.attendance.hours.deduct-amount') }}</span>
+              <em>
+                {{
+                  t('layout.attendance.deduct.amountHours', {
+                    hours: deductionAmountHours.toFixed(1),
+                  })
+                }}
+              </em>
+            </li>
+            <li v-if="activeSettings.deductDifference">
+              <span>{{ t('layout.attendance.hours.deduct-difference') }}</span>
+              <em>
+                {{
+                  t('layout.attendance.deduct.differenceHours', {
+                    hours: deductionDifferenceHours.toFixed(1),
+                    diff: deductionDifferenceValue.toFixed(2),
+                    days: deductionAttendanceDays.toFixed(1),
+                    amount: deductionDifferenceAmount.toFixed(2),
+                  })
+                }}
+              </em>
+            </li>
+            <li v-if="deductionPreview.startDate" class="deduct-preview-range">
+              <span>{{ t('layout.attendance.deduct.startDate') }}</span>
+              <em>{{ deductionPreview.startDate }}</em>
+            </li>
+            <li class="deduct-preview-range">
+              <span>{{ t('layout.attendance.deduct.deducted') }}</span>
+              <em>
+                {{
+                  t('layout.attendance.deduct.deductedHours', {
+                    total: deductionPreview.deductedHours.toFixed(1),
+                    amount: deductionPreview.amountHours.toFixed(1),
+                    difference: deductionPreview.differenceHours.toFixed(1),
+                  })
+                }}
+              </em>
+            </li>
+          </ul>
+          <p v-else class="deduct-empty">{{ t('layout.attendance.deduct.empty') }}</p>
+          <p v-if="deductionPreview && deductionPreview.unallocatedHours > 0" class="deduct-warn">
+            {{
+              t('layout.attendance.deduct.unallocated', {
+                hours: deductionPreview.unallocatedHours.toFixed(1),
+              })
+            }}
+          </p>
+        </div>
+      </div>
+
+      <template #footer>
+        <ElButton @click="deductionVisible = false">{{ t('auth.common.cancel') }}</ElButton>
+        <ElButton type="primary" :loading="deductionSaving" @click="submitDeduction">
+          {{ t('auth.common.save') }}
         </ElButton>
       </template>
     </ElDialog>
@@ -2080,6 +2555,13 @@ watch(selectedProject, () => {
                 <span class="detail-list-range">{{ half.start }} - {{ half.end }}</span>
                 <em>{{ (half.minutes / 60).toFixed(1) }} {{ t('layout.attendance.hours.unit') }}</em>
               </li>
+              <li v-for="item in activeDeductions" :key="`deduct-${item.kind}`" class="detail-deduct-row">
+                <span class="detail-list-label">
+                  {{ t(`layout.attendance.hours.deduct-${item.kind}`) }}
+                </span>
+                <span class="detail-list-range">{{ t('layout.attendance.detail.deduction') }}</span>
+                <em class="detail-deduct-value">−{{ item.hours.toFixed(1) }} {{ t('layout.attendance.hours.unit') }}</em>
+              </li>
               <li
                 v-if="activeDetail.record?.overtime || detailOvertimeHours > 0"
                 class="detail-overtime-row"
@@ -2299,7 +2781,6 @@ watch(selectedProject, () => {
   display: flex;
   align-items: baseline;
   gap: 5px;
-  margin-top: auto;
   color: var(--el-color-primary);
   font-size: 11px;
   font-weight: 600;
@@ -3565,6 +4046,193 @@ watch(selectedProject, () => {
 
   .attendance-day-rest {
     font-size: 10px;
+  }
+}
+
+/* --- 离职扣除 ------------------------------------------------------------- */
+
+/* 工时与扣除贴底：没扣过的格子显示工时，扣过的格子两行都靠下，行高不会跳。 */
+.attendance-day-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: auto;
+}
+
+.attendance-day-deduct {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.attendance-day-deduct em {
+  font-style: normal;
+}
+
+/* 扣金额 = 红，扣差价 = 紫：和「加班（橙）」「缺卡（红底标签）」都不撞。 */
+.attendance-day-deduct .is-amount {
+  color: var(--el-color-danger);
+}
+
+.attendance-day-deduct .is-difference {
+  color: #8b5cf6;
+}
+
+/* 整格描边：只有一种扣除时用它自己的颜色，两种都有时留给下面两个色块说明。 */
+.attendance-day.is-deduct-amount {
+  border-color: rgb(220 38 38 / 45%);
+}
+
+.attendance-day.is-deduct-difference {
+  border-color: rgb(139 92 246 / 45%);
+}
+
+.attendance-day.is-deduct-amount.is-deduct-difference {
+  border-color: rgb(139 92 246 / 45%);
+}
+
+.nomi-tag--deduct-amount {
+  color: var(--el-color-danger);
+  background: rgb(220 38 38 / 12%);
+}
+
+.nomi-tag--deduct-difference {
+  color: #8b5cf6;
+  background: rgb(139 92 246 / 12%);
+}
+
+.attendance-hours-deduct {
+  color: var(--el-color-danger);
+}
+
+.detail-deduct-value {
+  color: var(--el-color-danger);
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* 扣除弹窗：字段一行一个，预览单独一块底色，保存前先把要扣几天看明白。 */
+.deduct-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.deduct-person {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--nomi-page-bg);
+  border: 1px solid var(--nomi-border);
+  border-radius: var(--nomi-radius-sm);
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+
+.deduct-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.deduct-date,
+.deduct-amount {
+  width: 200px;
+}
+
+.deduct-wages {
+  display: flex;
+  gap: 18px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.deduct-wages strong {
+  margin-left: 6px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.deduct-days {
+  color: var(--fg-muted);
+  font-style: normal;
+}
+
+.deduct-hint,
+.deduct-empty {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.deduct-warn {
+  margin: 0;
+  color: var(--el-color-danger);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.deduct-preview {
+  padding: 10px 12px;
+  background: var(--nomi-page-bg);
+  border: 1px solid var(--nomi-border);
+  border-radius: var(--nomi-radius-sm);
+}
+
+.deduct-preview-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.deduct-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deduct-preview-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.deduct-preview-list span {
+  color: var(--fg-muted);
+}
+
+.deduct-preview-list em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.deduct-preview-range em {
+  font-family: var(--nomi-font-mono, monospace);
+}
+
+@media (max-width: 640px) {
+  .deduct-field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .deduct-date,
+  .deduct-amount {
+    width: 100%;
   }
 }
 </style>

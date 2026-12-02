@@ -658,6 +658,69 @@ async function addUserSalaryFields(pool: Pool): Promise<void> {
 }
 
 /**
+ * 离职扣除：账号表加「离职日期」与「离职扣除金额」两列。
+ *
+ * 日工资（考勤工资 / 实际工资）是**日**薪，罚款得先折成工时才能从考勤里扣，
+ * 所以这里只存「谁什么时候离职」「扣多少钱」，折算与分摊都在前端按当前设置实时算 ——
+ * 设置一改（标准工时变了），扣出来的工时跟着变，不用回写数据库。
+ */
+async function addUserDeductionFields(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'user'))) return;
+  const columns: Array<[string, string]> = [
+    [
+      'resign_date',
+      "ADD COLUMN `resign_date` char(10) NOT NULL DEFAULT '' COMMENT '离职日期 YYYY-MM-DD，空 = 在职' AFTER `actual_salary`",
+    ],
+    [
+      'deduction_amount',
+      "ADD COLUMN `deduction_amount` decimal(12,2) DEFAULT NULL COMMENT '离职扣除金额（元），NULL = 不扣' AFTER `resign_date`",
+    ],
+  ];
+  for (const [name, definition] of columns) {
+    if (!(await hasColumn(pool, 'user', name))) {
+      await pool.query('ALTER TABLE `user` ' + definition);
+    }
+  }
+}
+
+/**
+ * 差价口径改成「(考勤工资 − 实际工资) × 考勤天数」后，两条说法过期了：
+ * 设置里的勾选说明、弹窗预览里那句「应扣 X 小时」。
+ *
+ * 新词条（考勤工时 / 考勤天数）由 INSERT IGNORE 补进来，已有 key 用 applyLanguageOverrides
+ * 按旧值刷 —— 管理员在语言管理里改过的文案不会被冲掉。
+ */
+async function syncDeductionDifferenceRule(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  await applyLanguageOverrides(pool, [
+    [
+      'layout.attendance.rules.deductDifferenceHint',
+      'zh',
+      '勾选后，按「实际工资 − 考勤工资」的日差价自动折成工时扣除，口径与扣金额一致；实际工资不高于考勤工资时不扣。',
+      '勾选后自动算差价：日差价 = 考勤工资 − 实际工资，差价金额 = 日差价 × 考勤天数（考勤工时 ÷ 标准日工时），再按「金额 ÷ 考勤工资 × 标准日工时」折成工时扣除，口径与扣金额一致。实际工资不低于考勤工资时不扣。',
+    ],
+    [
+      'layout.attendance.rules.deductDifferenceHint',
+      'en',
+      'When checked, the daily difference between actual wage and attendance wage is converted to hours the same way. No deduction when the actual wage is not higher.',
+      'When checked the difference is calculated automatically: daily difference = attendance wage − actual wage, total difference = daily difference × attendance days (attendance hours ÷ standard daily hours), then converted to hours by amount ÷ attendance wage × standard daily hours — same rule as the amount deduction. No deduction when the actual wage is not lower than the attendance wage.',
+    ],
+    [
+      'layout.attendance.deduct.differenceHours',
+      'zh',
+      '应扣 {hours} 小时（日差价 {diff} 元）',
+      '应扣 {hours} 小时（日差价 {diff} 元 × {days} 天 = {amount} 元）',
+    ],
+    [
+      'layout.attendance.deduct.differenceHours',
+      'en',
+      '{hours} h to deduct (daily difference {diff} CNY)',
+      '{hours} h to deduct (daily difference {diff} CNY × {days} days = {amount} CNY)',
+    ],
+  ]);
+}
+
+/**
  * 项目归属只留一处真相：`user.department_id` 迁进 `user_department`，再删掉这一列。
  *
  * 背景：账号可以属多个项目，映射表 `user_department` 是完整关系；`user.department_id`
@@ -1561,6 +1624,15 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-02-sync-attendance-late-stay-entries', run: syncLanguageSeedEntries },
   // 项目归属只留 user_department 一处真相：回填主项目标记后删掉 user.department_id。
   { name: '2026-12-02-migrate-user-departments', run: migrateUserDepartments },
+  // 离职扣除：账号表加「离职日期」「离职扣除金额」，并按当前语言包补词条。
+  { name: '2026-12-02-add-user-deduction-fields', run: addUserDeductionFields },
+  { name: '2026-12-02-sync-attendance-deduction-entries', run: syncLanguageSeedEntries },
+  // 上一条执行时 dev 热重载可能还拿着旧的种子产物（只写进了记账表、词条没进库），
+  // 再跑一次纯 INSERT IGNORE 的种子导入，正常部署时是空操作。
+  { name: '2026-12-02-sync-attendance-deduction-entries-retry', run: syncLanguageSeedEntries },
+  // 差价改为「(考勤工资 − 实际工资) × 考勤天数」：补「考勤工时 / 考勤天数」两条词条，
+  // 并把设置说明与预览那句改成新口径。
+  { name: '2026-12-02-sync-deduction-difference-rule', run: syncDeductionDifferenceRule },
 ];
 
 /**

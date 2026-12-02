@@ -497,6 +497,7 @@ const routes: Route[] = [
         position: bodyStr(body, 'position'),
         attendanceSalary: salaryOf(body, 'attendanceSalary'),
         actualSalary: salaryOf(body, 'actualSalary'),
+        resignDate: bodyStr(body, 'resignDate'),
         bankName: bodyStr(body, 'bankName'),
         bankAccount: bodyStr(body, 'bankAccount'),
         bankCode: bodyStr(body, 'bankCode'),
@@ -543,6 +544,7 @@ const routes: Route[] = [
       if (body && 'actualSalary' in body) {
         user.actualSalary = salaryOf(body, 'actualSalary');
       }
+      if (body && 'resignDate' in body) user.resignDate = bodyStr(body, 'resignDate');
       // 与真实后端一致：没传 = 保留原值，传空串才清空。
       if (body && 'bankName' in body) user.bankName = bodyStr(body, 'bankName');
       if (body && 'bankAccount' in body) user.bankAccount = bodyStr(body, 'bankAccount');
@@ -749,6 +751,31 @@ const routes: Route[] = [
         }));
       return ok({ list, total: list.length });
     },
+  },
+
+  // 离职扣除：演示站没有打卡明细（考勤报表要真库），所以只回人身上的字段 + 空打卡，
+  // 日历上不会凭空出现扣除标记，但页面能正常打开、弹窗也能填。
+  {
+    method: 'GET',
+    path: '/api/admin/attendance/deduction',
+    handler: ({ query }) => {
+      const userId = num(query, 'userId', 0);
+      const user = demoState.users.find((item) => item.id === userId);
+      if (!user) return fail('账号不存在');
+      return ok({
+        userId,
+        resignDate: user.resignDate ?? '',
+        amount: null,
+        dailyWage: user.attendanceSalary,
+        actualWage: user.actualSalary,
+        days: [],
+      });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/attendance/deduction',
+    handler: () => fail(demoReadonlyMessage()),
   },
 
   // 角色

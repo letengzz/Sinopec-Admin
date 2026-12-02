@@ -24,6 +24,50 @@ export interface AttendanceMonthResult {
   days: AttendanceDay[];
 }
 
+/**
+ * 离职扣除的输入。
+ *
+ * `days` 是这个人的**全部**打卡记录：扣除从最后一次考勤往前吃，可能跨月，
+ * 只给当前月份的话，最后一天扣不完的那一截就无处可落。
+ */
+export interface AttendanceDeductionSource {
+  userId: number;
+  /** 离职日期 YYYY-MM-DD；空串 = 在职 */
+  resignDate: string;
+  /** 手填的扣除金额（元）；null = 不扣 */
+  amount: number | null;
+  /** 考勤工资（元/日）：折算工时的分母 */
+  dailyWage: number | null;
+  /** 实际工资（元/日）：与考勤工资的日差价 × 考勤天数 就是「差价」 */
+  actualWage: number | null;
+  days: AttendanceDay[];
+}
+
+/** 读某人的离职日期、扣除金额、日工资与全部打卡记录。 */
+export function fetchAttendanceDeduction(userId: number): Promise<AttendanceDeductionSource> {
+  return apiFetch<AttendanceDeductionSource>('/api/admin/attendance/deduction', {
+    query: { userId },
+  });
+}
+
+export interface AttendanceDeductionSaved {
+  userId: number;
+  resignDate: string;
+  amount: number | null;
+}
+
+/** 保存离职日期与扣除金额（两个字段一起提交，避免只改一半）。 */
+export function saveAttendanceDeduction(payload: {
+  userId: number;
+  resignDate: string;
+  amount: number | null;
+}): Promise<AttendanceDeductionSaved> {
+  return apiFetch<AttendanceDeductionSaved>('/api/admin/attendance/deduction', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
 export interface AttendanceUnmatchedPerson {
   name: string;
   idCard: string;

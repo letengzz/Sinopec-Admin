@@ -18,6 +18,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import {
   ElButton,
+  ElDatePicker,
   ElDialog,
   ElDrawer,
   ElDropdown,
@@ -128,6 +129,8 @@ const form = reactive({
   /** 工资：null = 未填写（清空后提交 null，服务端写 NULL） */
   attendanceSalary: null as number | null,
   actualSalary: null as number | null,
+  /** 离职日期 YYYY-MM-DD；空串 = 在职 */
+  resignDate: '',
   bankName: '',
   bankAccount: '',
   bankCode: '',
@@ -503,6 +506,7 @@ function openCreate(): void {
     position: '',
     attendanceSalary: null,
     actualSalary: null,
+    resignDate: '',
     bankName: '',
     bankAccount: '',
     bankCode: '',
@@ -581,6 +585,7 @@ function openEdit(raw: unknown): void {
     position: row.position ?? '',
     attendanceSalary: row.attendanceSalary ?? null,
     actualSalary: row.actualSalary ?? null,
+    resignDate: row.resignDate ?? '',
     // 列表里是脱敏值，先清空，等「查看完整」接口回来再填。
     bankName: '',
     bankAccount: '',
@@ -614,6 +619,7 @@ async function submit(): Promise<void> {
       position: form.position,
       attendanceSalary: form.attendanceSalary,
       actualSalary: form.actualSalary,
+      resignDate: form.resignDate || '',
       email: form.email,
       mobile: form.mobile,
       motto: form.motto,
@@ -1404,6 +1410,17 @@ onMounted(() => {
               :value-on-clear="null"
             />
           </ElFormItem>
+          <!-- 离职日期不只是资料：考勤页的「离职扣除」靠它判断谁离职了，并从最后一次考勤往前扣工时。 -->
+          <ElFormItem :label="t('auth.user.resignDate')">
+            <ElDatePicker
+              v-model="form.resignDate"
+              class="full"
+              type="date"
+              value-format="YYYY-MM-DD"
+              :placeholder="t('auth.user.resignDateHint')"
+              clearable
+            />
+          </ElFormItem>
           <ElFormItem>
             <template #label>
               <span class="form-label">
@@ -1568,6 +1585,8 @@ onMounted(() => {
           <div>
             <dt>{{ t('auth.user.actualSalary') }}</dt>
             <dd>{{ salaryText(detailTarget.actualSalary) }}</dd>
+            <dt>{{ t('auth.user.resignDate') }}</dt>
+            <dd>{{ detailTarget.resignDate || t('auth.user.resignDateEmpty') }}</dd>
           </div>
           <div>
             <dt>{{ t('auth.user.bankName') }}</dt>

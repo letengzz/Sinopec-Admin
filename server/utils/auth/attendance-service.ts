@@ -757,7 +757,36 @@ export async function listAttendanceMonth(userId: number, month: string): Promis
     'SELECT `work_date`,`punches`,`manual_hours`,`manual_overtime` FROM `attendance_day` WHERE `user_id` = ? AND `work_date` LIKE ? ORDER BY `work_date` ASC',
     [userId, `${month}-%`],
   );
-  return rows.map((row) => ({
+  return rows.map(toAttendanceDay);
+}
+
+/**
+ * 某人全部打卡记录（升序）。
+ *
+ * 离职扣除要用：扣除从「最后一次考勤」往前吃，可能跨月，只看当前月份会算错 ——
+ * 最后一天扣不完的那一截得落到上个月去。
+ *
+ * 上限 5000 行（约 13 年满勤）：正常一辈子也用不到，纯粹是防止历史脏数据
+ * 把接口拖成几秒。
+ */
+export async function listAttendanceDays(userId: number): Promise<AttendanceDay[]> {
+  const pool = getPool();
+  const [rows] = await pool.query<
+    Array<{ work_date: string; punches: string; manual_hours: unknown; manual_overtime: unknown } & RowDataPacket>
+  >(
+    'SELECT `work_date`,`punches`,`manual_hours`,`manual_overtime` FROM `attendance_day` WHERE `user_id` = ? ORDER BY `work_date` DESC LIMIT 5000',
+    [userId],
+  );
+  return rows.map(toAttendanceDay).reverse();
+}
+
+function toAttendanceDay(row: {
+  work_date: string;
+  punches: string;
+  manual_hours: unknown;
+  manual_overtime: unknown;
+}): AttendanceDay {
+  return {
     workDate: row.work_date,
     punches: String(row.punches ?? '')
       .split(',')
@@ -765,7 +794,7 @@ export async function listAttendanceMonth(userId: number, month: string): Promis
       .filter(Boolean),
     manualHours: toHoursOrNull(row.manual_hours),
     manualOvertime: toHoursOrNull(row.manual_overtime),
-  }));
+  };
 }
 
 /** 手动时长的合法区间：一天最多 24 小时，一位小数。 */
