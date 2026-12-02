@@ -66,6 +66,8 @@ interface UserDbRow extends RowDataPacket {
   attendance_salary: string | null;
   /** 实际工资（元）：decimal(12,2)，未填写 = NULL */
   actual_salary: string | null;
+  /** 离职日期 YYYY-MM-DD，空串 = 在职 */
+  resign_date: string;
   bank_name: string;
   bank_account: string;
   bank_code: string;
@@ -216,6 +218,8 @@ export interface UserListItem {
   attendanceSalary: number | null;
   /** 实际工资（元），未填 = null */
   actualSalary: number | null;
+  /** 离职日期 YYYY-MM-DD；空串 = 在职 */
+  resignDate: string;
   /** 开户行名称（明文，用于识别工资卡） */
   bankName: string;
   /** 工资银行账号，**接口一律返回脱敏值**；完整值需走「查看完整」单条接口 */
@@ -310,6 +314,7 @@ function toListItem(
     position: row.position ?? '',
     attendanceSalary: toSalaryAmount(row.attendance_salary),
     actualSalary: toSalaryAmount(row.actual_salary),
+    resignDate: String(row.resign_date ?? ''),
     // 开户行名称要用来辨认「哪张卡」，所以在服务端解密后照常展示；
     // 账号、行号、身份证一律只给脱敏值 —— 前端从来没拿到过明文，
     // 截图、抓包、浏览器缓存都不会成为泄露途径。
@@ -508,7 +513,7 @@ export async function listUsers(
       totalScope?.params ?? [],
     ),
     pool.query<UserDbRow[]>(
-      `SELECT \`id\`,\`username\`,${primaryDepartmentSql()} AS \`department_id\`,\`nickname\`,\`position\`,\`attendance_salary\`,\`actual_salary\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
+      `SELECT \`id\`,\`username\`,${primaryDepartmentSql()} AS \`department_id\`,\`nickname\`,\`position\`,\`attendance_salary\`,\`actual_salary\`,\`resign_date\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
               \`login_failure\`,\`last_login_time\`,\`last_login_ip\`,\`create_time\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC
@@ -590,7 +595,7 @@ export async function listUsersForExport(
       params,
     ),
     pool.query<UserDbRow[]>(
-      `SELECT \`id\`,\`username\`,${primaryDepartmentSql()} AS \`department_id\`,\`nickname\`,\`position\`,\`attendance_salary\`,\`actual_salary\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
+      `SELECT \`id\`,\`username\`,${primaryDepartmentSql()} AS \`department_id\`,\`nickname\`,\`position\`,\`attendance_salary\`,\`actual_salary\`,\`resign_date\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
               \`login_failure\`,\`last_login_time\`,\`last_login_ip\`,\`create_time\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC
@@ -692,6 +697,14 @@ export interface UserPayload {
   attendanceSalary?: number | null;
   actualSalary?: number | null;
   /**
+   * 离职日期（YYYY-MM-DD）。
+   *
+   * 与工资字段同一套语义：`undefined` = 本次不修改，`''` = 恢复在职，日期 = 按值写入。
+   * 它既是资料也是算钱的开关：只有填了离职日期的人，考勤页才会按「最后一次考勤往前」
+   * 把罚款折成工时扣掉。
+   */
+  resignDate?: string;
+  /**
    * 开户行名称 / 工资银行账号 / 银行行号。
    *
    * `undefined` = 本次不修改（「分配角色」「分配项目」这类局部编辑就这样传），
@@ -726,6 +739,30 @@ function asText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+/**
+ * 离职日期：`undefined` = 不改，空串 / null = 恢复在职，其余必须是真实存在的一天。
+ *
+ * 与考勤日期同一条口径：`2026-02-30` 在非严格 sql_mode 下会被写成 `0000-00-00`，
+ * 那之后既分不清谁离职、也没法从「最后一次考勤」往前扣。
+ */
+export function normalizeResignDate(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return '';
+  const text = asText(value);
+  if (!text) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new ApiError('离职日期格式不正确');
+  const [year = 0, month = 1, day = 1] = text.split('-').map(Number) as [number, number, number];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    throw new ApiError('离职日期不正确');
+  }
+  return text;
+}
+
 /** 银行字段专用：没传 = 不改；传了（含空串）= 按传入值覆盖。 */
 function optionalText(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
@@ -748,6 +785,7 @@ export function normalizeUserPayload(
   // 工资：没传 = 不改；显式传 null / 空串 = 清空。金额校验在函数内部完成。
   const attendanceSalary = normalizeSalary(body.attendanceSalary, '考勤工资');
   const actualSalary = normalizeSalary(body.actualSalary, '实际工资');
+  const resignDate = normalizeResignDate(body.resignDate);
   const bankName = optionalText(body.bankName);
   const bankAccount = optionalText(body.bankAccount);
   const bankCode = optionalText(body.bankCode);
@@ -833,6 +871,7 @@ export function normalizeUserPayload(
     position,
     attendanceSalary,
     actualSalary,
+    resignDate,
     bankName,
     bankAccount,
     bankCode,
@@ -974,13 +1013,14 @@ export async function createUser(context: AdminContext, input: UserPayload): Pro
     const ts = nowSeconds();
     const password = await hashPassword(input.password);
     const [result] = await connection.query<ResultSetHeader>(
-      'INSERT INTO `user` (`username`,`nickname`,`position`,`attendance_salary`,`actual_salary`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO `user` (`username`,`nickname`,`position`,`attendance_salary`,`actual_salary`,`resign_date`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       [
         input.username,
         input.nickname || input.username,
         input.position,
         input.attendanceSalary ?? null,
         input.actualSalary ?? null,
+        input.resignDate ?? '',
         // 涉密字段一律密文落库：这一层是「库被拿走」时的最后一道防线。
         writeSecret(input.bankName ?? '', SECRET_FIELDS.bankName),
         writeSecret(input.bankAccount ?? '', SECRET_FIELDS.bankAccount),
@@ -1106,10 +1146,11 @@ export async function updateUser(
     ];
     let sql = 'UPDATE `user` SET `nickname`=?,`position`=?,`email`=?,`mobile`=?,`motto`=?,`gender`=?,`status`=?';
 
-    // 工资：没传就保留原值（局部编辑），传 null = 清空。
+    // 工资 / 离职日期：没传就保留原值（局部编辑），传 null 或空串 = 清空。
     for (const [column, value] of [
       ['attendance_salary', input.attendanceSalary],
       ['actual_salary', input.actualSalary],
+      ['resign_date', input.resignDate],
     ] as const) {
       if (value === undefined) continue;
       sql += `,\`${column}\`=?`;
