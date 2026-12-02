@@ -21,6 +21,7 @@ import {
   toSalaryAmount,
   type UserListQuery,
 } from './user-service';
+import { primaryDepartmentSql } from './user-department';
 
 /** 定薪状态：空 = 不限，set = 至少填了一个工资，unset = 两个都没填 */
 export type SalaryState = '' | 'set' | 'unset';
@@ -132,7 +133,7 @@ async function querySalaryRows(
       params,
     ),
     pool.query<SalaryDbRow[]>(
-      `SELECT \`id\`,\`username\`,\`nickname\`,\`department_id\`,\`position\`,
+      `SELECT \`id\`,\`username\`,\`nickname\`,${primaryDepartmentSql()} AS \`department_id\`,\`position\`,
               \`attendance_salary\`,\`actual_salary\`,\`status\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC

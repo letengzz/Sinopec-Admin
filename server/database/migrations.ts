@@ -658,6 +658,66 @@ async function addUserSalaryFields(pool: Pool): Promise<void> {
 }
 
 /**
+ * 项目归属只留一处真相：`user.department_id` 迁进 `user_department`，再删掉这一列。
+ *
+ * 背景：账号可以属多个项目，映射表 `user_department` 是完整关系；`user.department_id`
+ * 只是「主项目」的副本。副本和关系表各写各的，就会出事 —— Excel 批量导入只写了列，
+ * 没写映射表，页面按映射表读，于是「石家庄炼化导出来只有 5 个人」。
+ *
+ * 迁移顺序不能换：
+ *   1. 给映射表加 `is_primary`；
+ *   2. 把列里的值补进映射表（已有同名的行由 IGNORE 跳过）；
+ *   3. 按列里的值标主项目，列里没有的（department_id = 0）取最小 department_id 兜底；
+ *   4. 确认每个账号最多一个主项目后再删列 —— 删列是不可逆的，宁可停在这一步报错。
+ */
+async function migrateUserDepartments(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'user_department'))) return;
+
+  if (!(await hasColumn(pool, 'user_department', 'is_primary'))) {
+    await pool.query(
+      "ALTER TABLE `user_department` ADD COLUMN `is_primary` tinyint(1) NOT NULL DEFAULT 0 COMMENT '1 = 主项目（登录归属、数据范围的根）' AFTER `department_id`",
+    );
+  }
+  if (!(await hasIndex(pool, 'user_department', 'idx_primary'))) {
+    await pool.query('ALTER TABLE `user_department` ADD KEY `idx_primary` (`user_id`,`is_primary`)');
+  }
+
+  if (!(await hasColumn(pool, 'user', 'department_id'))) return;
+
+  // 2. 列里的归属补进映射表
+  await pool.query(
+    'INSERT IGNORE INTO `user_department` (`user_id`,`department_id`,`is_primary`) ' +
+      'SELECT `id`,`department_id`,1 FROM `user` WHERE `department_id` > 0',
+  );
+
+  // 3. 主项目 = 列里那个部门；列是 0（未分配）的账号取最小 department_id，保证范围根有值
+  await pool.query(
+    'UPDATE `user_department` ud JOIN `user` u ON u.`id` = ud.`user_id` ' +
+      'SET ud.`is_primary` = (ud.`department_id` = u.`department_id`) ' +
+      'WHERE u.`department_id` > 0',
+  );
+  await pool.query(
+    'UPDATE `user_department` ud ' +
+      'JOIN (SELECT `user_id`, MIN(`department_id`) AS `min_id` FROM `user_department` GROUP BY `user_id`) t ' +
+      'ON t.`user_id` = ud.`user_id` AND t.`min_id` = ud.`department_id` ' +
+      'SET ud.`is_primary` = 1 ' +
+      'WHERE NOT EXISTS (SELECT 1 FROM (SELECT `user_id` FROM `user_department` WHERE `is_primary` = 1) p ' +
+      'WHERE p.`user_id` = ud.`user_id`)',
+  );
+
+  // 4. 兜底校验：一个账号出现两个主项目就是回填逻辑出错，别急着删列
+  const [dupes] = await pool.query<CountRow[]>(
+    'SELECT COUNT(*) AS total FROM (SELECT `user_id` FROM `user_department` ' +
+      'WHERE `is_primary` = 1 GROUP BY `user_id` HAVING COUNT(*) > 1) t',
+  );
+  if (Number(dupes[0]?.total ?? 0) > 0) {
+    throw new Error('项目归属迁移中止：有账号被标了多个主项目，请先人工核对 user_department');
+  }
+
+  await pool.query('ALTER TABLE `user` DROP COLUMN `department_id`');
+}
+
+/**
  * 把「分配角色 / 分配项目」从「编辑」里拆成独立权限节点。
  *
  * 之前两者的显隐与接口都挂在 `system/user/edit` 下：给了编辑就等于给了分配角色
@@ -1497,6 +1557,10 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-02-sync-attendance-middle-rule', run: syncAttendanceMiddleRuleEntries },
   // 考勤详情新增「恢复考勤」按钮：补按钮、提示与成功提示三条文案。
   { name: '2026-12-02-sync-attendance-restore-entries', run: syncLanguageSeedEntries },
+  // 「加班晚走也算一天」的勾选项：补上这两条新词条。
+  { name: '2026-12-02-sync-attendance-late-stay-entries', run: syncLanguageSeedEntries },
+  // 项目归属只留 user_department 一处真相：回填主项目标记后删掉 user.department_id。
+  { name: '2026-12-02-migrate-user-departments', run: migrateUserDepartments },
 ];
 
 /**

@@ -9,6 +9,8 @@
  *   1 次                    → 默认缺卡；`singlePunchCounts` 打开按半天
  *   上班 + 下班都在         → 中间两段齐全算一天；缺上午下班 / 缺下午上班 / 两段都缺，
  *                             勾了 `missingMiddleCounts` 也算一天（工时按整天补足），否则半天
+ *   加班晚走                → 最后一次打卡比标准下班时间还晚半小时以上（勾了 `lateStayCounts`），
+ *                             就算中间卡缺一段也按一天计 —— 人还在岗，缺的是卡不是出勤
  *   只有中间两段            → `middleOnlyCounts` 打开按半天，否则缺卡
  *   缺上班或下班任一端      → 半天
  * 迟到 / 早退只在「算一天」的结论上生效；半天优先，避免半勤被迟到覆盖。
@@ -47,7 +49,20 @@ export interface AttendanceRuleSettings {
   singlePunchCounts: boolean;
   missingMiddleCounts: boolean;
   middleOnlyCounts: boolean;
+  /**
+   * 加班晚走也算出勤：最后一次打卡比标准下班时间晚 `MIN_LATE_STAY_MINUTES` 以上时，
+   * 即使中间卡缺一段（比如下午上班的卡打在傍晚、落到下班那一段）也按一天计。
+   */
+  lateStayCounts: boolean;
 }
+
+/**
+ * 「晚走」的认定门槛（分钟）。
+ *
+ * 取半小时是为了和加班记账的最小粒度对齐：不足半小时本就记不成加班，
+ * 拿它当「明显还在岗」的证据就太弱了（18:05 打卡不该让缺卡的一天变成一整天）。
+ */
+export const MIN_LATE_STAY_MINUTES = 30;
 
 /** 单次打卡的偏差：上班看迟到、下班看早退，容错内算正常。 */
 export interface AttendancePunchNote {
@@ -391,10 +406,17 @@ export function judgeAttendanceDay(
   const hasAfternoonStart = hits.has(2);
   const hasEnd = hits.has(3);
 
+  // 加班晚走：最后一次打卡比标准下班时间晚半小时以上，人显然还在岗。
+  // 这种天的「缺中间卡」多半是打卡时刻落到了相邻时段（下午上班打在傍晚会被归到下班段），
+  // 不该因此只算半天 —— 晚走的时长另算加班，出勤本身仍是一整天。
+  const stayedLate =
+    settings.lateStayCounts && toMinutes(checkOut) - anchors[3]! >= MIN_LATE_STAY_MINUTES;
+
   // 中间打卡缺一段（缺上午下班或下午上班）时，勾了「缺中间打卡也算一天」才是一整天；
-  // 两端齐全、中间也齐全就是正常一天。
+  // 两端齐全、中间也齐全就是正常一天。加班晚走的天同理按一天计。
   const middleIncomplete = !hasMorningEnd || !hasAfternoonStart;
-  const countsFullDay = hasStart && hasEnd && (!middleIncomplete || settings.missingMiddleCounts);
+  const countsFullDay =
+    hasStart && hasEnd && (!middleIncomplete || settings.missingMiddleCounts || stayedLate);
   // 缺一段却按一天计：工时也按整天补足，不让「一天」只剩半天时长。
   const halves = buildHalves(sorted, settings, {
     fullDay: countsFullDay && middleIncomplete,

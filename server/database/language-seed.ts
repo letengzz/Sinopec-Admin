@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1179 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1181 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -519,6 +519,8 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.attendance.project', module: 'layout', zh: '项目', en: 'Project' },
   { key: 'layout.attendance.projectEmpty', module: 'layout', zh: '暂无可选项目', en: 'No project available' },
   { key: 'layout.attendance.rest', module: 'layout', zh: '休息', en: 'Rest' },
+  { key: 'layout.attendance.rules.lateStay', module: 'layout', zh: '加班晚走也算一天', en: 'Working late counts as a full day' },
+  { key: 'layout.attendance.rules.lateStayHint', module: 'layout', zh: '最后一次打卡比「下午下班」晚 30 分钟以上时，即使中间缺一段卡（例如下午上班的卡打在傍晚、被归到下班那一段），也按一天计算，工时按整天补足，晚出部分照常计入加班。不勾选时按原有规则判断。', en: 'When the last punch is 30+ minutes past the afternoon end time, the day counts as full even if a middle punch is missing (e.g. an afternoon-in punch made in the evening gets grouped under the end time). Hours are topped up to a full day and the extra time is counted as overtime. Unchecked: previous rules apply.' },
   { key: 'layout.attendance.rules.middleOnly', module: 'layout', zh: '只有「上午下班 + 下午上班」也算打卡', en: 'Only morning-out + afternoon-in still counts' },
   { key: 'layout.attendance.rules.middleOnlyHint', module: 'layout', zh: '勾选后按半天计算；不勾选视为无效打卡（缺卡）。', en: 'Checked: counts as a half day. Unchecked: treated as missing.' },
   { key: 'layout.attendance.rules.missingMiddle', module: 'layout', zh: '缺「上午下班」或「下午上班」也算一天', en: 'Missing morning-out or afternoon-in still counts as a full day' },

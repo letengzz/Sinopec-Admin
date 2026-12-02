@@ -107,6 +107,19 @@ async function insertRoles(pool: Pool, userId: number, roleIds: readonly number[
   ]);
 }
 
+/** 种子的项目归属：只有主项目，写进映射表而不是已经删掉的 user.department_id。 */
+async function insertPrimaryDepartment(
+  pool: Pool,
+  userId: number,
+  departmentId: number,
+): Promise<void> {
+  if (!Number.isInteger(departmentId) || departmentId <= 0) return;
+  await pool.query(
+    'INSERT IGNORE INTO `user_department` (`user_id`,`department_id`,`is_primary`) VALUES (?,?,1)',
+    [userId, departmentId],
+  );
+}
+
 export interface SeedReport {
   /** 表名 → 本次写入行数；空对象表示库已经初始化过，本次什么都没写 */
   inserted: Record<string, number>;
@@ -291,11 +304,10 @@ export async function seedIfEmpty(pool: Pool): Promise<SeedReport> {
     // 逐个哈希：scrypt 是 CPU 密集的，查一次慢，但只在首次启动发生。
     const password = await hashPassword(initial.password);
     await pool.query(
-      'INSERT INTO `user` (`id`,`username`,`department_id`,`nickname`,`password`,`status`,`must_change_password`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO `user` (`id`,`username`,`nickname`,`password`,`status`,`must_change_password`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?)',
       [
         admin.id,
         admin.username,
-        admin.departmentId,
         admin.nickname,
         password,
         'enable',
@@ -306,6 +318,7 @@ export async function seedIfEmpty(pool: Pool): Promise<SeedReport> {
         ts,
       ],
     );
+    await insertPrimaryDepartment(pool, admin.id, admin.departmentId);
     await insertRoles(pool, admin.id, admin.roleIds);
     userRows += 1;
 
@@ -325,10 +338,9 @@ export async function seedIfEmpty(pool: Pool): Promise<SeedReport> {
   for (const [index, user] of (seedDemo ? SEED_USERS : []).entries()) {
     const password = await hashPassword(initial.password);
     const [result] = await pool.query<ResultSetHeader>(
-      'INSERT IGNORE INTO `user` (`username`,`department_id`,`nickname`,`email`,`mobile`,`motto`,`password`,`status`,`create_time`,`update_time`,`last_login_time`,`last_login_ip`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT IGNORE INTO `user` (`username`,`nickname`,`email`,`mobile`,`motto`,`password`,`status`,`create_time`,`update_time`,`last_login_time`,`last_login_ip`) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
       [
         user.username,
-        user.departmentId,
         user.nickname,
         user.email,
         user.mobile,
@@ -341,8 +353,9 @@ export async function seedIfEmpty(pool: Pool): Promise<SeedReport> {
         user.lastLoginDaysAgo === undefined ? '' : '127.0.0.1',
       ],
     );
-    // INSERT IGNORE 撞了唯一键时 insertId 为 0：这种账号已有归属，不再补角色。
+    // INSERT IGNORE 撞了唯一键时 insertId 为 0：这种账号已有归属，不再补角色与项目。
     if (result.insertId) {
+      await insertPrimaryDepartment(pool, result.insertId, user.departmentId);
       await insertRoles(pool, result.insertId, [DEFAULT_ROLE_ID]);
       userRows += 1;
     }

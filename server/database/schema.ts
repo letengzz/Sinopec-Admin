@@ -64,12 +64,14 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   // 账号表。**不再有「账号类型」字段**：一个人和后台的关系只有「他有哪些角色」。
   // 角色本身就能表达「只读」「普通员工」「管理员」，多一个 type 字段等于两套真相。
   //
+  // 归属项目只存 `user_department`（见下）：一个账号可以属多个项目，主项目用
+  // `is_primary` 标出。以前这里还有一个 `department_id` 副本，现在删掉了。
+  //
   // status 用 enable/disable 字符串（与 BuildAdmin v2.2.2 之后一致），
   // 不用 tinyint：调接口时 'enable' 比 1 更不容易被前端误判真假。
   `CREATE TABLE IF NOT EXISTS \`user\` (
     \`id\` int unsigned NOT NULL AUTO_INCREMENT,
     \`username\` varchar(20) NOT NULL COMMENT '登录账号，唯一凭据',
-    \`department_id\` int unsigned NOT NULL DEFAULT 0 COMMENT '所属部门 department.id，0 = 未分配',
     \`nickname\` varchar(50) NOT NULL DEFAULT '' COMMENT '显示名',
     \`position\` varchar(50) NOT NULL DEFAULT '' COMMENT '职位',
     \`attendance_salary\` decimal(12,2) DEFAULT NULL COMMENT '考勤工资（元），NULL = 未填写',
@@ -94,8 +96,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     \`update_time\` bigint NOT NULL DEFAULT 0,
     PRIMARY KEY (\`id\`),
     UNIQUE KEY \`uk_username\` (\`username\`),
-    KEY \`idx_status\` (\`status\`),
-    KEY \`idx_department\` (\`department_id\`)
+    KEY \`idx_status\` (\`status\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='账号表'`,
 
   // 角色。pid 只用于展示上的分级，真正的上下级判定看权限集合包含关系
@@ -125,11 +126,17 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   // 账号 ↔ 项目 多对多。user.department_id 仍保留为「主项目」，数据范围按它判定；
   // 这张表只记录用户另外勾选的项目（主项目也会写进来，保证列表口径统一）。
   // 结构与 user_role 对称：没有自增主键，唯一键挡重复，删除账号/项目时手动清理。
+  // 账号 ↔ 项目：一个账号可以归属多个项目，`is_primary` 标出「主项目」。
+  //
+  // 主项目以前存在 `user.department_id`，那是同一份事实的第二处副本 —— 导入只写了列、
+  // 没写映射表，页面按映射表读，人就「消失」了。现在只有这一处真相。
   `CREATE TABLE IF NOT EXISTS \`user_department\` (
     \`user_id\` int unsigned NOT NULL COMMENT 'user.id',
     \`department_id\` int unsigned NOT NULL COMMENT 'department.id（界面上的项目）',
+    \`is_primary\` tinyint(1) NOT NULL DEFAULT 0 COMMENT '1 = 主项目（登录归属、数据范围的根）',
     UNIQUE KEY \`uk_user_department\` (\`user_id\`, \`department_id\`),
-    KEY \`idx_department\` (\`department_id\`)
+    KEY \`idx_department\` (\`department_id\`),
+    KEY \`idx_primary\` (\`user_id\`, \`is_primary\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='账号项目映射表'`,
 
   // 菜单与权限节点同源：一张表用 pid 组成树，type 区分目录/菜单/按钮。

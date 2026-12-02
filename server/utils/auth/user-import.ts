@@ -23,6 +23,12 @@ import { pinyin } from 'pinyin-pro';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
 import { isDepartmentVisible, resolveDepartmentScope } from './department-scope';
+import {
+  insertUserDepartments,
+  primaryDepartmentSql,
+  setPrimaryDepartment,
+  syncUserDepartments,
+} from './user-department';
 import { canAssignRole, listRoleRows } from './role-service';
 import { hashPassword, STRONG_PASSWORD_MIN_LENGTH } from './password';
 import {
@@ -911,7 +917,7 @@ async function loadExistingUsers(
   emails: readonly string[],
   mobiles: readonly string[],
 ): Promise<UserLookupRow[]> {
-  const select = 'SELECT `id`,`username`,`nickname`,`email`,`mobile`,`department_id` FROM `user` WHERE ';
+  const select = `SELECT \`id\`,\`username\`,\`nickname\`,\`email\`,\`mobile\`,${primaryDepartmentSql()} AS \`department_id\` FROM \`user\` WHERE `;
   const tasks: Array<Promise<void>> = [];
   const merged = new Map<number, UserLookupRow>();
 
@@ -1074,10 +1080,9 @@ async function createImportedUser(
   const [result] = await connection.query<ResultSetHeader>(
     // 新建账号一律启用，并且**必须首次登录改密**：
     // 统一初始口令是全批共享的「公开秘密」，不改掉就等于没有密码。
-    'INSERT INTO `user` (`username`,`department_id`,`nickname`,`position`,`attendance_salary`,`actual_salary`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`must_change_password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO `user` (`username`,`nickname`,`position`,`attendance_salary`,`actual_salary`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`must_change_password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     [
       row.username,
-      row.departmentId,
       row.nickname || row.username,
       row.position,
       row.attendanceSalary,
@@ -1098,6 +1103,8 @@ async function createImportedUser(
       ts,
     ],
   );
+  // 项目写映射表（第一个是主项目）：列已经删了，只写列会让这个人任何项目下都查不到。
+  await syncUserDepartments(connection, result.insertId, [row.departmentId]);
   if (row.roleId > 0) await insertRoles(connection, result.insertId, [row.roleId]);
 }
 
@@ -1114,14 +1121,13 @@ async function updateImportedUser(
   row: PreparedImportRow,
 ): Promise<void> {
   const params: unknown[] = [
-    row.departmentId,
     row.nickname || row.username,
     row.position,
     row.email,
     row.mobile,
     row.gender,
   ];
-  let sql = 'UPDATE `user` SET `department_id`=?,`nickname`=?,`position`=?,`email`=?,`mobile`=?,`gender`=?';
+  let sql = 'UPDATE `user` SET `nickname`=?,`position`=?,`email`=?,`mobile`=?,`gender`=?';
 
   // 工资列同理：整列留空说明这次不想动工资，不能顺手把已定的数抹成 NULL。
   if (row.attendanceSalary !== null) {
@@ -1153,6 +1159,14 @@ async function updateImportedUser(
   params.push(nowSeconds(), row.existingId);
 
   await connection.query(sql, params);
+
+  // 表里填了项目才动归属：留空表示「这次不改」，和上面各列的语义一致。
+  // 填了就按表里的项目走 —— 与列时代「覆盖主项目」的行为保持一致，
+  // 只是现在写进映射表，并且保留他原有的其它项目归属。
+  if (row.departmentId > 0) {
+    await insertUserDepartments(connection, row.existingId, [row.departmentId]);
+    await setPrimaryDepartment(connection, row.existingId, row.departmentId);
+  }
 }
 
 // --- 模板与导出 --------------------------------------------------------------

@@ -149,6 +149,7 @@ const DEFAULT_RULES: AttendanceRuleSettings = {
   singlePunchCounts: false,
   missingMiddleCounts: false,
   middleOnlyCounts: false,
+  lateStayCounts: true,
 };
 
 function normalizeTime(value: unknown, fallback: string): string {
@@ -177,6 +178,9 @@ export function normalizeExportSettings(input: unknown): AttendanceRuleSettings 
     singlePunchCounts: Boolean(raw.singlePunchCounts),
     missingMiddleCounts: Boolean(raw.missingMiddleCounts),
     middleOnlyCounts: Boolean(raw.middleOnlyCounts),
+    // 新加的开关：老版本前端不会传这个键，缺省按「开启」处理，和页面默认值保持一致，
+    // 否则同一份数据在页面和导出表里会差出一个「一天 / 半天」。
+    lateStayCounts: raw.lateStayCounts === undefined ? true : Boolean(raw.lateStayCounts),
   };
 }
 
@@ -220,6 +224,9 @@ export interface AttendanceExportInput {
  *
  * 不按状态过滤：考勤表是「当月在这个项目干过活的人」的凭证，账号停用了
  * 不代表他那个月没上班，漏掉一个人表就交不上去。
+ *
+ * 归属只看 `user_department`：`user.department_id` 已删，主项目是 `is_primary` 那一行。
+ * 以前这里只查关联表、而导入只写列，于是「石家庄炼化 21 个人只导出来 5 个」。
  */
 async function listProjectUserIds(projectId: number): Promise<number[]> {
   const pool = getPool();
@@ -274,13 +281,15 @@ interface PersonDays {
 /**
  * 项目（部门树根）里的人和对应的 SQL 片段。
  *
- * 项目下一个人都没挂时返回空片段：账号还没分配项目是常见状态，
- * 这时候报「该项目没有人员」会让人以为导出坏了，而按项目过滤本来只是收窄范围。
+ * 项目下一个人都没挂时返回「永假」条件：此时既不该报「该项目没有人员」（账号还没
+ * 分配项目很常见），也**不能**退化成不加条件 —— 那会把全公司的人都导进一个项目的
+ * 考勤表里。没人就导出空表，上层照旧提示「所选月份没有考勤记录可导出」。
  */
 async function projectUserClause(projectId: number): Promise<{ clause: string; userIds: number[] }> {
   if (!Number.isInteger(projectId) || projectId <= 0) return { clause: '', userIds: [] };
   const userIds = await listProjectUserIds(projectId);
-  return userIds.length > 0 ? { clause: ' AND `user_id` IN (?)', userIds } : { clause: '', userIds: [] };
+  if (userIds.length === 0) return { clause: ' AND 1 = 0', userIds: [] };
+  return { clause: ' AND `user_id` IN (?)', userIds };
 }
 
 /** 岗位 + 姓名的默认顺序（中文按拼音）。 */

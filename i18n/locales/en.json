@@ -581,7 +581,9 @@
         "missingMiddle": "Missing morning-out or afternoon-in still counts as a full day",
         "missingMiddleHint": "Only morning-in and afternoon-out are required: missing morning-out, afternoon-in, or both still counts as a full day with full-day hours. Unchecked: half day.",
         "middleOnly": "Only morning-out + afternoon-in still counts",
-        "middleOnlyHint": "Checked: counts as a half day. Unchecked: treated as missing."
+        "middleOnlyHint": "Checked: counts as a half day. Unchecked: treated as missing.",
+        "lateStay": "Working late counts as a full day",
+        "lateStayHint": "When the last punch is 30+ minutes past the afternoon end time, the day counts as full even if a middle punch is missing (e.g. an afternoon-in punch made in the evening gets grouped under the end time). Hours are topped up to a full day and the extra time is counted as overtime. Unchecked: previous rules apply."
       },
       "stats": {
         "total": "Expected",

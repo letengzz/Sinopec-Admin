@@ -11,7 +11,7 @@ import {
   assertDepartmentScopeAllows,
   buildDepartmentScope,
   collectDepartmentIds,
-  departmentScopeCondition,
+  userDepartmentScopeCondition,
   isDepartmentVisible,
   isLoginDepartmentAllowed,
   isUserVisible,
@@ -194,39 +194,42 @@ describe('assertDepartmentAssignable', () => {
 describe('SQL 裁剪条件', () => {
   it('超管不加任何 where', () => {
     expect(userScopeCondition(superScope)).toBeNull();
-    expect(departmentScopeCondition(superScope)).toBeNull();
+    expect(userDepartmentScopeCondition(superScope)).toBeNull();
     expect(userScopeSubquery(superScope)).toBeNull();
   });
 
-  it('可见账号：部门在范围内或本人', () => {
+  it('可见账号：归属在范围内或本人', () => {
     expect(userScopeCondition(techScope)).toEqual({
-      clause: '(`department_id` IN (?) OR `id` = ?)',
+      clause:
+        '(`id` IN (SELECT `user_id` FROM `user_department` WHERE `department_id` IN (?)) OR `id` = ?)',
       params: [[2, 3, 4], 2],
     });
-    expect(userScopeCondition(techScope, { departmentField: 'dept', selfField: 'uid' }).clause).toBe(
-      '(`dept` IN (?) OR `uid` = ?)',
+    expect(userScopeCondition(techScope, { selfField: 'uid' }).clause).toBe(
+      '(`uid` IN (SELECT `user_id` FROM `user_department` WHERE `department_id` IN (?)) OR `uid` = ?)',
     );
   });
 
   it('无部门时收敛成只看自己，不产生 IN ()', () => {
     expect(userScopeCondition(noDeptScope)).toEqual({ clause: '`id` = ?', params: [4] });
-    expect(departmentScopeCondition(noDeptScope)).toEqual({ clause: '1 = 0', params: [] });
+    expect(userDepartmentScopeCondition(noDeptScope)).toEqual({ clause: '1 = 0', params: [] });
     expect(userScopeSubquery(noDeptScope)?.clause).toBe(
       '`user_id` IN (SELECT `id` FROM `user` WHERE `id` = ?)',
     );
   });
 
   it('统计条件只按部门，保证与部门树人数对得上', () => {
-    expect(departmentScopeCondition(techScope)).toEqual({
-      clause: '`department_id` IN (?)',
+    expect(userDepartmentScopeCondition(techScope)).toEqual({
+      clause: '`id` IN (SELECT `user_id` FROM `user_department` WHERE `department_id` IN (?))',
       params: [[2, 3, 4]],
     });
+    expect(userDepartmentScopeCondition(noDeptScope)).toEqual({ clause: '1 = 0', params: [] });
   });
 
   it('日志/角色成员用子查询圈账号', () => {
     expect(userScopeSubquery(techScope, 'operator_id')).toEqual({
       clause:
-        '`operator_id` IN (SELECT `id` FROM `user` WHERE (`department_id` IN (?) OR `id` = ?))',
+        '`operator_id` IN (SELECT `id` FROM `user` WHERE (`id` IN ' +
+        '(SELECT `user_id` FROM `user_department` WHERE `department_id` IN (?)) OR `id` = ?))',
       params: [[2, 3, 4], 2],
     });
   });

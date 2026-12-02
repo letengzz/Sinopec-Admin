@@ -23,6 +23,7 @@ function settings(overrides: Partial<AttendanceRuleSettings> = {}): AttendanceRu
     singlePunchCounts: false,
     missingMiddleCounts: false,
     middleOnlyCounts: false,
+    lateStayCounts: false,
     ...overrides,
   };
 }
@@ -216,6 +217,7 @@ function fieldSettings(): AttendanceRuleSettings {
     singlePunchCounts: false,
     missingMiddleCounts: false,
     middleOnlyCounts: false,
+    lateStayCounts: false,
   };
 }
 
@@ -390,5 +392,73 @@ describe('手动时长覆盖', () => {
       hours: 4,
       hoursManual: true,
     });
+  });
+});
+
+/** 现场那套时间：上午 07:00–11:30、下午 13:20–18:00。 */
+function lateStaySettings(lateStayCounts: boolean): AttendanceRuleSettings {
+  return {
+    rules: [
+      { time: '07:00', late: 20, early: 10 },
+      { time: '11:30', late: 0, early: 10 },
+      { time: '13:20', late: 20, early: 0 },
+      { time: '18:00', late: 0, early: 15 },
+    ],
+    singlePunchCounts: false,
+    missingMiddleCounts: false,
+    middleOnlyCounts: false,
+    lateStayCounts,
+  };
+}
+
+describe('加班晚走也算一天', () => {
+  const on = lateStaySettings(true);
+  const off = lateStaySettings(false);
+
+  it('22:00 才走、没打 18:00 的卡：勾选后按一天计，工时补足并另计加班', () => {
+    // 17:12 这条是下午上班卡，落在 13:20 与 18:00 的中点右侧，归到下班的段里，
+    // 于是这一天看起来「缺下午上班」—— 这正是库里真实出现的那类记录。
+    const result = judgeAttendanceDay(['07:00', '11:30', '17:12', '18:03', '22:00'], on);
+    expect(result.status).toBe('normal');
+    expect(result.halves).toHaveLength(1);
+    expect(result.halves[0]).toMatchObject({ key: 'full', start: '07:00', end: '22:00' });
+    expect(result.hours).toBe(9.2);
+    expect(result.overtime).toMatchObject({ start: '18:00', end: '22:00', hours: 4 });
+  });
+
+  it('不勾选时同一条记录仍是半天，工时只有上午那一段', () => {
+    const result = judgeAttendanceDay(['07:00', '11:30', '17:12', '18:03', '22:00'], off);
+    expect(result.status).toBe('half');
+    expect(result.hours).toBe(4.5);
+    // 加班照旧按最后一次打卡算，不因为状态是半天就丢掉
+    expect(result.overtime?.hours).toBe(4);
+  });
+
+  it('缺上午下班、22:00 才走也按一天计', () => {
+    const result = judgeAttendanceDay(['07:00', '13:20', '22:00'], on);
+    expect(result.status).toBe('normal');
+    expect(result.hours).toBe(9.2);
+  });
+
+  it('只晚 20 分钟不算「晚走」，仍按半天', () => {
+    expect(judgeAttendanceDay(['07:00', '11:30', '18:20'], on).status).toBe('half');
+  });
+
+  it('正好晚 30 分钟就生效', () => {
+    expect(judgeAttendanceDay(['07:00', '11:30', '18:30'], on)).toMatchObject({
+      status: 'normal',
+      hours: 9.2,
+    });
+  });
+
+  it('没有上午上班卡时不因为晚走而算一天（分不清上没上班）', () => {
+    expect(judgeAttendanceDay(['11:30', '13:25', '20:02'], on).status).toBe('missing');
+  });
+
+  it('四段齐全、晚走照常一天，开不开这个开关都一样', () => {
+    const punched = ['07:00', '11:30', '13:20', '22:00'];
+    expect(judgeAttendanceDay(punched, on)).toMatchObject({ status: 'normal', hours: 9.2 });
+    expect(judgeAttendanceDay(punched, off)).toMatchObject({ status: 'normal', hours: 9.2 });
+    expect(judgeAttendanceDay(punched, off).overtime?.hours).toBe(4);
   });
 });

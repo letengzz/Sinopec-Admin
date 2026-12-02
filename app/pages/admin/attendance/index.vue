@@ -75,6 +75,8 @@ interface AttendanceSettings {
   missingMiddleCounts: boolean;
   /** 只有「上午下班 + 下午上班」是否算打卡（勾选按半天算） */
   middleOnlyCounts: boolean;
+  /** 加班晚走（比下班时间晚半小时以上）是否也算一天 */
+  lateStayCounts: boolean;
 }
 
 function createDefaultSettings(): AttendanceSettings {
@@ -88,6 +90,7 @@ function createDefaultSettings(): AttendanceSettings {
     singlePunchCounts: false,
     missingMiddleCounts: false,
     middleOnlyCounts: false,
+    lateStayCounts: true,
   };
 }
 
@@ -103,6 +106,7 @@ function normalizeSettings(source: Partial<AttendanceSettings> | null | undefine
     singlePunchCounts: source?.singlePunchCounts ?? defaults.singlePunchCounts,
     missingMiddleCounts: source?.missingMiddleCounts ?? defaults.missingMiddleCounts,
     middleOnlyCounts: source?.middleOnlyCounts ?? defaults.middleOnlyCounts,
+    lateStayCounts: source?.lateStayCounts ?? defaults.lateStayCounts,
   };
 }
 
@@ -1574,6 +1578,14 @@ watch(selectedProject, () => {
             {{ t('layout.attendance.rules.middleOnly') }}
             <span class="rule-tip" @click.stop.prevent>
               <NomiFieldTip :content="t('layout.attendance.rules.middleOnlyHint')" />
+            </span>
+          </ElCheckbox>
+        </div>
+        <div class="rule-item">
+          <ElCheckbox v-model="draftSettings.lateStayCounts">
+            {{ t('layout.attendance.rules.lateStay') }}
+            <span class="rule-tip" @click.stop.prevent>
+              <NomiFieldTip :content="t('layout.attendance.rules.lateStayHint')" />
             </span>
           </ElCheckbox>
         </div>

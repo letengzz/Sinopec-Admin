@@ -31,6 +31,7 @@ import {
   touchSession,
 } from './token';
 import { isLoginDepartmentAllowed } from './department-scope';
+import { primaryDepartmentSql } from './user-department';
 
 /** 连续失败 5 次、且最后一次失败在 24 小时内 → 锁定（与文档 operation_login_retry 一致）。 */
 export const LOGIN_RETRY_LIMIT = 5;
@@ -82,15 +83,19 @@ export function toProfile(admin: AdminRow): AdminProfile {
 
 export async function findAdminById(id: number): Promise<AdminRow | undefined> {
   const pool = getPool();
-  const [rows] = await pool.query<AdminRow[]>('SELECT * FROM `user` WHERE `id` = ? LIMIT 1', [id]);
+  const [rows] = await pool.query<AdminRow[]>(
+    `SELECT u.*, ${primaryDepartmentSql('u')} AS \`department_id\` FROM \`user\` u WHERE u.\`id\` = ? LIMIT 1`,
+    [id],
+  );
   return rows[0];
 }
 
 export async function findAdminByUsername(username: string): Promise<AdminRow | undefined> {
   const pool = getPool();
-  const [rows] = await pool.query<AdminRow[]>('SELECT * FROM `user` WHERE `username` = ? LIMIT 1', [
-    username,
-  ]);
+  const [rows] = await pool.query<AdminRow[]>(
+    `SELECT u.*, ${primaryDepartmentSql('u')} AS \`department_id\` FROM \`user\` u WHERE u.\`username\` = ? LIMIT 1`,
+    [username],
+  );
   return rows[0];
 }
 
@@ -111,7 +116,9 @@ export async function findAdminByUsername(username: string): Promise<AdminRow | 
 export async function findAdminByAccount(account: string): Promise<AdminRow | undefined> {
   const pool = getPool();
   const [rows] = await pool.query<AdminRow[]>(
-    'SELECT * FROM `user` WHERE `username` = ? OR (`email` <> \'\' AND LOWER(`email`) = LOWER(?)) ORDER BY (`username` = ?) DESC LIMIT 1',
+    `SELECT u.*, ${primaryDepartmentSql('u')} AS \`department_id\` FROM \`user\` u
+      WHERE u.\`username\` = ? OR (u.\`email\` <> '' AND LOWER(u.\`email\`) = LOWER(?))
+      ORDER BY (u.\`username\` = ?) DESC LIMIT 1`,
     [account, account, account],
   );
   return rows[0];
@@ -145,7 +152,8 @@ export async function findAdminByLogin(identifier: string): Promise<AdminRow | u
   const lookup = buildLoginLookup(identifier);
   const pool = getPool();
   const [rows] = await pool.query<AdminRow[]>(
-    `SELECT * FROM \`user\` WHERE ${lookup.where} ${lookup.order} LIMIT 1`,
+    `SELECT u.*, ${primaryDepartmentSql('u')} AS \`department_id\` FROM \`user\` u
+      WHERE ${lookup.where} ${lookup.order} LIMIT 1`,
     [...lookup.params, lookup.params[0], lookup.params[0]],
   );
   return rows[0];

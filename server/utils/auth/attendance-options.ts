@@ -10,8 +10,8 @@
  * 范围口径与账号管理页保持一致：
  *   · 超管：全库；
  *   · 其他：本部门 + 所有子部门，外加"自己"（部门被调走或没分配时也不该从列表里消失）；
- *   · 人员归属同时看主项目（`user.department_id`）和附加项目（`user_department`），
- *     否则"主项目在 A、另外挂了 B"的人在 B 的项目下会凭空消失。
+ *   · 人员归属只看 `user_department`（主项目 = 标了 `is_primary` 的那一行）：
+ *     `user.department_id` 已经删掉，归属只剩这一处真相。
  */
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../../database/pool';
@@ -34,8 +34,8 @@ export interface MemberScopeFilter {
 /**
  * 可见人员条件（纯函数，单测直接跑）。
  *
- * 三种情况：超管不限；没有部门只剩自己；有部门则「主项目在范围内 / 附加项目落在范围内 / 本人」。
- * 只按主项目判会漏掉多项目的人，只按附加表判又会漏掉只填了主项目的老数据，所以两边都要。
+ * 三种情况：超管不限；没有部门只剩自己；有部门则「归属落在范围内，或本人」。
+ * 归属全在映射表里，一个人挂多个项目时任一命中就算可见。
  */
 export function memberScopeFilter(scope: DepartmentScope): MemberScopeFilter | null {
   if (scope.departmentIds === null) return null;
@@ -44,17 +44,15 @@ export function memberScopeFilter(scope: DepartmentScope): MemberScopeFilter | n
   }
   return {
     clause:
-      'AND (u.`department_id` IN (?) ' +
-      'OR u.`id` IN (SELECT `user_id` FROM `user_department` WHERE `department_id` IN (?)) ' +
+      'AND (u.`id` IN (SELECT `user_id` FROM `user_department` WHERE `department_id` IN (?)) ' +
       'OR u.`id` = ?)',
-    params: [scope.departmentIds, scope.departmentIds, scope.selfId],
+    params: [scope.departmentIds, scope.selfId],
   };
 }
 
 interface MemberRow extends RowDataPacket {
   id: number;
   nickname: string;
-  department_id: number;
   project_ids: string | null;
 }
 
@@ -67,8 +65,8 @@ export async function listAttendanceMembers(
 
   const pool = getPool();
   const [rows] = await pool.query<MemberRow[]>(
-    `SELECT u.\`id\`,u.\`nickname\`,u.\`department_id\`,
-            (SELECT GROUP_CONCAT(ud.\`department_id\` ORDER BY ud.\`department_id\`)
+    `SELECT u.\`id\`,u.\`nickname\`,
+            (SELECT GROUP_CONCAT(ud.\`department_id\` ORDER BY ud.\`is_primary\` DESC, ud.\`department_id\`)
                FROM \`user_department\` ud WHERE ud.\`user_id\` = u.\`id\`) AS \`project_ids\`
        FROM \`user\` u
       WHERE u.\`status\` = 'enable' ${filter?.clause ?? ''}
@@ -77,15 +75,15 @@ export async function listAttendanceMembers(
   );
 
   return rows.map((row) => {
-    const primary = Number(row.department_id ?? 0);
-    const extra = String(row.project_ids ?? '')
+    // GROUP_CONCAT 已按「主项目优先」排序，去重后第一个就是主项目。
+    const ids = String(row.project_ids ?? '')
       .split(',')
       .map((value) => Number(value))
       .filter((id) => Number.isInteger(id) && id > 0);
     return {
       id: Number(row.id),
       nickname: String(row.nickname ?? ''),
-      departmentIds: [...new Set([primary, ...extra])].filter((id) => id > 0),
+      departmentIds: [...new Set(ids)],
     };
   });
 }

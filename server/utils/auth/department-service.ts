@@ -13,11 +13,7 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
-import {
-  collectDepartmentIds,
-  departmentScopeCondition,
-  type DepartmentScope,
-} from './department-scope';
+import { collectDepartmentIds, type DepartmentScope } from './department-scope';
 
 export interface DepartmentItem {
   id: number;
@@ -66,45 +62,32 @@ export async function getDepartmentRow(id: number): Promise<DepartmentDbRow | un
  * 每个部门的直属人数。一次 GROUP BY，避免列表接口 N+1。
  * 带上数据范围后，人数也只统计范围内的账号 —— 否则会把范围外的人
  * 「算进数字但不显示在列表里」。
+ *
+ * 直接数映射表：一个账号在 A 主项目、B 附加项目，两个部门各算一人；
+ * 以前是「主项目一次 + 额外项目一次」两段 UNION，删掉 `user.department_id`
+ * 之后这一处真理只剩映射表，一段就够了。
  */
 async function getUserCounts(scope: DepartmentScope | null): Promise<Map<number, number>> {
-  const condition = scope ? departmentScopeCondition(scope) : null;
-  const where = ['`department_id` > 0'];
+  const where = ['ud.`department_id` > 0'];
   const params: unknown[] = [];
-  if (condition) {
-    where.push(condition.clause);
-    params.push(...condition.params);
-  }
-  const pool = getPool();
-  // 主项目人数照旧；额外勾选的项目单独补一次，JOIN 条件排除主项目相同的行，
-  // 免得同一个人在自己主项目下被算两遍。
-  const extraWhere: string[] = [];
-  const extraParams: unknown[] = [];
   if (scope && scope.departmentIds !== null) {
-    if (scope.departmentIds.length === 0) extraWhere.push('1 = 0');
-    else {
-      extraWhere.push('ud.`department_id` IN (?)');
-      extraParams.push(scope.departmentIds);
+    if (scope.departmentIds.length === 0) {
+      where.push('1 = 0');
+    } else {
+      where.push('ud.`department_id` IN (?)');
+      params.push(scope.departmentIds);
     }
   }
+  const pool = getPool();
   const [rows] = await pool.query<Array<{ department_id: number; total: number } & RowDataPacket>>(
-    `SELECT \`department_id\`, COUNT(*) AS \`total\` FROM \`user\` WHERE ${where.join(' AND ')} GROUP BY \`department_id\``,
-    params,
-  );
-  const [extras] = await pool.query<Array<{ department_id: number; total: number } & RowDataPacket>>(
     `SELECT ud.\`department_id\`, COUNT(*) AS \`total\`
        FROM \`user_department\` ud
-       INNER JOIN \`user\` u ON u.\`id\` = ud.\`user_id\` AND u.\`department_id\` <> ud.\`department_id\`
-      ${extraWhere.length ? `WHERE ${extraWhere.join(' AND ')}` : ''}
+       INNER JOIN \`user\` u ON u.\`id\` = ud.\`user_id\`
+      WHERE ${where.join(' AND ')}
       GROUP BY ud.\`department_id\``,
-    extraParams,
+    params,
   );
-  const counts = new Map(rows.map((row) => [Number(row.department_id), Number(row.total)]));
-  for (const row of extras) {
-    const id = Number(row.department_id);
-    counts.set(id, (counts.get(id) ?? 0) + Number(row.total));
-  }
-  return counts;
+  return new Map(rows.map((row) => [Number(row.department_id), Number(row.total)]));
 }
 
 /**
@@ -240,12 +223,8 @@ export async function assertDepartmentDeletable(
   if (children.length > 0) throw new ApiError('该项目下还有子项目，请先删除子项目');
 
   const [users] = await pool.query<Array<{ total: number } & RowDataPacket>>(
-    `SELECT COUNT(*) AS total FROM (
-       SELECT \`id\` FROM \`user\` WHERE \`department_id\` = ?
-       UNION
-       SELECT \`user_id\` AS \`id\` FROM \`user_department\` WHERE \`department_id\` = ?
-     ) AS \`members\``,
-    [row.id, row.id],
+    'SELECT COUNT(*) AS total FROM `user_department` WHERE `department_id` = ?',
+    [row.id],
   );
   if (Number(users[0]?.total ?? 0) > 0) throw new ApiError('该项目下还有成员，请先调整成员所属项目');
 }

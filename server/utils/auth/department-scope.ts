@@ -188,9 +188,12 @@ function quoteField(name: string): string {
 /**
  * 「可见账号」条件，用于 `user` 表本身。
  *
- * 超管返回 null（不加 where）；有部门时是「部门在范围内 **或** 自己」，
+ * 超管返回 null（不加 where）；有部门时是「归属在范围内 **或** 自己」，
  * 没部门时退化成「只有自己」。带上自己是有意的：账号被调到别的部门、
  * 或部门被删掉之后，本人不该从列表里消失。
+ *
+ * 归属走 `user_department` 子查询：`user.department_id` 已经删了，
+ * 一个人可能属多个项目，主项目只是其中标了 `is_primary` 的那一行。
  */
 export function userScopeCondition(
   scope: DepartmentScope,
@@ -203,25 +206,24 @@ export function userScopeCondition(
     return { clause: `${self} = ?`, params: [scope.selfId] };
   }
   return {
-    clause: `(${department} IN (?) OR ${self} = ?)`,
+    clause:
+      `(${self} IN (SELECT \`user_id\` FROM \`user_department\` WHERE ${department} IN (?))` +
+      ` OR ${self} = ?)`,
     params: [scope.departmentIds, scope.selfId],
   };
 }
 
 /**
- * 「可见部门成员」条件：只按部门、**不含自己兜底**。
+ * 「归属在范围内的账号」条件：只按部门、**不含自己兜底**，用于 `user` 表上的统计。
  *
- * 用于「全部部门人数」「部门直属人数」「角色成员数」这类统计：
- * 它们必须和部门树里各节点人数相加对得上，混进一个未分配部门的自己会让数字不一致。
+ * 用于「全部部门人数」这类统计：它们必须和部门树里各节点人数相加对得上，
+ * 混进一个未分配部门的自己会让数字不一致。
  */
-export function departmentScopeCondition(
-  scope: DepartmentScope,
-  departmentField = 'department_id',
-): ScopeCondition | null {
+export function userDepartmentScopeCondition(scope: DepartmentScope): ScopeCondition | null {
   if (scope.departmentIds === null) return null;
   if (scope.departmentIds.length === 0) return { clause: '1 = 0', params: [] };
   return {
-    clause: `${quoteField(departmentField)} IN (?)`,
+    clause: '`id` IN (SELECT `user_id` FROM `user_department` WHERE `department_id` IN (?))',
     params: [scope.departmentIds],
   };
 }

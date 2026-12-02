@@ -17,13 +17,14 @@ import { ApiError } from '../http';
 import {
   assertDepartmentAssignable,
   collectDepartmentIds,
-  departmentScopeCondition,
+  userDepartmentScopeCondition,
   isDepartmentVisible,
   isUserVisible,
   resolveDepartmentScope,
   userScopeCondition,
   type DepartmentScope,
 } from './department-scope';
+import { primaryDepartmentSql, syncUserDepartments } from './user-department';
 import { canAssignRole, isFloorRole, listRoleRows } from './role-service';
 import { hashPassword, PASSWORD_MIN_LENGTH } from './password';
 import { parseRules, ruleIdsToNumbers, type AdminContext } from './rbac';
@@ -442,12 +443,12 @@ export async function buildUserListConditions(
       where.push('1 = 0');
     } else {
       const ids = collectDepartmentIds(departments, query.departmentId);
-      // 选了项目 A 时，主项目是 A 的人要出现，额外归属 A 的人也要出现。
+      // 选了项目 A 时，归属里有 A 的人都要出现（主项目是 A 的、额外挂了 A 的都在映射表里）。
       // 数据范围条件仍然独立生效，所以这只会「在本范围内收窄」，不会越界。
       where.push(
-        '(`department_id` IN (?) OR `id` IN (SELECT `user_id` FROM `user_department` WHERE `department_id` IN (?)))',
+        '`id` IN (SELECT `user_id` FROM `user_department` WHERE `department_id` IN (?))',
       );
-      params.push(ids, ids);
+      params.push(ids);
     }
   }
   if (query.status) {
@@ -493,7 +494,7 @@ export async function listUsers(
   // 「全部部门」是相对当前登录人而言的：非超管只统计自己范围内的人，
   // 否则左树挂着一个全库数字，点进去却只列出几个人，反而更让人困惑。
   // 这里用「只按部门」的条件，保证与部门树各节点人数相加对得上。
-  const totalScope = departmentScopeCondition(scope);
+  const totalScope = userDepartmentScopeCondition(scope);
   const totalClause = totalScope ? `WHERE ${totalScope.clause}` : '';
 
   const [[countRows], [allCountRows], [rows]] = await Promise.all([
@@ -507,7 +508,7 @@ export async function listUsers(
       totalScope?.params ?? [],
     ),
     pool.query<UserDbRow[]>(
-      `SELECT \`id\`,\`username\`,\`department_id\`,\`nickname\`,\`position\`,\`attendance_salary\`,\`actual_salary\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
+      `SELECT \`id\`,\`username\`,${primaryDepartmentSql()} AS \`department_id\`,\`nickname\`,\`position\`,\`attendance_salary\`,\`actual_salary\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
               \`login_failure\`,\`last_login_time\`,\`last_login_ip\`,\`create_time\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC
@@ -589,7 +590,7 @@ export async function listUsersForExport(
       params,
     ),
     pool.query<UserDbRow[]>(
-      `SELECT \`id\`,\`username\`,\`department_id\`,\`nickname\`,\`position\`,\`attendance_salary\`,\`actual_salary\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
+      `SELECT \`id\`,\`username\`,${primaryDepartmentSql()} AS \`department_id\`,\`nickname\`,\`position\`,\`attendance_salary\`,\`actual_salary\`,\`bank_name\`,\`bank_account\`,\`bank_code\`,\`avatar\`,\`email\`,\`mobile\`,\`id_card\`,\`motto\`,\`gender\`,\`status\`,
               \`login_failure\`,\`last_login_time\`,\`last_login_ip\`,\`create_time\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC
@@ -656,7 +657,7 @@ export async function inspectUsersForImport(
 
   const pool = getPool();
   const [rows] = await pool.query<Array<{ id: number; department_id: number } & RowDataPacket>>(
-    'SELECT `id`,`department_id` FROM `user` WHERE `id` IN (?)',
+    `SELECT \`id\`,${primaryDepartmentSql()} AS \`department_id\` FROM \`user\` WHERE \`id\` IN (?)`,
     [ids],
   );
   const scope = await resolveDepartmentScope(context);
@@ -917,26 +918,16 @@ async function resolveDepartmentIds(
   return [...departmentIds];
 }
 
-/** 账号 ↔ 项目 映射整份重写：与 syncRoles 同样的「先删后插」口径。 */
-async function syncDepartments(
-  connection: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
-  userId: number,
-  departmentIds: readonly number[],
-): Promise<void> {
-  await connection.query('DELETE FROM `user_department` WHERE `user_id` = ?', [userId]);
-  if (departmentIds.length === 0) return;
-  await connection.query('INSERT INTO `user_department` (`user_id`,`department_id`) VALUES ?', [
-    departmentIds.map((id) => [userId, id]),
-  ]);
-}
+/** 账号 ↔ 项目 映射整份重写：与 syncRoles 同样的「先删后插」口径，第一个是主项目。 */
+const syncDepartments = syncUserDepartments;
 
-/** 一批账号的全部项目：主项目放第一，映射表按 department_id 排序接在后面。 */
+/** 一批账号的全部项目：主项目排第一，其余按 department_id 升序。 */
 export async function loadUserDepartments(ids: readonly number[]): Promise<Map<number, number[]>> {
   const map = new Map<number, number[]>();
   if (ids.length === 0) return map;
   const pool = getPool();
   const [rows] = await pool.query<Array<{ user_id: number; department_id: number } & RowDataPacket>>(
-    'SELECT `user_id`,`department_id` FROM `user_department` WHERE `user_id` IN (?) ORDER BY `department_id` ASC',
+    'SELECT `user_id`,`department_id` FROM `user_department` WHERE `user_id` IN (?) ORDER BY `user_id` ASC, `is_primary` DESC, `department_id` ASC',
     [ids],
   );
   for (const row of rows) {
@@ -983,10 +974,9 @@ export async function createUser(context: AdminContext, input: UserPayload): Pro
     const ts = nowSeconds();
     const password = await hashPassword(input.password);
     const [result] = await connection.query<ResultSetHeader>(
-      'INSERT INTO `user` (`username`,`department_id`,`nickname`,`position`,`attendance_salary`,`actual_salary`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO `user` (`username`,`nickname`,`position`,`attendance_salary`,`actual_salary`,`bank_name`,`bank_account`,`bank_code`,`email`,`mobile`,`id_card`,`motto`,`gender`,`password`,`status`,`create_time`,`update_time`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       [
         input.username,
-        departments[0] ?? 0,
         input.nickname || input.username,
         input.position,
         input.attendanceSalary ?? null,
@@ -1024,7 +1014,10 @@ export async function createUser(context: AdminContext, input: UserPayload): Pro
 
 async function loadTarget(id: number): Promise<{ row: UserDbRow; access: AccessRow[] }> {
   const pool = getPool();
-  const [rows] = await pool.query<UserDbRow[]>('SELECT * FROM `user` WHERE `id` = ? LIMIT 1', [id]);
+  const [rows] = await pool.query<UserDbRow[]>(
+    `SELECT u.*, ${primaryDepartmentSql('u')} AS \`department_id\` FROM \`user\` u WHERE u.\`id\` = ? LIMIT 1`,
+    [id],
+  );
   const row = rows[0];
   if (!row) throw new ApiError('账号不存在');
   const access = (await loadAccessMap([id])).get(id) ?? [];
@@ -1103,7 +1096,6 @@ export async function updateUser(
   try {
     await connection.beginTransaction();
     const params: unknown[] = [
-      departments[0] ?? 0,
       input.nickname,
       input.position,
       input.email,
@@ -1112,8 +1104,7 @@ export async function updateUser(
       input.gender,
       input.status,
     ];
-    let sql =
-      'UPDATE `user` SET `department_id`=?,`nickname`=?,`position`=?,`email`=?,`mobile`=?,`motto`=?,`gender`=?,`status`=?';
+    let sql = 'UPDATE `user` SET `nickname`=?,`position`=?,`email`=?,`mobile`=?,`motto`=?,`gender`=?,`status`=?';
 
     // 工资：没传就保留原值（局部编辑），传 null = 清空。
     for (const [column, value] of [
@@ -1222,11 +1213,6 @@ export async function assignUserDepartments(
   try {
     await connection.beginTransaction();
     await syncDepartments(connection, id, nextIds);
-    await connection.query('UPDATE `user` SET `department_id` = ?, `update_time` = ? WHERE `id` = ?', [
-      nextIds[0] ?? 0,
-      nowSeconds(),
-      id,
-    ]);
     await connection.commit();
   } catch (error) {
     await connection.rollback();

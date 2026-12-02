@@ -19,11 +19,12 @@ describe('memberScopeFilter', () => {
     });
   });
 
-  it('有部门时同时认主项目、附加项目与本人', () => {
+  it('有部门时按映射表的归属圈人，并保留本人兜底', () => {
     const filter = memberScopeFilter({ departmentIds: [16, 17], selfId: 52 });
-    expect(filter?.params).toEqual([[16, 17], [16, 17], 52]);
-    expect(filter?.clause).toContain('u.`department_id` IN (?)');
+    expect(filter?.params).toEqual([[16, 17], 52]);
     expect(filter?.clause).toContain('`user_department`');
     expect(filter?.clause).toContain('u.`id` = ?');
+    // 归属只剩映射表一处真相，不再有 user.department_id 这一支
+    expect(filter?.clause).not.toContain('u.`department_id`');
   });
 });

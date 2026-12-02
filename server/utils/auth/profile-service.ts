@@ -18,6 +18,7 @@ import { ApiError } from '../http';
 import { checkPasswordStrength, hashPassword, verifyPassword } from './password';
 import { removeInitialPasswordFile } from './initial-password';
 import { parseRules } from './rbac';
+import { primaryDepartmentSql } from './user-department';
 import {
   findToken,
   digestToken,
@@ -116,12 +117,12 @@ interface RoleRow extends RowDataPacket {
 async function findProfileRow(adminId: number): Promise<ProfileRow> {
   const pool = getPool();
   const [rows] = await pool.query<ProfileRow[]>(
-    `SELECT u.\`id\`, u.\`username\`, u.\`department_id\`, d.\`name\` AS \`department_name\`,
+    `SELECT u.\`id\`, u.\`username\`, ${primaryDepartmentSql('u')} AS \`department_id\`, d.\`name\` AS \`department_name\`,
             u.\`nickname\`, u.\`avatar\`, u.\`email\`, u.\`mobile\`, u.\`motto\`, u.\`gender\`,
             u.\`status\`, u.\`password\`, u.\`last_login_time\`, u.\`last_login_ip\`, u.\`create_time\`,
             u.\`must_change_password\`
        FROM \`user\` u
-       LEFT JOIN \`department\` d ON d.\`id\` = u.\`department_id\`
+       LEFT JOIN \`department\` d ON d.\`id\` = ${primaryDepartmentSql('u')}
       WHERE u.\`id\` = ?
       LIMIT 1`,
     [adminId],
