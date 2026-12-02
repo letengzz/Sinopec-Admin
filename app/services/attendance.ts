@@ -5,6 +5,7 @@
  * 再把「导了谁、漏了谁」画出来。
  */
 import { apiFetch } from '../utils/request';
+import type { DepartmentItem } from '../types/permission';
 
 export interface AttendanceDay {
   /** 考勤日期 YYYY-MM-DD */
@@ -193,5 +194,37 @@ export function fetchAttendanceExportPeople(payload: {
   return apiFetch<{ people: AttendanceExportPersonOption[] }>(
     '/api/admin/attendance/export-people',
     { method: 'POST', body: payload },
+  );
+}
+
+// --- 项目 / 人员下拉 ---------------------------------------------------------
+
+/**
+ * 考勤页的项目下拉（可见范围内）。
+ *
+ * 不用系统管理那两个接口：项目管理员只有考勤节点，去问 `system/department/index`
+ * 会 401，下拉就空了。这两个接口的可见范围同样由服务端按部门推导。
+ * 返回结构与部门管理一致，页面上的「顶级项目」推导逻辑不用改。
+ */
+export function fetchAttendanceProjects(): Promise<{
+  list: DepartmentItem[];
+  total: number;
+}> {
+  return apiFetch<{ list: DepartmentItem[]; total: number }>('/api/admin/attendance/projects');
+}
+
+/** 人员下拉：可见范围内启用状态的账号，带所属项目（前端按顶级项目归组）。 */
+export interface AttendanceMemberOption {
+  id: number;
+  nickname: string;
+  departmentIds: number[];
+}
+
+export function fetchAttendanceMembers(): Promise<{
+  list: AttendanceMemberOption[];
+  total: number;
+}> {
+  return apiFetch<{ list: AttendanceMemberOption[]; total: number }>(
+    '/api/admin/attendance/members',
   );
 }

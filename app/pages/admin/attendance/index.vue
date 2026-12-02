@@ -24,7 +24,9 @@ import {
   deleteAttendanceTemplate,
   exportAttendance,
   fetchAttendanceExportPeople,
+  fetchAttendanceMembers,
   fetchAttendanceMonth,
+  fetchAttendanceProjects,
   fetchAttendanceTemplates,
   importDingTalkAttendance,
   saveAttendanceManual,
@@ -35,7 +37,6 @@ import {
   type AttendanceTemplateItem,
 } from '../../../services/attendance';
 import { saveBase64File } from '../../../utils/download';
-import { fetchDepartments, fetchUsers } from '../../../services/permission';
 import type { DepartmentItem } from '../../../types/permission';
 import {
   buildAttendanceBatchItems,
@@ -199,32 +200,26 @@ watch(
   { immediate: true },
 );
 
-/** 逐页拉账号，拿到「账号 + 所属项目」，接口单页上限 100。 */
-async function loadMembers(): Promise<PersonOption[]> {
-  const list: PersonOption[] = [];
-  for (let page = 1; page <= 10; page += 1) {
-    const result = await fetchUsers({ page, limit: 100 });
-    for (const user of result.list) {
-      if (user.status !== 'enable') continue;
-      list.push({ id: user.id, nickname: user.nickname, departmentIds: user.departmentIds ?? [] });
-    }
-    if (result.list.length < 100) break;
-  }
-  return list;
-}
-
+/**
+ * 项目与人员下拉。
+ *
+ * 走考勤自己的接口（`business/attendance/index`），不走部门/账号管理那两个：
+ * 项目管理员只有业务节点，问 `system/department/index` 会 401，
+ * 结果就是项目下拉和人员列表一起空着，页面看着像没数据。
+ * 可见范围仍是服务端按「本部门 + 子部门」推导，前端不做二次裁剪。
+ */
 async function loadOptions(): Promise<void> {
   projectLoading.value = true;
   try {
-    const [departmentResult, memberResult] = await Promise.allSettled([
-      fetchDepartments(),
-      loadMembers(),
+    const [projectResult, memberResult] = await Promise.allSettled([
+      fetchAttendanceProjects(),
+      fetchAttendanceMembers(),
     ]);
-    if (departmentResult.status === 'fulfilled') {
-      departments.value = departmentResult.value.list;
+    if (projectResult.status === 'fulfilled') {
+      departments.value = projectResult.value.list;
     }
     if (memberResult.status === 'fulfilled') {
-      members.value = memberResult.value;
+      members.value = memberResult.value.list;
     }
   } finally {
     projectLoading.value = false;
@@ -445,6 +440,7 @@ const activeDetail = ref<{
 const detailHoursInput = ref<number | null>(null);
 const detailOvertimeInput = ref<number | null>(null);
 const savingHours = ref(false);
+const restoringHours = ref(false);
 
 const anchorKeys = ['morningStart', 'morningEnd', 'afternoonStart', 'afternoonEnd'] as const;
 
@@ -501,6 +497,17 @@ const detailOvertimeHours = computed(() => {
   return activeDetail.value?.record?.overtime?.hours ?? 0;
 });
 
+/** 保存结果写回本地覆盖表：两项都空说明这天回到自动计算，那条记录直接删掉。 */
+function applyManualOverride(
+  dateKey: string,
+  saved: { manualHours: number | null; manualOvertime: number | null },
+): void {
+  const next = new Map(monthOverrides.value);
+  if (saved.manualHours === null && saved.manualOvertime === null) next.delete(dateKey);
+  else next.set(dateKey, { hours: saved.manualHours, overtime: saved.manualOvertime });
+  monthOverrides.value = next;
+}
+
 /**
  * 保存手动时长。
  *
@@ -531,10 +538,7 @@ async function saveDetailHours(): Promise<void> {
       hours,
       overtime,
     });
-    const next = new Map(monthOverrides.value);
-    if (saved.manualHours === null && saved.manualOvertime === null) next.delete(detail.dateKey);
-    else next.set(detail.dateKey, { hours: saved.manualHours, overtime: saved.manualOvertime });
-    monthOverrides.value = next;
+    applyManualOverride(detail.dateKey, saved);
     detailHoursInput.value = saved.manualHours ?? autoHours;
     detailOvertimeInput.value = saved.manualOvertime ?? autoOvertime;
     ElMessage.success(t('layout.attendance.detail.saved'));
@@ -544,6 +548,43 @@ async function saveDetailHours(): Promise<void> {
     ElMessage.error((error as Error).message);
   } finally {
     savingHours.value = false;
+  }
+}
+
+/** 这一天有没有人工填过时长：没有就没什么可恢复的，按钮置灰。 */
+const hasManualOverride = computed(() => {
+  const override = activeOverride.value;
+  return Boolean(override && (override.hours !== null || override.overtime !== null));
+});
+
+/**
+ * 恢复考勤：把这一天人工填的工时与加班一并清掉，回到按打卡记录自动计算。
+ *
+ * 走的是同一个保存接口（两项都传 null），不额外加「删除」接口 —— 服务端的
+ * 「清空人工值」本来就是这么表达的，多一个入口只会让两边的口径分叉。
+ */
+async function restoreDetailHours(): Promise<void> {
+  const detail = activeDetail.value;
+  const record = detail?.record;
+  const userId = selectedPerson.value;
+  if (!detail || !record || !userId) return;
+
+  restoringHours.value = true;
+  try {
+    const saved = await saveAttendanceManual({
+      userId,
+      workDate: detail.dateKey,
+      hours: null,
+      overtime: null,
+    });
+    applyManualOverride(detail.dateKey, saved);
+    ElMessage.success(t('layout.attendance.detail.restored'));
+    // 和保存一样关掉详情：日历上那天的时长会立刻变回按打卡算的结果。
+    detailVisible.value = false;
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    restoringHours.value = false;
   }
 }
 
@@ -2090,15 +2131,28 @@ watch(selectedProject, () => {
       </template>
 
       <template #footer>
-        <ElButton @click="detailVisible = false">{{ t('auth.common.close') }}</ElButton>
-        <ElButton
-          v-if="detailEditable"
-          type="primary"
-          :loading="savingHours"
-          @click="saveDetailHours"
-        >
-          {{ t('auth.common.save') }}
-        </ElButton>
+        <!-- 恢复放左边：它撤销的是「保存」写进去的人工值，和关闭/保存不是一组动作。 -->
+        <div class="detail-footer">
+          <ElButton
+            v-if="detailEditable"
+            :disabled="!hasManualOverride"
+            :loading="restoringHours"
+            :title="t('layout.attendance.detail.restoreHint')"
+            @click="restoreDetailHours"
+          >
+            {{ t('layout.attendance.detail.restore') }}
+          </ElButton>
+          <span class="detail-footer-spacer" aria-hidden="true" />
+          <ElButton @click="detailVisible = false">{{ t('auth.common.close') }}</ElButton>
+          <ElButton
+            v-if="detailEditable"
+            type="primary"
+            :loading="savingHours"
+            @click="saveDetailHours"
+          >
+            {{ t('auth.common.save') }}
+          </ElButton>
+        </div>
       </template>
     </ElDialog>
   </div>
@@ -2345,6 +2399,23 @@ watch(selectedProject, () => {
   color: var(--fg-muted);
   font-size: 12px;
   line-height: 1.5;
+}
+
+/* 弹窗底部三颗按钮：恢复靠左，关闭/保存靠右。Element 的 footer 默认右对齐，
+   这里用 flex + 撑开的空 span 分开两组，窄屏也不会挤成一行贴边。 */
+.detail-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.detail-footer-spacer {
+  flex: 1 1 auto;
+}
+
+.detail-footer :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 /* 概览卡下方左右两栏：左「工时构成 + 标准时间」，右「打卡记录」。

@@ -7,7 +7,8 @@
  * 判定口径：
  *   0 次                    → 缺卡
  *   1 次                    → 默认缺卡；`singlePunchCounts` 打开按半天
- *   上班 + 下班都在         → 中间两段齐全算一天；缺中间两段看 `missingMiddleCounts`
+ *   上班 + 下班都在         → 中间两段齐全算一天；缺上午下班 / 缺下午上班 / 两段都缺，
+ *                             勾了 `missingMiddleCounts` 也算一天（工时按整天补足），否则半天
  *   只有中间两段            → `middleOnlyCounts` 打开按半天，否则缺卡
  *   缺上班或下班任一端      → 半天
  * 迟到 / 早退只在「算一天」的结论上生效；半天优先，避免半勤被迟到覆盖。
@@ -16,6 +17,11 @@
  *   上午段 = 上午上班打卡 → 上午下班打卡，下午段 = 下午上班打卡 → 下午下班打卡，
  *   每段**按标准时长封顶**。封顶是为了不让「早到半小时」把工时虚增成 8.5 小时 ——
  *   早到属于加班范畴，不该混进日常工时。午休天然被两段之间的间隔排除。
+ *
+ *   容错内的偏差同样不扣工时：迟到 3 分钟（允许迟到 20）从标准上班时间起算，
+ *   早走 1 分钟（允许早退 10）按标准下班时间结算，这一段就是满额的标准时长。
+ *   否则「容错」只挡住了迟到/早退的标记，工时却照样少一截，同一天两处口径打架；
+ *   超出容错的部分才按实际打卡时间扣。
  *
  * 加班口径：下午下班之后的时长**按半小时记账**，零头由两个容错决定抹还是补
  * （零头在「允许迟到」内抹掉，距下一个半点在「允许早退」内补满）。
@@ -248,10 +254,18 @@ export function annotatePunches(
 /**
  * 按段计算工时。缺任意一端的半段不计工时（没有上班或下班打卡就无从计算在岗时长），
  * 只有「首末两端都在、中间两段缺失」时按整天兜底。
+ *
+ * 每段的起止先过一遍容错：上班比标准时间晚、但没超过「允许迟到」的，按标准时间起算；
+ * 下班比标准时间早、但没超过「允许早退」的，按标准时间结算。这样 07:03–11:29
+ * （标准 07:00–11:30、迟到 20 / 早退 10）记的是满额 4.5 小时，而不是 4.4 小时。
+ *
+ * `fullDay` 打开时不分段，直接按「首末时长 − 午休」算整天：中间打卡缺一段却按一天计时，
+ * 工时也得跟着按一天算，否则状态写着「一天」、时长只有半天。
  */
 export function buildHalves(
   punches: readonly string[],
   settings: AttendanceRuleSettings,
+  options: { fullDay?: boolean } = {},
 ): AttendanceHalfDay[] {
   const anchors = settings.rules.map((rule) => toMinutes(rule.time));
   const groups = new Map<number, string[]>();
@@ -262,39 +276,66 @@ export function buildHalves(
     groups.set(anchor, list);
   }
 
-  const morningStandard = Math.max(0, anchors[1]! - anchors[0]!);
-  const afternoonStandard = Math.max(0, anchors[3]! - anchors[2]!);
+  /** 上班：超出允许迟到才按实际时间算，容错内一律从标准时间起算（早到不改，反正会封顶）。 */
+  const startMinutesOf = (time: string, anchor: number): number => {
+    const actual = toMinutes(time);
+    const rule = settings.rules[anchor];
+    const tolerance = rule?.late ?? 0;
+    return actual - anchors[anchor]! > tolerance ? actual : Math.min(actual, anchors[anchor]!);
+  };
+
+  /** 下班：超出允许早退才按实际时间算，容错内一律按标准时间结算。 */
+  const endMinutesOf = (time: string, anchor: number): number => {
+    const actual = toMinutes(time);
+    const rule = settings.rules[anchor];
+    const tolerance = rule?.early ?? 0;
+    return anchors[anchor]! - actual > tolerance ? actual : Math.max(actual, anchors[anchor]!);
+  };
+
+  /** 整天：上午上班 → 下午下班，扣掉午休后按标准工时封顶。首末缺一端就算不出来。 */
+  const fullHalf = (): AttendanceHalfDay | null => {
+    const starts = groups.get(0);
+    const ends = groups.get(3);
+    if (!starts?.length || !ends?.length) return null;
+    const start = starts[0]!;
+    const end = ends[ends.length - 1]!;
+    const lunch = Math.max(0, anchors[2]! - anchors[1]!);
+    const standard = Math.max(0, anchors[3]! - anchors[0]! - lunch);
+    const span = endMinutesOf(end, 3) - startMinutesOf(start, 0) - lunch;
+    return { key: 'full', start, end, minutes: Math.min(Math.max(span, 0), standard) };
+  };
+
+  if (options.fullDay) {
+    const full = fullHalf();
+    if (full) return [full];
+  }
+
   const halves: AttendanceHalfDay[] = [];
 
   const pair = (
     startAnchor: number,
     endAnchor: number,
     key: AttendanceHalfDay['key'],
-    standard: number,
   ): void => {
     const starts = groups.get(startAnchor);
     const ends = groups.get(endAnchor);
     if (!starts?.length || !ends?.length) return;
-    // 上班取该段最早一次，下班取最晚一次：中间重复刷脸不影响边界。
+    // 上班取该段最早一次，下班取该段最晚一次：中间重复刷脸不影响边界。
     const start = starts[0]!;
     const end = ends[ends.length - 1]!;
-    const minutes = Math.min(Math.max(toMinutes(end) - toMinutes(start), 0), standard);
-    halves.push({ key, start, end, minutes });
+    const standard = Math.max(0, anchors[endAnchor]! - anchors[startAnchor]!);
+    const span = endMinutesOf(end, endAnchor) - startMinutesOf(start, startAnchor);
+    halves.push({ key, start, end, minutes: Math.min(Math.max(span, 0), standard) });
   };
 
-  pair(0, 1, 'morning', morningStandard);
-  pair(2, 3, 'afternoon', afternoonStandard);
+  pair(0, 1, 'morning');
+  pair(2, 3, 'afternoon');
 
   // 只有上班和下班两次打卡：按「首末时长 − 午休」补算一整天，
-  // 否则勾选了「缺中午也算一天」时会出现状态正常但工时 0 的矛盾。
-  if (halves.length === 0 && groups.has(0) && groups.has(3)) {
-    const start = groups.get(0)![0]!;
-    const ends = groups.get(3)!;
-    const end = ends[ends.length - 1]!;
-    const lunch = Math.max(0, anchors[2]! - anchors[1]!);
-    const standard = morningStandard + afternoonStandard;
-    const minutes = Math.min(Math.max(toMinutes(end) - toMinutes(start) - lunch, 0), standard);
-    halves.push({ key: 'full', start, end, minutes });
+  // 否则勾选了「缺中间打卡也算一天」时会出现状态正常但工时 0 的矛盾。
+  if (halves.length === 0) {
+    const full = fullHalf();
+    if (full) halves.push(full);
   }
 
   return halves;
@@ -341,10 +382,25 @@ export function judgeAttendanceDay(
   const sorted = [...punches].sort();
   const checkIn = sorted[0]!;
   const checkOut = sorted[sorted.length - 1]!;
-  const halves = buildHalves(sorted, settings);
-  const hours = toHours(halves.reduce((sum, half) => sum + half.minutes, 0));
   const rules = settings.rules;
   const anchors = rules.map((rule) => toMinutes(rule.time));
+
+  const hits = new Set(sorted.map((punch) => anchorIndexOf(toMinutes(punch), anchors)));
+  const hasStart = hits.has(0);
+  const hasMorningEnd = hits.has(1);
+  const hasAfternoonStart = hits.has(2);
+  const hasEnd = hits.has(3);
+
+  // 中间打卡缺一段（缺上午下班或下午上班）时，勾了「缺中间打卡也算一天」才是一整天；
+  // 两端齐全、中间也齐全就是正常一天。
+  const middleIncomplete = !hasMorningEnd || !hasAfternoonStart;
+  const countsFullDay = hasStart && hasEnd && (!middleIncomplete || settings.missingMiddleCounts);
+  // 缺一段却按一天计：工时也按整天补足，不让「一天」只剩半天时长。
+  const halves = buildHalves(sorted, settings, {
+    fullDay: countsFullDay && middleIncomplete,
+  });
+  const hours = toHours(halves.reduce((sum, half) => sum + half.minutes, 0));
+
   const verdict = (
     status: AttendanceDayStatus,
     overtime: AttendanceOvertime | null = null,
@@ -364,12 +420,6 @@ export function judgeAttendanceDay(
     return verdict(settings.singlePunchCounts ? 'half' : 'missing');
   }
 
-  const hits = new Set(sorted.map((punch) => anchorIndexOf(toMinutes(punch), anchors)));
-  const hasStart = hits.has(0);
-  const hasMorningEnd = hits.has(1);
-  const hasAfternoonStart = hits.has(2);
-  const hasEnd = hits.has(3);
-
   // 加班与状态无关：下班时间之后还在岗的时长，按半小时记账（两个容错决定零头抹/补）。
   const overtime = buildOvertime(checkOut, anchors[3]!, rules[3]!.late, rules[3]!.early);
 
@@ -379,8 +429,7 @@ export function judgeAttendanceDay(
 
   // 上班、下班两端都有：中间两段决定是不是一整天。
   if (hasStart && hasEnd) {
-    if (hasMorningEnd && hasAfternoonStart) return verdict(fullDayStatus(), overtime);
-    return verdict(settings.missingMiddleCounts ? fullDayStatus() : 'half', overtime);
+    return verdict(countsFullDay ? fullDayStatus() : 'half', overtime);
   }
   // 只有「上午下班 + 下午上班」：没有任何一端，勾选也只算半天。
   if (hasMorningEnd && hasAfternoonStart) {

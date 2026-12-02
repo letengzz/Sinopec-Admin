@@ -98,6 +98,49 @@ describe('judgeAttendanceDay', () => {
   });
 });
 
+describe('缺中间打卡按一天计', () => {
+  const withMiddle = settings({ missingMiddleCounts: true });
+
+  it('缺上午下班：状态一天，工时补足 8 小时', () => {
+    const result = judgeAttendanceDay(['08:25', '13:20', '18:05'], withMiddle);
+    expect(result.status).toBe('normal');
+    expect(result.halves).toHaveLength(1);
+    expect(result.halves[0]).toMatchObject({ key: 'full', start: '08:25', end: '18:05' });
+    expect(result.hours).toBe(8);
+  });
+
+  it('缺下午上班：同样算一天，工时 8 小时', () => {
+    const result = judgeAttendanceDay(['08:25', '12:02', '18:05'], withMiddle);
+    expect(result.status).toBe('normal');
+    expect(result.hours).toBe(8);
+  });
+
+  it('两段都缺也按一天算', () => {
+    expect(judgeAttendanceDay(['08:25', '18:05'], withMiddle)).toMatchObject({
+      status: 'normal',
+      hours: 8,
+    });
+  });
+
+  it('不勾选时缺一段仍按半天，工时只算在岗的那一段', () => {
+    const result = judgeAttendanceDay(['08:25', '13:20', '18:05'], settings());
+    expect(result.status).toBe('half');
+    expect(result.hours).toBe(4.5);
+  });
+
+  it('按一天计不吃掉迟到 / 早退：17:00 下班仍判早退，工时 7.1', () => {
+    const result = judgeAttendanceDay(['08:25', '13:20', '17:00'], withMiddle);
+    expect(result.status).toBe('early');
+    expect(result.hours).toBe(7.1);
+  });
+
+  it('早退在容错内则整天满额 8 小时', () => {
+    const result = judgeAttendanceDay(['08:25', '13:20', '17:45'], withMiddle);
+    expect(result.status).toBe('normal');
+    expect(result.hours).toBe(8);
+  });
+});
+
 describe('工时计算', () => {
   it('四段齐全等于标准工时 8 小时', () => {
     const result = judgeAttendanceDay(['08:25', '12:02', '13:20', '18:05'], settings());
@@ -129,6 +172,13 @@ describe('工时计算', () => {
     expect(judgeAttendanceDay(['11:31', '13:20'], settings()).hours).toBe(0);
   });
 
+  it('缺中间一段但按一天计时，工时按整天补足', () => {
+    const result = judgeAttendanceDay(['08:25', '13:20', '18:05'], settings({ missingMiddleCounts: true }));
+    expect(result.halves).toHaveLength(1);
+    expect(result.halves[0]).toMatchObject({ key: 'full', start: '08:25', end: '18:05' });
+    expect(result.hours).toBe(8);
+  });
+
   it('没有打卡就没有工时', () => {
     expect(judgeAttendanceDay([], settings()).hours).toBe(0);
   });
@@ -153,6 +203,47 @@ function tuneEnd(late: number, early: number): AttendanceRuleSettings {
     rules: base.rules.map((rule, index) => (index === 3 ? { ...rule, late, early } : rule)),
   };
 }
+
+/** 现场那套设置：上午 07:00–11:30、下午 13:00–17:30，迟到容错 20、早退容错 10。 */
+function fieldSettings(): AttendanceRuleSettings {
+  return {
+    rules: [
+      { time: '07:00', late: 20, early: 0 },
+      { time: '11:30', late: 0, early: 10 },
+      { time: '13:00', late: 20, early: 0 },
+      { time: '17:30', late: 0, early: 10 },
+    ],
+    singlePunchCounts: false,
+    missingMiddleCounts: false,
+    middleOnlyCounts: false,
+  };
+}
+
+describe('容错内的偏差不扣工时', () => {
+  it('07:03–11:29（迟到 3 分、早走 1 分）记满 4.5 小时，不是 4.4', () => {
+    const result = judgeAttendanceDay(['07:03', '11:29'], fieldSettings());
+    expect(result.hours).toBe(4.5);
+    expect(result.halves[0]).toMatchObject({ start: '07:03', end: '11:29', minutes: 270 });
+  });
+
+  it('迟到超过容错才按实际时间扣：07:25 只剩 4.1 小时', () => {
+    expect(judgeAttendanceDay(['07:25', '11:29'], fieldSettings()).hours).toBe(4.1);
+  });
+
+  it('早退超过容错才按实际时间扣：11:15 只剩 4.3 小时', () => {
+    expect(judgeAttendanceDay(['07:03', '11:15'], fieldSettings()).hours).toBe(4.3);
+  });
+
+  it('四段都在容错内就是满额 9 小时', () => {
+    const result = judgeAttendanceDay(['07:05', '11:25', '13:05', '17:25'], fieldSettings());
+    expect(result.status).toBe('normal');
+    expect(result.hours).toBe(9);
+  });
+
+  it('缺中间两段按整天兜底时同样吃容错', () => {
+    expect(judgeAttendanceDay(['07:03', '17:26'], fieldSettings()).hours).toBe(9);
+  });
+});
 
 describe('加班计算（按半小时记账）', () => {
   it('整半点不动，工时仍按标准封顶', () => {

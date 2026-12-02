@@ -554,6 +554,42 @@ async function syncAttendanceProjectSource(pool: Pool): Promise<void> {
 }
 
 /**
+ * 考勤判定口径调整：「缺中间打卡」不再只指缺两段 —— 缺上午下班、缺下午上班、
+ * 两段都缺，只要勾选就都算一天，工时也按整天补足。
+ *
+ * 两条词条的说法变了，INSERT IGNORE 不会覆盖已存在的行，这里按旧值刷一次。
+ */
+async function syncAttendanceMiddleRuleEntries(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  await applyLanguageOverrides(pool, [
+    [
+      'layout.attendance.rules.missingMiddle',
+      'zh',
+      '缺「上午下班 + 下午上班」也算一天',
+      '缺「上午下班」或「下午上班」也算一天',
+    ],
+    [
+      'layout.attendance.rules.missingMiddle',
+      'en',
+      'Missing morning-out + afternoon-in still counts as a full day',
+      'Missing morning-out or afternoon-in still counts as a full day',
+    ],
+    [
+      'layout.attendance.rules.missingMiddleHint',
+      'zh',
+      '不勾选时，只有上午上班和下午下班两次打卡按半天计算。',
+      '只要求上午上班、下午下班都有打卡：缺上午下班、缺下午上班、两段都缺都按一天计算，工时按整天补足。不勾选时按半天计算。',
+    ],
+    [
+      'layout.attendance.rules.missingMiddleHint',
+      'en',
+      'Unchecked: only morning-in and afternoon-out counts as a half day.',
+      'Only morning-in and afternoon-out are required: missing morning-out, afternoon-in, or both still counts as a full day with full-day hours. Unchecked: half day.',
+    ],
+  ]);
+}
+
+/**
  * 账号新增「身份证号」：钉钉考勤报表里只有姓名 + 身份证号能稳定定位到人，
  * 昵称可能重名，所以匹配必须靠这两个字段。
  */
@@ -1457,6 +1493,10 @@ const MIGRATIONS: readonly Migration[] = [
   // 分配角色 / 分配项目拆成独立节点：老库插入节点，并把已有「编辑」权限的角色补齐。
   { name: '2026-12-01-add-user-assign-rule-nodes', run: addUserAssignRuleNodes },
   { name: '2026-12-01-sync-user-assign-entries', run: syncLanguageSeedEntries },
+  // 缺「上午下班」或「下午上班」也算一天：刷新设置里这条规则的说法。
+  { name: '2026-12-02-sync-attendance-middle-rule', run: syncAttendanceMiddleRuleEntries },
+  // 考勤详情新增「恢复考勤」按钮：补按钮、提示与成功提示三条文案。
+  { name: '2026-12-02-sync-attendance-restore-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

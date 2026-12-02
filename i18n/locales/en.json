@@ -458,6 +458,9 @@
         "manual": "Manual",
         "manualHint": "Leave blank to calculate from punches. Manual hours are overwritten by the report the next time attendance is imported.",
         "saved": "Attendance hours saved",
+        "restore": "Restore attendance",
+        "restored": "Restored to punch-based hours",
+        "restoreHint": "Clear the manual hours and overtime of this day and go back to the punch-based result.",
         "morning": "Morning",
         "afternoon": "Afternoon",
         "fullDay": "Full day"
@@ -575,8 +578,8 @@
         "title": "Judging rules",
         "single": "A single punch still counts",
         "singleHint": "Checked: counts as a half day. Unchecked: treated as missing.",
-        "missingMiddle": "Missing morning-out + afternoon-in still counts as a full day",
-        "missingMiddleHint": "Unchecked: only morning-in and afternoon-out counts as a half day.",
+        "missingMiddle": "Missing morning-out or afternoon-in still counts as a full day",
+        "missingMiddleHint": "Only morning-in and afternoon-out are required: missing morning-out, afternoon-in, or both still counts as a full day with full-day hours. Unchecked: half day.",
         "middleOnly": "Only morning-out + afternoon-in still counts",
         "middleOnlyHint": "Checked: counts as a half day. Unchecked: treated as missing."
       },

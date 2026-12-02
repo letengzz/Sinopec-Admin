@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1176 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1179 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -446,6 +446,9 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.attendance.detail.overtime', module: 'layout', zh: '加班时长', en: 'Overtime' },
   { key: 'layout.attendance.detail.overtimeActual', module: 'layout', zh: '实际打卡 {time}', en: 'Last punch {time}' },
   { key: 'layout.attendance.detail.punches', module: 'layout', zh: '打卡记录', en: 'Punch records' },
+  { key: 'layout.attendance.detail.restore', module: 'layout', zh: '恢复考勤', en: 'Restore attendance' },
+  { key: 'layout.attendance.detail.restoreHint', module: 'layout', zh: '清掉这一天手动填的工时与加班，恢复成按打卡记录自动计算。', en: 'Clear the manual hours and overtime of this day and go back to the punch-based result.' },
+  { key: 'layout.attendance.detail.restored', module: 'layout', zh: '已恢复按打卡计算', en: 'Restored to punch-based hours' },
   { key: 'layout.attendance.detail.saved', module: 'layout', zh: '考勤时长已保存', en: 'Attendance hours saved' },
   { key: 'layout.attendance.detail.standard', module: 'layout', zh: '标准时间', en: 'Standard hours' },
   { key: 'layout.attendance.detail.times', module: 'layout', zh: '{count} 次', en: '{count} times' },
@@ -518,8 +521,8 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.attendance.rest', module: 'layout', zh: '休息', en: 'Rest' },
   { key: 'layout.attendance.rules.middleOnly', module: 'layout', zh: '只有「上午下班 + 下午上班」也算打卡', en: 'Only morning-out + afternoon-in still counts' },
   { key: 'layout.attendance.rules.middleOnlyHint', module: 'layout', zh: '勾选后按半天计算；不勾选视为无效打卡（缺卡）。', en: 'Checked: counts as a half day. Unchecked: treated as missing.' },
-  { key: 'layout.attendance.rules.missingMiddle', module: 'layout', zh: '缺「上午下班 + 下午上班」也算一天', en: 'Missing morning-out + afternoon-in still counts as a full day' },
-  { key: 'layout.attendance.rules.missingMiddleHint', module: 'layout', zh: '不勾选时，只有上午上班和下午下班两次打卡按半天计算。', en: 'Unchecked: only morning-in and afternoon-out counts as a half day.' },
+  { key: 'layout.attendance.rules.missingMiddle', module: 'layout', zh: '缺「上午下班」或「下午上班」也算一天', en: 'Missing morning-out or afternoon-in still counts as a full day' },
+  { key: 'layout.attendance.rules.missingMiddleHint', module: 'layout', zh: '只要求上午上班、下午下班都有打卡：缺上午下班、缺下午上班、两段都缺都按一天计算，工时按整天补足。不勾选时按半天计算。', en: 'Only morning-in and afternoon-out are required: missing morning-out, afternoon-in, or both still counts as a full day with full-day hours. Unchecked: half day.' },
   { key: 'layout.attendance.rules.single', module: 'layout', zh: '只有一次打卡也算有效打卡', en: 'A single punch still counts' },
   { key: 'layout.attendance.rules.singleHint', module: 'layout', zh: '勾选后按半天计算；不勾选视为无效打卡（缺卡）。', en: 'Checked: counts as a half day. Unchecked: treated as missing.' },
   { key: 'layout.attendance.rules.title', module: 'layout', zh: '判定规则', en: 'Judging rules' },

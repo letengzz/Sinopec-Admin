@@ -723,6 +723,33 @@ const routes: Route[] = [
     path: '/api/admin/salary/export',
     handler: () => fail('演示环境不支持导出工资表，请部署后再使用'),
   },
+  {
+    // 工资页的项目筛选：真实后端走 business/salary 节点，演示站直接给部门表。
+    method: 'GET',
+    path: '/api/admin/salary/projects',
+    handler: () => ok({ list: demoState.departments, total: demoState.departments.length }),
+  },
+
+  // 考勤页的项目 / 人员下拉：同样绕开系统管理节点，用部门表与账号表拼出来。
+  {
+    method: 'GET',
+    path: '/api/admin/attendance/projects',
+    handler: () => ok({ list: demoState.departments, total: demoState.departments.length }),
+  },
+  {
+    method: 'GET',
+    path: '/api/admin/attendance/members',
+    handler: () => {
+      const list = demoState.users
+        .filter((user) => user.status === 'enable')
+        .map((user) => ({
+          id: user.id,
+          nickname: user.nickname,
+          departmentIds: [user.departmentId, ...user.departmentIds].filter((id) => id > 0),
+        }));
+      return ok({ list, total: list.length });
+    },
+  },
 
   // 角色
   {

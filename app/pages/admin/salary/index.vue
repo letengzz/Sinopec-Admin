@@ -22,8 +22,7 @@ import {
 } from 'element-plus';
 import NomiIcon from '../../../components/layout/NomiIcon.vue';
 import { useFillTable } from '../../../composables/useFillTable';
-import { fetchDepartments } from '../../../services/permission';
-import { exportSalaries, fetchSalaries } from '../../../services/salary';
+import { exportSalaries, fetchSalaries, fetchSalaryProjects } from '../../../services/salary';
 import type { DepartmentItem } from '../../../types/permission';
 import type { SalaryItem, SalaryState } from '../../../types/salary';
 import { saveBase64File } from '../../../utils/download';
@@ -105,7 +104,8 @@ function reset(): void {
 async function loadProjects(): Promise<void> {
   projectLoading.value = true;
   try {
-    const result = await fetchDepartments();
+    // 走工资自己的接口：项目管理员没有 system/department/index，用部门管理会 401。
+    const result = await fetchSalaryProjects();
     departments.value = result.list;
   } catch {
     // 项目列表拉不到不该挡住工资列表：筛选少一个维度，页面照样能用。
