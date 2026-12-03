@@ -13,6 +13,8 @@ export interface SalaryItem {
   monthHours: number;
   /** 当月最终工资 = 工时 ÷ 标准日工时 × 考勤日工资；未定薪 = null */
   finalSalary: number | null;
+  /** 当月工资是否已发放 */
+  paid: boolean;
   /** enable / disable */
   status: string;
 }
@@ -61,4 +63,14 @@ export interface SalaryWageSaveItem {
   userId: number;
   /** 金额（元/日）；null = 清空 */
   amount: number | null;
+}
+
+/** 工资发放弹窗里的一行：一个月一条。 */
+export interface SalaryPayoutMonth {
+  /** YYYY-MM */
+  month: string;
+  paid: boolean;
+  /** 标记发放的时间（秒），未发放 = 0 */
+  paidTime: number;
+  operatorName: string;
 }

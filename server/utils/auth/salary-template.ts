@@ -160,6 +160,7 @@ export async function buildSalaryTemplateExport(
     attendanceSalary: row.attendanceSalary,
     monthHours: row.monthHours,
     finalSalary: row.finalSalary,
+    paid: row.paid,
   }));
 
   const template = await loadTemplateContent(templateId);

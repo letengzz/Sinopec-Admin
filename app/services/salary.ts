@@ -9,6 +9,7 @@ import type { DepartmentItem, SpreadsheetFile } from '../types/permission';
 import type {
   SalaryListQuery,
   SalaryListResult,
+  SalaryPayoutMonth,
   SalaryWageItem,
   SalaryWageSaveItem,
   WageField,
@@ -47,6 +48,22 @@ export function saveSalaryWages(
   return apiFetch<{ field: WageField; updated: number }>('/api/admin/salary/wages', {
     method: 'POST',
     body: { field, items },
+  });
+}
+
+/** 发放月份列表：最近 12 个月 + 历史上标记过的月份。 */
+export function fetchSalaryPayouts(): Promise<{ list: SalaryPayoutMonth[] }> {
+  return apiFetch<{ list: SalaryPayoutMonth[] }>('/api/admin/salary/payout');
+}
+
+/** 标记 / 撤销某些月份的发放状态。 */
+export function setSalaryPayout(
+  months: string[],
+  paid: boolean,
+): Promise<{ months: string[]; paid: boolean }> {
+  return apiFetch<{ months: string[]; paid: boolean }>('/api/admin/salary/payout', {
+    method: 'POST',
+    body: { months, paid },
   });
 }
 

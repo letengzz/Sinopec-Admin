@@ -24,6 +24,7 @@ import {
   ElOption,
   ElPagination,
   ElSelect,
+  ElSwitch,
   ElTable,
   ElTableColumn,
   ElTag,
@@ -38,16 +39,24 @@ import { useMobileLayout } from '../../../composables/useMobileLayout';
 import {
   deleteSalaryTemplate,
   exportSalaries,
+  fetchSalaryPayouts,
   fetchSalaryProjects,
   fetchSalaryTemplates,
   fetchSalaryWages,
   fetchSalaries,
   saveSalaryWages,
+  setSalaryPayout,
   uploadSalaryTemplate,
   type SalaryTemplateItem,
 } from '../../../services/salary';
 import type { DepartmentItem } from '../../../types/permission';
-import type { SalaryItem, SalaryState, SalaryWageItem, WageField } from '../../../types/salary';
+import type {
+  SalaryItem,
+  SalaryPayoutMonth,
+  SalaryState,
+  SalaryWageItem,
+  WageField,
+} from '../../../types/salary';
 import { saveBase64File } from '../../../utils/download';
 import {
   ATTENDANCE_SETTINGS_KEY,
@@ -350,6 +359,77 @@ async function saveWages(): Promise<void> {
   }
 }
 
+// --- 发放标记 ----------------------------------------------------------------
+
+const payoutVisible = ref(false);
+const payoutLoading = ref(false);
+/** 正在切换的月份：只锁那一行的开关，别的月份照常能点。 */
+const payoutPending = ref('');
+
+const payoutRows = ref<SalaryPayoutMonth[]>([]);
+
+function formatPayoutMonth(month: string): string {
+  const [year = '', monthPart = ''] = month.split('-');
+  const date = new Date(Number(year), Number(monthPart) - 1, 1);
+  return new Intl.DateTimeFormat(locale.value === 'en' ? 'en-US' : 'zh-CN', {
+    year: 'numeric',
+    month: 'long',
+  }).format(date);
+}
+
+function formatPayoutTime(seconds: number): string {
+  if (!seconds) return '';
+  return new Intl.DateTimeFormat(locale.value === 'en' ? 'en-US' : 'zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(seconds * 1000));
+}
+
+async function loadPayouts(): Promise<void> {
+  payoutLoading.value = true;
+  try {
+    const result = await fetchSalaryPayouts();
+    payoutRows.value = result.list;
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    payoutLoading.value = false;
+  }
+}
+
+function openPayout(): void {
+  payoutVisible.value = true;
+  void loadPayouts();
+}
+
+/**
+ * 切换某个月的发放状态。
+ *
+ * 立即保存而不是「先改草稿再点保存」：这件事只有「发 / 没发」两种结果，
+ * 多一步保存只会让人忘了点，列表上的状态就和实际不一致了。
+ */
+async function togglePayout(row: SalaryPayoutMonth, paid: boolean): Promise<void> {
+  if (payoutPending.value) return;
+  payoutPending.value = row.month;
+  try {
+    await setSalaryPayout([row.month], paid);
+    row.paid = paid;
+    row.paidTime = paid ? Math.floor(Date.now() / 1000) : 0;
+    ElMessage.success(
+      paid
+        ? t('layout.salary.payout.marked', { month: formatPayoutMonth(row.month) })
+        : t('layout.salary.payout.unmarked', { month: formatPayoutMonth(row.month) }),
+    );
+    // 当前列表可能正停在这个月：状态列要立刻跟着变。
+    if (row.month === monthKey.value) void load();
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    payoutPending.value = '';
+  }
+}
+
 async function load(): Promise<void> {
   if (state.loading) return;
   state.loading = true;
@@ -484,6 +564,9 @@ onMounted(() => {
           <button type="button" class="nomi-btn" @click="openWageDialog('actual')">
             <NomiIcon name="wallet" :size="15" />{{ t('layout.salary.wage.actualTitle') }}
           </button>
+          <button type="button" class="nomi-btn" @click="openPayout">
+            <NomiIcon name="check" :size="15" />{{ t('layout.salary.payout.button') }}
+          </button>
           <button type="button" class="nomi-btn nomi-btn--primary" :disabled="exporting" @click="onExport">
             <NomiIcon name="external" :size="15" />{{ t('layout.salary.export') }}
           </button>
@@ -530,6 +613,14 @@ onMounted(() => {
           <ElTableColumn :label="t('layout.salary.table.finalSalary')" width="150" align="right">
             <template #default="{ row }">
               <span class="mono salary-strong">{{ salaryText(row.finalSalary) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('layout.salary.table.paid')" width="110">
+            <template #default="{ row }">
+              <!-- 已发放用绿色：一眼看完这个月还有谁没发；未发放用灰色，不抢注意力。 -->
+              <ElTag :type="row.paid ? 'success' : 'info'" effect="light" size="small">
+                {{ row.paid ? t('layout.salary.payout.paid') : t('layout.salary.payout.unpaid') }}
+              </ElTag>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('layout.salary.table.state')" width="110">
@@ -793,6 +884,53 @@ onMounted(() => {
         <ElButton type="primary" :loading="wageSaving" @click="saveWages">
           {{ t('auth.common.save') }}
         </ElButton>
+      </template>
+    </ElDialog>
+
+    <!--
+      发放标记：一个月一行。切换开关立即保存 —— 这只有「发 / 没发」两种结果，
+      再多一步「保存」只会让人忘了点，列表状态和实际就对不上了。
+    -->
+    <ElDialog
+      v-model="payoutVisible"
+      class="nomi-salary-payout"
+      :title="t('layout.salary.payout.title')"
+      :width="isMobile ? '94%' : '520px'"
+      append-to-body
+      align-center
+      destroy-on-close
+    >
+      <p class="settings-hint payout-hint">{{ t('layout.salary.payout.hint') }}</p>
+
+      <div v-loading="payoutLoading" class="payout-list">
+        <div v-for="item in payoutRows" :key="item.month" class="payout-row">
+          <div class="payout-month">
+            <strong>{{ formatPayoutMonth(item.month) }}</strong>
+            <em v-if="item.paid && item.paidTime" class="payout-meta">
+              {{
+                t('layout.salary.payout.markedBy', {
+                  operator: item.operatorName || '—',
+                  time: formatPayoutTime(item.paidTime),
+                })
+              }}
+            </em>
+          </div>
+          <ElTag :type="item.paid ? 'success' : 'info'" effect="light" size="small">
+            {{ item.paid ? t('layout.salary.payout.paid') : t('layout.salary.payout.unpaid') }}
+          </ElTag>
+          <ElSwitch
+            :model-value="item.paid"
+            :loading="payoutPending === item.month"
+            @update:model-value="(value) => togglePayout(item, Boolean(value))"
+          />
+        </div>
+        <p v-if="!payoutLoading && payoutRows.length === 0" class="settings-hint">
+          {{ t('layout.salary.payout.empty') }}
+        </p>
+      </div>
+
+      <template #footer>
+        <ElButton @click="payoutVisible = false">{{ t('auth.common.close') }}</ElButton>
       </template>
     </ElDialog>
   </div>
@@ -1116,6 +1254,47 @@ onMounted(() => {
   color: var(--fg-muted);
   font-size: 11px;
   line-height: 1.3;
+}
+
+/* --- 发放标记弹窗 ----------------------------------------------------------- */
+.payout-hint {
+  margin: 0 0 10px;
+}
+
+.payout-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 420px;
+  overflow: auto;
+}
+
+.payout-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--nomi-border);
+  border-radius: 8px;
+}
+
+.payout-month {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.payout-month strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.payout-meta {
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  font-style: normal;
 }
 
 @media (max-width: 640px) {

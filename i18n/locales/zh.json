@@ -678,11 +678,23 @@
         "monthHours": "考勤工时",
         "finalSalary": "最终工资",
         "state": "定薪状态",
+        "paid": "是否发薪",
         "accountStatus": "账号状态"
       },
       "accountStatus": {
         "enable": "启用",
         "disable": "停用"
+      },
+      "payout": {
+        "button": "是否发放",
+        "title": "工资发放",
+        "hint": "标记哪个月份的工资已经发放。列表与导出表里的「是否发薪」都按这里显示。",
+        "paid": "已发放",
+        "unpaid": "未发放",
+        "marked": "已标记 {month} 为已发放",
+        "unmarked": "已标记 {month} 为未发放",
+        "markedBy": "{operator} 于 {time} 标记",
+        "empty": "暂无可标记的月份"
       },
       "wage": {
         "attendanceTitle": "考勤工资设置",

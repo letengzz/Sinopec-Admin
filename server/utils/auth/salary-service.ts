@@ -20,6 +20,7 @@ import { ApiError } from '../http';
 import { judgeAttendanceDay, resolveDayHours } from '../../../app/utils/attendance';
 import type { AttendanceRuleSettings } from '../../../app/utils/attendance';
 import { parseAttendanceSettings, standardDayHoursOf } from './attendance-rule-settings';
+import { isMonthPaid } from './salary-payout';
 import type { AdminContext } from './rbac';
 import {
   MAX_EXPORT_ROWS,
@@ -99,6 +100,8 @@ export interface SalaryRow {
   monthHours: number;
   /** 当月最终工资（元）；考勤工资没填 = null */
   finalSalary: number | null;
+  /** 当月工资是否已发放：按 `salary_payout` 里这个月有没有记录判断 */
+  paid: boolean;
   /** enable / disable */
   status: string;
 }
@@ -256,9 +259,10 @@ async function querySalaryRows(
   const departmentNames = new Map(departments.map((dept) => [dept.id, dept.name]));
   const ids = rawRows.map((row) => Number(row.id));
   const standardDayHours = standardDayHoursOf(query.settings);
-  const [projectMap, hoursMap] = await Promise.all([
+  const [projectMap, hoursMap, paid] = await Promise.all([
     loadUserDepartments(ids),
     loadMonthHours(ids, { month: query.month, settings: query.settings }),
+    isMonthPaid(query.month),
   ]);
 
   return {
@@ -279,6 +283,7 @@ async function querySalaryRows(
         actualSalary: toSalaryAmount(row.actual_salary),
         monthHours,
         finalSalary: computeFinalSalary(monthHours, attendanceSalary, standardDayHours),
+        paid,
         status: row.status,
       };
     }),
@@ -461,7 +466,18 @@ export function buildSalaryExportFile(
   rows: readonly SalaryRow[],
   meta?: SalaryExportMeta,
 ): Buffer {
-  const header = ['月份', '姓名', '项目', '职位', '考勤工资', '考勤工时', '最终工资', '定薪状态', '账号状态'];
+  const header = [
+    '月份',
+    '姓名',
+    '项目',
+    '职位',
+    '考勤工资',
+    '考勤工时',
+    '最终工资',
+    '是否发薪',
+    '定薪状态',
+    '账号状态',
+  ];
   const body = rows.map((row) => [
     meta?.month ?? '',
     row.nickname,
@@ -470,6 +486,7 @@ export function buildSalaryExportFile(
     row.attendanceSalary ?? '',
     row.monthHours,
     row.finalSalary ?? '',
+    row.paid ? '已发放' : '未发放',
     row.attendanceSalary === null && row.actualSalary === null ? '未定薪' : '已定薪',
     row.status === 'disable' ? '停用' : '启用',
   ]);
@@ -489,6 +506,7 @@ export function buildSalaryExportFile(
     { wch: 12 },
     { wch: 12 },
     { wch: 12 },
+    { wch: 10 },
     { wch: 10 },
     { wch: 10 },
   ];

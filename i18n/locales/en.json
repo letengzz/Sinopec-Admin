@@ -678,11 +678,23 @@
         "monthHours": "Attendance hours",
         "finalSalary": "Final salary",
         "state": "Pay status",
+        "paid": "Paid",
         "accountStatus": "Account status"
       },
       "accountStatus": {
         "enable": "Active",
         "disable": "Disabled"
+      },
+      "payout": {
+        "button": "Payout status",
+        "title": "Payroll payout",
+        "hint": "Mark which months have been paid. The “Paid” column in the list and exports follows these marks.",
+        "paid": "Paid",
+        "unpaid": "Unpaid",
+        "marked": "{month} marked as paid",
+        "unmarked": "{month} marked as unpaid",
+        "markedBy": "Marked by {operator} on {time}",
+        "empty": "No months to mark"
       },
       "wage": {
         "attendanceTitle": "Attendance wage settings",

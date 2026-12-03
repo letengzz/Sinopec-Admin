@@ -60,6 +60,17 @@ describe('renderSalaryWorkbook', () => {
     expect(rows[3]).toEqual(['普工', '李四', '', '0', '']);
   });
 
+  it('「是否发薪」按标记写已发放 / 未发放', async () => {
+    const template = await buildTemplate(['姓名', '是否发薪', '最终工资'], 2);
+    const buffer = await renderSalaryWorkbook(template, [
+      person({ paid: true }),
+      person({ name: '李四', paid: false, finalSalary: null }),
+    ]);
+    const rows = await readBack(buffer);
+    expect(rows[2]).toEqual(['张三', '已发放', '6600']);
+    expect(rows[3]).toEqual(['李四', '未发放', '']);
+  });
+
   it('表头带空格或换行也能认出来', async () => {
     const template = await buildTemplate(['姓 名', '考 勤 工 时', '实发工资'], 1);
     const buffer = await renderSalaryWorkbook(template, [person()]);

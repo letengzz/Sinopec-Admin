@@ -739,6 +739,7 @@ const routes: Route[] = [
           // 工时给 0、最终工资留空，页面上显示「—」而不是编一个数字。
           monthHours: 0,
           finalSalary: null,
+          paid: false,
           status: user.status,
         })),
         total: users.length,
@@ -781,6 +782,25 @@ const routes: Route[] = [
   {
     method: 'POST',
     path: '/api/admin/salary/wages',
+    handler: () => fail(demoReadonlyMessage()),
+  },
+  {
+    // 发放月份：演示站不记状态，给最近 12 个月的未发放列表，弹窗能正常打开。
+    method: 'GET',
+    path: '/api/admin/salary/payout',
+    handler: () => {
+      const base = new Date();
+      const list = Array.from({ length: 12 }, (_, index) => {
+        const date = new Date(base.getFullYear(), base.getMonth() - index, 1);
+        const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+        return { month, paid: false, paidTime: 0, operatorName: '' };
+      });
+      return ok({ list });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/salary/payout',
     handler: () => fail(demoReadonlyMessage()),
   },
   {

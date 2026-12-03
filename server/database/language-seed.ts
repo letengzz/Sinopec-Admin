@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1297 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1307 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -847,6 +847,15 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.exportTruncated', module: 'layout', zh: '数据超过导出上限，只导出了前 {total} 条', en: 'Too many rows — only the first {total} were exported' },
   { key: 'layout.salary.exported', module: 'layout', zh: '已导出 {total} 条工资记录', en: 'Exported {total} payroll records' },
   { key: 'layout.salary.monthPlaceholder', module: 'layout', zh: '工资月份', en: 'Payroll month' },
+  { key: 'layout.salary.payout.button', module: 'layout', zh: '是否发放', en: 'Payout status' },
+  { key: 'layout.salary.payout.empty', module: 'layout', zh: '暂无可标记的月份', en: 'No months to mark' },
+  { key: 'layout.salary.payout.hint', module: 'layout', zh: '标记哪个月份的工资已经发放。列表与导出表里的「是否发薪」都按这里显示。', en: 'Mark which months have been paid. The “Paid” column in the list and exports follows these marks.' },
+  { key: 'layout.salary.payout.marked', module: 'layout', zh: '已标记 {month} 为已发放', en: '{month} marked as paid' },
+  { key: 'layout.salary.payout.markedBy', module: 'layout', zh: '{operator} 于 {time} 标记', en: 'Marked by {operator} on {time}' },
+  { key: 'layout.salary.payout.paid', module: 'layout', zh: '已发放', en: 'Paid' },
+  { key: 'layout.salary.payout.title', module: 'layout', zh: '工资发放', en: 'Payroll payout' },
+  { key: 'layout.salary.payout.unmarked', module: 'layout', zh: '已标记 {month} 为未发放', en: '{month} marked as unpaid' },
+  { key: 'layout.salary.payout.unpaid', module: 'layout', zh: '未发放', en: 'Unpaid' },
   { key: 'layout.salary.projectAll', module: 'layout', zh: '全部项目', en: 'All projects' },
   { key: 'layout.salary.query', module: 'layout', zh: '查询', en: 'Search' },
   { key: 'layout.salary.reset', module: 'layout', zh: '重置', en: 'Reset' },
@@ -890,6 +899,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.table.finalSalary', module: 'layout', zh: '最终工资', en: 'Final salary' },
   { key: 'layout.salary.table.monthHours', module: 'layout', zh: '考勤工时', en: 'Attendance hours' },
   { key: 'layout.salary.table.name', module: 'layout', zh: '姓名', en: 'Name' },
+  { key: 'layout.salary.table.paid', module: 'layout', zh: '是否发薪', en: 'Paid' },
   { key: 'layout.salary.table.project', module: 'layout', zh: '项目', en: 'Project' },
   { key: 'layout.salary.table.seq', module: 'layout', zh: '序号', en: 'No.' },
   { key: 'layout.salary.table.state', module: 'layout', zh: '定薪状态', en: 'Pay status' },

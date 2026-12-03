@@ -29,6 +29,7 @@ function row(overrides: Partial<SalaryRow> = {}): SalaryRow {
     actualSalary: 290,
     monthHours: 176,
     finalSalary: 6600,
+    paid: false,
     status: 'enable',
     ...overrides,
   };
@@ -117,6 +118,7 @@ describe('buildSalaryExportFile', () => {
       '考勤工资',
       '考勤工时',
       '最终工资',
+      '是否发薪',
       '定薪状态',
       '账号状态',
     ]);
@@ -130,7 +132,23 @@ describe('buildSalaryExportFile', () => {
     const rows = readSheet(
       buildSalaryExportFile([row()], { operator: 'a', exportedAt: 'now', traceId: 't', month: '2026-11' }),
     );
-    expect(rows[1]).toEqual(['2026-11', '张三', '技术中心', '工程师', 300, 176, 6600, '已定薪', '启用']);
+    expect(rows[1]).toEqual([
+      '2026-11',
+      '张三',
+      '技术中心',
+      '工程师',
+      300,
+      176,
+      6600,
+      '未发放',
+      '已定薪',
+      '启用',
+    ]);
+  });
+
+  it('已发放写在表里：财务拿到表能直接看出这个月发没发', () => {
+    const rows = readSheet(buildSalaryExportFile([row({ paid: true })]));
+    expect(rows[1]?.[7]).toBe('已发放');
   });
 
   it('未定薪留空而不是 0：0 元和「还没谈」是两件事', () => {
@@ -139,17 +157,17 @@ describe('buildSalaryExportFile', () => {
     );
     expect(rows[1]?.[4]).toBe('');
     expect(rows[1]?.[6]).toBe('');
-    expect(rows[1]?.[7]).toBe('未定薪');
+    expect(rows[1]?.[8]).toBe('未定薪');
   });
 
   it('只填了其中一个也算已定薪', () => {
     const rows = readSheet(buildSalaryExportFile([row({ actualSalary: null })]));
-    expect(rows[1]?.[7]).toBe('已定薪');
+    expect(rows[1]?.[8]).toBe('已定薪');
   });
 
   it('停用账号在表里写明「停用」，不要只剩一个 status 码', () => {
     const rows = readSheet(buildSalaryExportFile([row({ status: 'disable' })]));
-    expect(rows[1]?.[8]).toBe('停用');
+    expect(rows[1]?.[9]).toBe('停用');
   });
 
   it('带 meta 时追加一行来源说明，追踪号可回溯到是谁导的', () => {
