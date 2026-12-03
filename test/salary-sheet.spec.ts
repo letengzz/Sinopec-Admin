@@ -1,0 +1,84 @@
+/**
+ * 工资模板填充的单测：
+ *
+ *   · 按表头找列（不依赖列顺序），列名带空格/换行也能认出来；
+ *   · 姓名列遇到「合计」行就停，宁可报错也不把工资盖到合计上；
+ *   · 未定薪留空（不是 0）—— 导出的表交上去就会被当成「这个月工资 0 元」。
+ */
+import { describe, expect, it } from 'vitest';
+import ExcelJS from 'exceljs';
+import { renderSalaryWorkbook, type SalarySheetRow } from '../server/utils/salary-sheet';
+
+async function buildTemplate(header: string[], capacity: number): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('工资表');
+  sheet.addRow(['某项目 2026 年 11 月工资表']);
+  sheet.addRow(header);
+  for (let index = 0; index < capacity; index += 1) sheet.addRow([]);
+  sheet.addRow(['合计']);
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+async function readBack(buffer: Buffer): Promise<string[][]> {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buffer as Parameters<ExcelJS.Xlsx['load']>[0]);
+  const sheet = workbook.worksheets[0]!;
+  const rows: string[][] = [];
+  sheet.eachRow((row) => {
+    const cells: string[] = [];
+    row.eachCell({ includeEmpty: true }, (cell) => {
+      cells.push(cell.value === null || cell.value === undefined ? '' : String(cell.value));
+    });
+    rows.push(cells);
+  });
+  return rows;
+}
+
+function person(overrides: Partial<SalarySheetRow> = {}): SalarySheetRow {
+  return {
+    name: '张三',
+    project: '石家庄炼化',
+    position: '普工',
+    attendanceSalary: 300,
+    monthHours: 176,
+    finalSalary: 6600,
+    ...overrides,
+  };
+}
+
+describe('renderSalaryWorkbook', () => {
+  it('按表头填数：列顺序打乱也能对上，未定薪的金额留空', async () => {
+    const template = await buildTemplate(['职位', '姓名', '最终工资', '考勤工时', '考勤工资'], 2);
+    const buffer = await renderSalaryWorkbook(template, [
+      person(),
+      person({ name: '李四', attendanceSalary: null, finalSalary: null, monthHours: 0 }),
+    ]);
+    const rows = await readBack(buffer);
+
+    expect(rows[2]).toEqual(['普工', '张三', '6600', '176', '300']);
+    // 空值写进去是空字符串，不是 0
+    expect(rows[3]).toEqual(['普工', '李四', '', '0', '']);
+  });
+
+  it('表头带空格或换行也能认出来', async () => {
+    const template = await buildTemplate(['姓 名', '考 勤 工 时', '实发工资'], 1);
+    const buffer = await renderSalaryWorkbook(template, [person()]);
+    const rows = await readBack(buffer);
+    expect(rows[2]).toEqual(['张三', '176', '6600']);
+  });
+
+  it('模板只留了一行却要填两个人：报错而不是盖到「合计」上', async () => {
+    const template = await buildTemplate(['姓名', '最终工资'], 1);
+    await expect(
+      renderSalaryWorkbook(template, [person(), person({ name: '李四' })]),
+    ).rejects.toThrow(/模板只留了 1 行/);
+  });
+
+  it('没有可识别的表头时直接报错，提示该写哪些列名', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Sheet1');
+    sheet.addRow(['甲', '乙']);
+    const template = Buffer.from(await workbook.xlsx.writeBuffer());
+    await expect(renderSalaryWorkbook(template, [person()])).rejects.toThrow(/表头行/);
+  });
+});

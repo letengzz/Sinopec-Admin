@@ -354,6 +354,31 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     PRIMARY KEY (\`id\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='考勤导出模板'`,
 
+  // 导出工资表用的模板：单位有自己的工资表版式（合并单元格、签字栏、合计行），
+  // 和考勤模板一样存原件，导出时按表头填数，不重新画表。
+  `CREATE TABLE IF NOT EXISTS \`salary_export_template\` (
+    \`id\` int unsigned NOT NULL AUTO_INCREMENT,
+    \`name\` varchar(100) NOT NULL DEFAULT '' COMMENT '模板名称（默认取文件名）',
+    \`file_name\` varchar(200) NOT NULL DEFAULT '' COMMENT '上传时的原始文件名',
+    \`content\` longblob NOT NULL COMMENT 'xlsx 原件',
+    \`size\` int unsigned NOT NULL DEFAULT 0 COMMENT '文件字节数',
+    \`creator_id\` int unsigned NOT NULL DEFAULT 0,
+    \`creator_name\` varchar(50) NOT NULL DEFAULT '',
+    \`create_time\` bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (\`id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='工资导出模板'`,
+
+  // 工资发放记录：一个月一行，标记这个月的工资是否已经发出去。
+  // 只记「已发放」——没有这一行就是未发放，不存 0/1 两套状态。
+  `CREATE TABLE IF NOT EXISTS \`salary_payout\` (
+    \`month\` char(7) NOT NULL COMMENT '工资月份 YYYY-MM',
+    \`paid_time\` bigint NOT NULL DEFAULT 0 COMMENT '标记发放的时间（秒）',
+    \`operator_id\` int unsigned NOT NULL DEFAULT 0,
+    \`operator_name\` varchar(50) NOT NULL DEFAULT '',
+    \`update_time\` bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (\`month\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='工资发放记录'`,
+
   // 一次性迁移的记账本。CREATE TABLE IF NOT EXISTS 只能表达「表不存在则建」，
   // 表达不了「给已有表加字段」「把菜单节点换个父级」。这类改动用具名迁移 + 这张
   // 表记录是否已执行，保证重启不会重复跑（详见 ./migrations.ts）。

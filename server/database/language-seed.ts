@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1249 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1276 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -851,7 +851,34 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.query', module: 'layout', zh: '查询', en: 'Search' },
   { key: 'layout.salary.reset', module: 'layout', zh: '重置', en: 'Reset' },
   { key: 'layout.salary.searchPlaceholder', module: 'layout', zh: '搜索姓名 / 账号', en: 'Search name or account' },
-  { key: 'layout.salary.settings', module: 'layout', zh: '设置', en: 'Settings' },
+  { key: 'layout.salary.settings.deleteTitle', module: 'layout', zh: '删除模板「{name}」？', en: 'Delete template "{name}"?' },
+  { key: 'layout.salary.settings.deleted', module: 'layout', zh: '模板已删除', en: 'Template deleted' },
+  { key: 'layout.salary.settings.early', module: 'layout', zh: '允许早退（分钟）', en: 'Early tolerance (min)' },
+  { key: 'layout.salary.settings.formats', module: 'layout', zh: '仅支持 .xlsx，单个文件不超过 5MB', en: '.xlsx only, up to 5MB each' },
+  { key: 'layout.salary.settings.late', module: 'layout', zh: '允许迟到（分钟）', en: 'Late tolerance (min)' },
+  { key: 'layout.salary.settings.lateStay', module: 'layout', zh: '加班晚走也算一天', en: 'Staying late counts as a full day' },
+  { key: 'layout.salary.settings.lateStayHint', module: 'layout', zh: '最后一次打卡比「下午下班」晚 30 分钟以上时，即使中间缺一段卡，也按一天计算，工时按整天补足，晚出部分照常计入加班。', en: 'If the last punch is 30 minutes or more after the standard clock-out, the day counts as full even with a missing middle punch; the late part is still overtime.' },
+  { key: 'layout.salary.settings.middleOnly', module: 'layout', zh: '只有「上午下班 + 下午上班」也算打卡', en: 'Only the two middle punches still count' },
+  { key: 'layout.salary.settings.middleOnlyHint', module: 'layout', zh: '勾选后按半天计算；不勾选视为无效打卡（缺卡）。', en: 'Counts as a half day; uncheck to treat it as a missing punch.' },
+  { key: 'layout.salary.settings.minute', module: 'layout', zh: '分钟', en: 'min' },
+  { key: 'layout.salary.settings.missingMiddle', module: 'layout', zh: '缺「上午下班」或「下午上班」也算一天', en: 'Missing a middle punch still counts as a full day' },
+  { key: 'layout.salary.settings.missingMiddleHint', module: 'layout', zh: '只要求上午上班、下午下班都有打卡：缺上午下班、缺下午上班、两段都缺都按一天计算，工时按整天补足。不勾选时按半天计算。', en: 'As long as the first clock-in and last clock-out exist, a missing middle punch counts as a full day with full hours. Unchecked counts as a half day.' },
+  { key: 'layout.salary.settings.overtimeHint', module: 'layout', zh: '下班之后的时长按半小时记账：零头在「允许迟到」内抹掉，距下一个半点在「允许早退」内补满，只统计当天最后一次打卡。', en: 'Time after clock-out is counted in 30-minute steps: the remainder is dropped within the late tolerance and rounded up within the early tolerance; only the last punch of the day counts.' },
+  { key: 'layout.salary.settings.reset', module: 'layout', zh: '恢复默认', en: 'Restore defaults' },
+  { key: 'layout.salary.settings.rulesTitle', module: 'layout', zh: '判定规则', en: 'Rules' },
+  { key: 'layout.salary.settings.saved', module: 'layout', zh: '工资设置已保存', en: 'Payroll settings saved' },
+  { key: 'layout.salary.settings.single', module: 'layout', zh: '只有一次打卡也算有效打卡', en: 'A single punch still counts' },
+  { key: 'layout.salary.settings.singleHint', module: 'layout', zh: '勾选后按半天计算；不勾选视为无效打卡（缺卡）。', en: 'Counts as a half day; uncheck to treat it as a missing punch.' },
+  { key: 'layout.salary.settings.templateEmpty', module: 'layout', zh: '还没有上传模板，导出时使用系统默认格式', en: 'No template uploaded yet; exports use the built-in format' },
+  { key: 'layout.salary.settings.templateHint', module: 'layout', zh: '上传工资表模板后，导出会按模板表头（姓名 / 项目 / 职位 / 考勤工资 / 考勤工时 / 最终工资）填数，保留单位原有版式；不选模板时使用系统默认格式。', en: 'After uploading a payroll template, exports fill rows under the headers (name / project / position / daily wage / hours / final salary) and keep your own layout. Without a template the built-in format is used.' },
+  { key: 'layout.salary.settings.templateSystem', module: 'layout', zh: '系统默认格式', en: 'Built-in format' },
+  { key: 'layout.salary.settings.templateTitle', module: 'layout', zh: '导出模板', en: 'Export template' },
+  { key: 'layout.salary.settings.templateUse', module: 'layout', zh: '导出使用', en: 'Export with' },
+  { key: 'layout.salary.settings.time', module: 'layout', zh: '时间', en: 'Time' },
+  { key: 'layout.salary.settings.timeTitle', module: 'layout', zh: '上下班时间与容错', en: 'Work hours and tolerance' },
+  { key: 'layout.salary.settings.title', module: 'layout', zh: '工资设置', en: 'Payroll settings' },
+  { key: 'layout.salary.settings.upload', module: 'layout', zh: '上传模板', en: 'Upload template' },
+  { key: 'layout.salary.settings.uploaded', module: 'layout', zh: '模板已上传：{name}', en: 'Template uploaded: {name}' },
   { key: 'layout.salary.settingsTodo', module: 'layout', zh: '工资设置还没做，先按用户管理里维护的工资字段展示。', en: 'Payroll settings are not available yet. Values come from the salary fields in user management.' },
   { key: 'layout.salary.stateAll', module: 'layout', zh: '全部状态', en: 'All statuses' },
   { key: 'layout.salary.stateSet', module: 'layout', zh: '已定薪', en: 'Set' },

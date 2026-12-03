@@ -61,7 +61,7 @@ interface Ctx {
 type Handler = (ctx: Ctx) => ApiEnvelope<unknown>;
 
 interface Route {
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'DELETE';
   /** `:id` 占位，按顺序匹配到的值塞进 ctx.params */
   path: string;
   handler: Handler;
@@ -757,6 +757,22 @@ const routes: Route[] = [
     method: 'GET',
     path: '/api/admin/salary/projects',
     handler: () => ok({ list: demoState.departments, total: demoState.departments.length }),
+  },
+  {
+    // 导出模板：演示站不存文件，设置面板给一个空列表即可。
+    method: 'GET',
+    path: '/api/admin/salary/templates',
+    handler: () => ok({ list: [] }),
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/salary/templates',
+    handler: () => fail(demoReadonlyMessage()),
+  },
+  {
+    method: 'DELETE',
+    path: '/api/admin/salary/templates',
+    handler: () => fail(demoReadonlyMessage()),
   },
 
   // 考勤页的项目 / 人员下拉：同样绕开系统管理节点，用部门表与账号表拼出来。

@@ -683,6 +683,36 @@
       "accountStatus": {
         "enable": "Active",
         "disable": "Disabled"
+      },
+      "settings": {
+        "title": "Payroll settings",
+        "saved": "Payroll settings saved",
+        "reset": "Restore defaults",
+        "timeTitle": "Work hours and tolerance",
+        "time": "Time",
+        "late": "Late tolerance (min)",
+        "early": "Early tolerance (min)",
+        "minute": "min",
+        "overtimeHint": "Time after clock-out is counted in 30-minute steps: the remainder is dropped within the late tolerance and rounded up within the early tolerance; only the last punch of the day counts.",
+        "rulesTitle": "Rules",
+        "single": "A single punch still counts",
+        "singleHint": "Counts as a half day; uncheck to treat it as a missing punch.",
+        "missingMiddle": "Missing a middle punch still counts as a full day",
+        "missingMiddleHint": "As long as the first clock-in and last clock-out exist, a missing middle punch counts as a full day with full hours. Unchecked counts as a half day.",
+        "middleOnly": "Only the two middle punches still count",
+        "middleOnlyHint": "Counts as a half day; uncheck to treat it as a missing punch.",
+        "lateStay": "Staying late counts as a full day",
+        "lateStayHint": "If the last punch is 30 minutes or more after the standard clock-out, the day counts as full even with a missing middle punch; the late part is still overtime.",
+        "templateTitle": "Export template",
+        "templateHint": "After uploading a payroll template, exports fill rows under the headers (name / project / position / daily wage / hours / final salary) and keep your own layout. Without a template the built-in format is used.",
+        "templateUse": "Export with",
+        "templateSystem": "Built-in format",
+        "upload": "Upload template",
+        "formats": ".xlsx only, up to 5MB each",
+        "templateEmpty": "No template uploaded yet; exports use the built-in format",
+        "uploaded": "Template uploaded: {name}",
+        "deleted": "Template deleted",
+        "deleteTitle": "Delete template \"{name}\"?"
       }
     },
     "systemSettings": {

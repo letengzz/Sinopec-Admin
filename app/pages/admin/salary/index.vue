@@ -13,24 +13,42 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useStorage } from '@vueuse/core';
 import {
   ElButton,
+  ElCheckbox,
   ElDatePicker,
+  ElDrawer,
   ElInput,
+  ElInputNumber,
   ElMessage,
+  ElMessageBox,
   ElOption,
   ElPagination,
   ElSelect,
   ElTable,
   ElTableColumn,
   ElTag,
+  ElTimeSelect,
+  ElUpload,
+  type UploadFile,
 } from 'element-plus';
 import NomiIcon from '../../../components/layout/NomiIcon.vue';
+import NomiFieldTip from '../../../components/layout/NomiFieldTip.vue';
 import { useFillTable } from '../../../composables/useFillTable';
-import { exportSalaries, fetchSalaries, fetchSalaryProjects } from '../../../services/salary';
+import { useMobileLayout } from '../../../composables/useMobileLayout';
+import {
+  deleteSalaryTemplate,
+  exportSalaries,
+  fetchSalaryProjects,
+  fetchSalaryTemplates,
+  fetchSalaries,
+  uploadSalaryTemplate,
+  type SalaryTemplateItem,
+} from '../../../services/salary';
 import type { DepartmentItem } from '../../../types/permission';
 import type { SalaryItem, SalaryState } from '../../../types/salary';
 import { saveBase64File } from '../../../utils/download';
 import {
   ATTENDANCE_SETTINGS_KEY,
+  cloneSettings,
   createDefaultSettings,
   normalizeSettings,
   type AttendanceSettings,
@@ -41,6 +59,7 @@ defineOptions({ name: 'NomiAdminSalary' });
 
 const { t } = useI18n();
 const { wrapRef: tableWrap, tableHeight } = useFillTable();
+const { isMobile } = useMobileLayout();
 useHead({ title: computed(() => t('layout.menu.salary')) });
 
 /**
@@ -52,6 +71,112 @@ const storedSettings = useStorage<AttendanceSettings>(
   createDefaultSettings(),
 );
 const activeSettings = computed(() => normalizeSettings(storedSettings.value));
+
+// --- 设置（判定规则 + 导出模板）-----------------------------------------------
+
+const settingsVisible = ref(false);
+const draftSettings = ref<AttendanceSettings>(normalizeSettings(storedSettings.value));
+
+const templates = ref<SalaryTemplateItem[]>([]);
+const templateLoading = ref(false);
+const templateUploading = ref(false);
+/** 导出使用的模板 id：0 = 系统默认格式。存本地，换页面不用每次重选。 */
+const selectedTemplateId = useStorage<number>('nomi-salary-template', 0);
+const draftTemplateId = ref(0);
+
+async function loadTemplates(): Promise<void> {
+  templateLoading.value = true;
+  try {
+    const result = await fetchSalaryTemplates();
+    templates.value = result.list;
+    // 之前选的模板被删了：静默回落到默认格式，别让导出一直报「模板不存在」。
+    if (draftTemplateId.value !== 0 && !result.list.some((item) => item.id === draftTemplateId.value)) {
+      draftTemplateId.value = 0;
+    }
+    if (selectedTemplateId.value !== 0 && !result.list.some((item) => item.id === selectedTemplateId.value)) {
+      selectedTemplateId.value = 0;
+    }
+  } catch {
+    // 模板列表拉不到不该挡住设置面板：至少时间规则还能改。
+    templates.value = [];
+  } finally {
+    templateLoading.value = false;
+  }
+}
+
+function openSettings(): void {
+  draftSettings.value = normalizeSettings(storedSettings.value);
+  draftTemplateId.value = selectedTemplateId.value;
+  settingsVisible.value = true;
+  void loadTemplates();
+}
+
+function saveSettings(): void {
+  storedSettings.value = cloneSettings(draftSettings.value);
+  selectedTemplateId.value = draftTemplateId.value;
+  settingsVisible.value = false;
+  ElMessage.success(t('layout.salary.settings.saved'));
+  // 判定规则改了，工时和最终工资都得重算。
+  void load();
+}
+
+function resetSettings(): void {
+  draftSettings.value = createDefaultSettings();
+  draftTemplateId.value = 0;
+}
+
+function formatSize(size: number): string {
+  if (size <= 0) return '—';
+  return size >= 1024 * 1024
+    ? `${(size / 1024 / 1024).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(size / 1024))} KB`;
+}
+
+async function runTemplateUpload(file: File): Promise<void> {
+  if (!/\.xlsx$/i.test(file.name)) {
+    ElMessage.error(t('layout.salary.settings.formats'));
+    return;
+  }
+  templateUploading.value = true;
+  try {
+    const created = await uploadSalaryTemplate(file);
+    templates.value = [created, ...templates.value];
+    // 刚传的模板八成就是这次要用的：直接选中，省一次点击。
+    draftTemplateId.value = created.id;
+    ElMessage.success(t('layout.salary.settings.uploaded', { name: created.name }));
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    templateUploading.value = false;
+  }
+}
+
+function onTemplateChange(uploadFile: UploadFile): void {
+  const raw = uploadFile.raw;
+  if (!raw) return;
+  void runTemplateUpload(raw);
+}
+
+async function removeTemplate(item: SalaryTemplateItem): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      t('auth.common.confirmDelete'),
+      t('layout.salary.settings.deleteTitle', { name: item.name }),
+      { type: 'warning' },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await deleteSalaryTemplate(item.id);
+    templates.value = templates.value.filter((template) => template.id !== item.id);
+    if (draftTemplateId.value === item.id) draftTemplateId.value = 0;
+    if (selectedTemplateId.value === item.id) selectedTemplateId.value = 0;
+    ElMessage.success(t('layout.salary.settings.deleted'));
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  }
+}
 
 const state = reactive({
   list: [] as SalaryItem[],
@@ -158,6 +283,10 @@ async function onExport(): Promise<void> {
       state: state.salaryState,
       month: monthKey.value,
       settings: JSON.stringify(activeSettings.value),
+      // 0 / 已删除模板都按系统格式导出：宁可版式普通，也不要一份导不出来的表。
+      templateId: templates.value.some((item) => item.id === selectedTemplateId.value)
+        ? selectedTemplateId.value
+        : 0,
     });
     saveBase64File(file);
     // 条数上限是服务端的硬闸（见 salary-service 的 MAX_EXPORT_ROWS），
@@ -171,12 +300,9 @@ async function onExport(): Promise<void> {
   }
 }
 
-function openSettings(): void {
-  ElMessage.info(t('layout.salary.settingsTodo'));
-}
-
 onMounted(() => {
   void loadProjects();
+  void loadTemplates();
   void load();
 });
 </script>
@@ -303,6 +429,133 @@ onMounted(() => {
         />
       </div>
     </section>
+
+    <!--
+      工资设置：与考勤页的设置同一个路数（时间规则 / 判定规则 / 导出模板），
+      规则直接读写考勤页的那份本地偏好，保证两页工时一致。
+    -->
+    <ElDrawer
+      v-model="settingsVisible"
+      class="nomi-salary-settings"
+      :title="t('layout.salary.settings.title')"
+      :size="isMobile ? '94%' : '600px'"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="settings-section">
+        <h3 class="settings-title">{{ t('layout.salary.settings.timeTitle') }}</h3>
+        <div class="time-rule-head">
+          <span />
+          <span>{{ t('layout.salary.settings.time') }}</span>
+          <span>{{ t('layout.salary.settings.late') }}</span>
+          <span>{{ t('layout.salary.settings.early') }}</span>
+        </div>
+        <div v-for="rule in draftSettings.rules" :key="rule.key" class="time-rule-row">
+          <span class="time-rule-label">{{ t(`layout.attendance.settings.${rule.key}`) }}</span>
+          <ElTimeSelect
+            v-model="rule.time"
+            class="time-picker"
+            start="00:00"
+            step="00:15"
+            end="23:45"
+            placeholder="HH:mm"
+          />
+          <span class="time-number">
+            <ElInputNumber v-model="rule.late" :min="0" :max="240" controls-position="right" />
+            <span class="time-unit">{{ t('layout.salary.settings.minute') }}</span>
+          </span>
+          <span class="time-number">
+            <ElInputNumber v-model="rule.early" :min="0" :max="240" controls-position="right" />
+            <span class="time-unit">{{ t('layout.salary.settings.minute') }}</span>
+          </span>
+        </div>
+        <p class="settings-hint">{{ t('layout.salary.settings.overtimeHint') }}</p>
+      </div>
+
+      <div class="settings-section">
+        <h3 class="settings-title">{{ t('layout.salary.settings.rulesTitle') }}</h3>
+        <div class="rule-item">
+          <ElCheckbox v-model="draftSettings.singlePunchCounts">
+            {{ t('layout.salary.settings.single') }}
+            <span class="rule-tip" @click.stop.prevent>
+              <NomiFieldTip :content="t('layout.salary.settings.singleHint')" />
+            </span>
+          </ElCheckbox>
+        </div>
+        <div class="rule-item">
+          <ElCheckbox v-model="draftSettings.missingMiddleCounts">
+            {{ t('layout.salary.settings.missingMiddle') }}
+            <span class="rule-tip" @click.stop.prevent>
+              <NomiFieldTip :content="t('layout.salary.settings.missingMiddleHint')" />
+            </span>
+          </ElCheckbox>
+        </div>
+        <div class="rule-item">
+          <ElCheckbox v-model="draftSettings.middleOnlyCounts">
+            {{ t('layout.salary.settings.middleOnly') }}
+            <span class="rule-tip" @click.stop.prevent>
+              <NomiFieldTip :content="t('layout.salary.settings.middleOnlyHint')" />
+            </span>
+          </ElCheckbox>
+        </div>
+        <div class="rule-item">
+          <ElCheckbox v-model="draftSettings.lateStayCounts">
+            {{ t('layout.salary.settings.lateStay') }}
+            <span class="rule-tip" @click.stop.prevent>
+              <NomiFieldTip :content="t('layout.salary.settings.lateStayHint')" />
+            </span>
+          </ElCheckbox>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h3 class="settings-title">{{ t('layout.salary.settings.templateTitle') }}</h3>
+        <p class="settings-hint">{{ t('layout.salary.settings.templateHint') }}</p>
+        <div class="template-upload">
+          <ElUpload
+            action="#"
+            accept=".xlsx"
+            multiple
+            :auto-upload="false"
+            :show-file-list="false"
+            :disabled="templateUploading"
+            :on-change="onTemplateChange"
+          >
+            <ElButton :loading="templateUploading">{{ t('layout.salary.settings.upload') }}</ElButton>
+          </ElUpload>
+          <span class="settings-hint">{{ t('layout.salary.settings.formats') }}</span>
+        </div>
+
+        <div class="template-pick">
+          <span class="template-pick-label">{{ t('layout.salary.settings.templateUse') }}</span>
+          <ElSelect v-model="draftTemplateId" class="template-select">
+            <ElOption :label="t('layout.salary.settings.templateSystem')" :value="0" />
+            <ElOption v-for="item in templates" :key="item.id" :label="item.name" :value="item.id" />
+          </ElSelect>
+        </div>
+
+        <ul v-if="templates.length" class="template-list">
+          <li v-for="item in templates" :key="item.id" class="template-item">
+            <span class="template-name" :title="item.fileName">{{ item.name }}</span>
+            <em class="template-meta">
+              {{ formatSize(item.size) }} · {{ item.creatorName || '—' }}
+            </em>
+            <button type="button" class="nomi-btn template-remove" @click="removeTemplate(item)">
+              {{ t('auth.action.delete') }}
+            </button>
+          </li>
+        </ul>
+        <p v-else-if="!templateLoading" class="settings-hint">
+          {{ t('layout.salary.settings.templateEmpty') }}
+        </p>
+      </div>
+
+      <template #footer>
+        <ElButton @click="resetSettings">{{ t('layout.salary.settings.reset') }}</ElButton>
+        <ElButton @click="settingsVisible = false">{{ t('auth.common.cancel') }}</ElButton>
+        <ElButton type="primary" @click="saveSettings">{{ t('auth.common.save') }}</ElButton>
+      </template>
+    </ElDrawer>
   </div>
 </template>
 
@@ -373,6 +626,178 @@ onMounted(() => {
   .salary-actions .nomi-btn {
     flex: 1;
     justify-content: center;
+  }
+}
+
+/* --- 工资设置抽屉 -----------------------------------------------------------
+ * 与考勤设置同构：抽屉高度就是视口高度，内容自己滚，底部按钮钉在底边。
+ */
+.nomi-salary-settings :deep(.el-drawer__header) {
+  margin-bottom: 0;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--nomi-border);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.nomi-salary-settings :deep(.el-drawer__body) {
+  padding: 18px 20px;
+}
+
+.nomi-salary-settings :deep(.el-drawer__footer) {
+  padding: 12px 20px;
+  border-top: 1px solid var(--nomi-border);
+}
+
+.settings-section + .settings-section {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--nomi-border);
+}
+
+.settings-title {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-hint {
+  margin: 6px 0 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.time-rule-head,
+.time-rule-row {
+  display: grid;
+  grid-template-columns: 80px 116px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 10px;
+}
+
+.time-rule-head {
+  margin-bottom: 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.time-rule-row + .time-rule-row {
+  margin-top: 10px;
+}
+
+.time-rule-label {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.time-picker {
+  width: 100%;
+}
+
+.time-number {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.time-number :deep(.el-input-number) {
+  width: 100%;
+}
+
+.time-unit {
+  color: var(--fg-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.rule-item + .rule-item {
+  margin-top: 12px;
+}
+
+/* 勾选框后面的说明图标：点击断在图标上，避免顺手把勾选框点反。 */
+.rule-tip {
+  display: inline-flex;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+.template-upload {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.template-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.template-pick-label {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.template-select {
+  flex: 1;
+}
+
+.template-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.template-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--nomi-border);
+  border-radius: 8px;
+}
+
+.template-name {
+  flex: 1;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-meta {
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.template-remove {
+  flex: none;
+}
+
+@media (max-width: 640px) {
+  /* 窄屏放不下四列：表头收起，每行竖着排，标签在数字上面。 */
+  .time-rule-head {
+    display: none;
+  }
+
+  .time-rule-row {
+    grid-template-columns: 1fr;
+  }
+
+  .time-rule-label {
+    font-weight: 500;
   }
 }
 </style>
