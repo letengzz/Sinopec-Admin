@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1256 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1246 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -466,24 +466,17 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.attendance.batch.summary', module: 'layout', zh: '待保存 {count} 天', en: '{count} days to save' },
   { key: 'layout.attendance.batch.title', module: 'layout', zh: '批量修改考勤', en: 'Batch edit attendance' },
   { key: 'layout.attendance.batch.valueRequired', module: 'layout', zh: '请先填写工时或加班时长', en: 'Enter hours or overtime first' },
-  { key: 'layout.attendance.deduct.actualWage', module: 'layout', zh: '实际工资（日）', en: 'Actual wage (daily)' },
   { key: 'layout.attendance.deduct.amount', module: 'layout', zh: '扣除金额（元）', en: 'Deduction amount (CNY)' },
   { key: 'layout.attendance.deduct.amountHint', module: 'layout', zh: '金额按日工资折成工时，从最后一次考勤日往前扣；当天工时不够就扣到前一天。', en: 'The amount is converted to hours and deducted from the last attendance day backwards; if that day is not enough, it continues on the previous attendance day.' },
   { key: 'layout.attendance.deduct.amountHours', module: 'layout', zh: '应扣 {hours} 小时', en: '{hours} h to deduct' },
   { key: 'layout.attendance.deduct.amountPlaceholder', module: 'layout', zh: '要扣多少钱', en: 'Amount to deduct' },
-  { key: 'layout.attendance.deduct.attendanceDays', module: 'layout', zh: '{days} 天', en: '{days} days' },
-  { key: 'layout.attendance.deduct.attendanceHours', module: 'layout', zh: '考勤工时', en: 'Attendance hours' },
   { key: 'layout.attendance.deduct.button', module: 'layout', zh: '离职扣除', en: 'Resignation deduction' },
   { key: 'layout.attendance.deduct.dailyWage', module: 'layout', zh: '考勤工资（日）', en: 'Attendance wage (daily)' },
   { key: 'layout.attendance.deduct.deducted', module: 'layout', zh: '实际扣除', en: 'Actually deducted' },
-  { key: 'layout.attendance.deduct.deductedHours', module: 'layout', zh: '共 {total} 小时（扣金额 {amount} / 扣差价 {difference}）', en: '{total} h in total (amount {amount} / difference {difference})' },
-  { key: 'layout.attendance.deduct.differenceHours', module: 'layout', zh: '应扣 {hours} 小时（日差价 {diff} 元 × {days} 天 = {amount} 元）', en: '{hours} h to deduct (daily difference {diff} CNY × {days} days = {amount} CNY)' },
-  { key: 'layout.attendance.deduct.disabled', module: 'layout', zh: '先在设置里勾选「离职人员扣除金额」或「扣除差价」', en: 'Enable 「Deduct an amount…」 or 「Deduct the wage difference…」 in Settings first' },
-  { key: 'layout.attendance.deduct.empty', module: 'layout', zh: '当前勾选项算不出要扣的工时：检查扣除金额、日工资，或到设置里勾选扣除项目。', en: 'Nothing to deduct with the current options: check the amount, the daily wage, or enable a deduction in Settings.' },
+  { key: 'layout.attendance.deduct.deductedHours', module: 'layout', zh: '共 {total} 小时', en: '{total} h in total' },
+  { key: 'layout.attendance.deduct.disabled', module: 'layout', zh: '先在设置里勾选「离职人员扣除金额」', en: 'Enable 「Deduct an amount from resigned staff」 in Settings first' },
+  { key: 'layout.attendance.deduct.empty', module: 'layout', zh: '算不出要扣的工时：检查扣除金额和日工资，或到设置里勾选「离职人员扣除金额」。', en: 'Nothing to deduct: check the amount and the daily wage, or enable 「Deduct an amount from resigned staff」 in Settings.' },
   { key: 'layout.attendance.deduct.previewTitle', module: 'layout', zh: '扣除预览', en: 'Preview' },
-  { key: 'layout.attendance.deduct.resignDate', module: 'layout', zh: '离职日期', en: 'Resignation date' },
-  { key: 'layout.attendance.deduct.resignDatePlaceholder', module: 'layout', zh: '选择离职日期', en: 'Pick a resignation date' },
-  { key: 'layout.attendance.deduct.resignDateRequired', module: 'layout', zh: '请先选择离职日期', en: 'Pick the resignation date first' },
   { key: 'layout.attendance.deduct.saved', module: 'layout', zh: '离职扣除已保存', en: 'Resignation deduction saved' },
   { key: 'layout.attendance.deduct.startDate', module: 'layout', zh: '起扣日期', en: 'Starts from' },
   { key: 'layout.attendance.deduct.title', module: 'layout', zh: '离职扣除', en: 'Resignation deduction' },
@@ -558,9 +551,8 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.attendance.filters.missing', module: 'layout', zh: '缺卡', en: 'Missing' },
   { key: 'layout.attendance.filters.normal', module: 'layout', zh: '正常', en: 'Normal' },
   { key: 'layout.attendance.hours.deduct-amount', module: 'layout', zh: '扣金额', en: 'Amount deduction' },
-  { key: 'layout.attendance.hours.deduct-difference', module: 'layout', zh: '扣差价', en: 'Difference deduction' },
-  { key: 'layout.attendance.hours.deducted', module: 'layout', zh: '{kind} {hours} 小时', en: '{kind} {hours} h' },
-  { key: 'layout.attendance.hours.deductedSummary', module: 'layout', zh: '本月扣除 {total} 小时（扣金额 {amount} / 扣差价 {difference}）', en: 'Deducted {total} h this month (amount {amount} / difference {difference})' },
+  { key: 'layout.attendance.hours.deducted', module: 'layout', zh: '扣除 {hours} 小时', en: 'Deducted {hours} h' },
+  { key: 'layout.attendance.hours.deductedSummary', module: 'layout', zh: '本月扣除 {total} 小时', en: 'Deducted {total} h this month' },
   { key: 'layout.attendance.hours.overtime', module: 'layout', zh: '加班 {hours} 小时', en: 'Overtime {hours} h' },
   { key: 'layout.attendance.hours.short', module: 'layout', zh: 'h', en: 'h' },
   { key: 'layout.attendance.hours.summary', module: 'layout', zh: '本月工时 {total} 小时 · 日均 {average} 小时 · 加班 {overtime} 小时', en: 'Worked {total} h this month · {average} h per day · {overtime} h overtime' },
@@ -591,8 +583,6 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.attendance.rest', module: 'layout', zh: '休息', en: 'Rest' },
   { key: 'layout.attendance.rules.deductAmount', module: 'layout', zh: '离职人员扣除金额', en: 'Deduct an amount from resigned staff' },
   { key: 'layout.attendance.rules.deductAmountHint', module: 'layout', zh: '勾选后，在工具栏「离职扣除」里给离职的人填一笔金额：按「金额 ÷ 考勤工资 × 标准日工时」折成工时（不足 0.5 小时按 0.5 算），从最后一次考勤日往前扣，当天的加班也算可扣工时。', en: 'When checked, fill in an amount for a resigned person under 「Resignation deduction」: it is converted to hours by amount ÷ attendance daily wage × standard daily hours (rounded to 0.5 h), then deducted from the last attendance day backwards. Overtime on that day counts as deductible hours too.' },
-  { key: 'layout.attendance.rules.deductDifference', module: 'layout', zh: '离职人员扣除差价', en: 'Deduct the wage difference from resigned staff' },
-  { key: 'layout.attendance.rules.deductDifferenceHint', module: 'layout', zh: '勾选后自动算差价：日差价 = 考勤工资 − 实际工资，差价金额 = 日差价 × 考勤天数（考勤工时 ÷ 标准日工时），再按「金额 ÷ 考勤工资 × 标准日工时」折成工时扣除，口径与扣金额一致。实际工资不低于考勤工资时不扣。', en: 'When checked the difference is calculated automatically: daily difference = attendance wage − actual wage, total difference = daily difference × attendance days (attendance hours ÷ standard daily hours), then converted to hours by amount ÷ attendance wage × standard daily hours — same rule as the amount deduction. No deduction when the actual wage is not lower than the attendance wage.' },
   { key: 'layout.attendance.rules.lateStay', module: 'layout', zh: '加班晚走也算一天', en: 'Working late counts as a full day' },
   { key: 'layout.attendance.rules.lateStayHint', module: 'layout', zh: '最后一次打卡比「下午下班」晚 30 分钟以上时，即使中间缺一段卡（例如下午上班的卡打在傍晚、被归到下班那一段），也按一天计算，工时按整天补足，晚出部分照常计入加班。不勾选时按原有规则判断。', en: 'When the last punch is 30+ minutes past the afternoon end time, the day counts as full even if a middle punch is missing (e.g. an afternoon-in punch made in the evening gets grouped under the end time). Hours are topped up to a full day and the extra time is counted as overtime. Unchecked: previous rules apply.' },
   { key: 'layout.attendance.rules.middleOnly', module: 'layout', zh: '只有「上午下班 + 下午上班」也算打卡', en: 'Only morning-out + afternoon-in still counts' },

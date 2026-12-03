@@ -551,6 +551,81 @@ async function syncLanguageSeedEntries(pool: Pool): Promise<void> {
 }
 
 /**
+ * 离职扣除只保留「扣金额」：同步新词条、按旧值刷新带「扣差价」口径的文案，
+ * 并把扣差价与离职日期相关的词条从语言管理里清掉 —— 留着只会让人以为还能用。
+ */
+async function syncAttendanceAmountOnlyEntries(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  if (!(await tableExists(pool, 'language_entry'))) return;
+
+  await applyLanguageOverrides(pool, [
+    ['layout.attendance.hours.deducted', 'zh', '{kind} {hours} 小时', '扣除 {hours} 小时'],
+    ['layout.attendance.hours.deducted', 'en', '{kind} {hours} h', 'Deducted {hours} h'],
+    [
+      'layout.attendance.hours.deductedSummary',
+      'zh',
+      '本月扣除 {total} 小时（扣金额 {amount} / 扣差价 {difference}）',
+      '本月扣除 {total} 小时',
+    ],
+    [
+      'layout.attendance.hours.deductedSummary',
+      'en',
+      'Deducted {total} h this month (amount {amount} / difference {difference})',
+      'Deducted {total} h this month',
+    ],
+    [
+      'layout.attendance.deduct.deductedHours',
+      'zh',
+      '共 {total} 小时（扣金额 {amount} / 扣差价 {difference}）',
+      '共 {total} 小时',
+    ],
+    [
+      'layout.attendance.deduct.deductedHours',
+      'en',
+      '{total} h in total (amount {amount} / difference {difference})',
+      '{total} h in total',
+    ],
+    [
+      'layout.attendance.deduct.empty',
+      'zh',
+      '当前勾选项算不出要扣的工时：检查扣除金额、日工资，或到设置里勾选扣除项目。',
+      '算不出要扣的工时：检查扣除金额和日工资，或到设置里勾选「离职人员扣除金额」。',
+    ],
+    [
+      'layout.attendance.deduct.empty',
+      'en',
+      'Nothing to deduct with the current options: check the amount, the daily wage, or enable a deduction in Settings.',
+      'Nothing to deduct: check the amount and the daily wage, or enable 「Deduct an amount from resigned staff」 in Settings.',
+    ],
+    [
+      'layout.attendance.deduct.disabled',
+      'zh',
+      '先在设置里勾选「离职人员扣除金额」或「扣除差价」',
+      '先在设置里勾选「离职人员扣除金额」',
+    ],
+    [
+      'layout.attendance.deduct.disabled',
+      'en',
+      'Enable 「Deduct an amount…」 or 「Deduct the wage difference…」 in Settings first',
+      'Enable 「Deduct an amount from resigned staff」 in Settings first',
+    ],
+  ]);
+
+  await dropLanguageEntries(pool, [
+    'layout.attendance.hours.deduct-difference',
+    'layout.attendance.rules.deductDifference',
+    'layout.attendance.rules.deductDifferenceHint',
+    'layout.attendance.deduct.resignDate',
+    'layout.attendance.deduct.resignDatePlaceholder',
+    'layout.attendance.deduct.resignDateRequired',
+    'layout.attendance.deduct.actualWage',
+    'layout.attendance.deduct.attendanceHours',
+    'layout.attendance.deduct.attendanceDays',
+    'layout.attendance.deduct.differenceHours',
+  ]);
+}
+
+/**
  * 「项目管理」改名「部门管理」，并把顶级部门的规则从「永远启用、不能删」
  * 改成「和普通部门一样」。
  *
@@ -1751,6 +1826,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-03-sync-user-position-entries', run: syncLanguageSeedEntries },
   // 「项目管理」改名「部门管理」，同时开放顶级部门的启停用与删除：菜单、页面、空态与删除提示。
   { name: '2026-12-03-sync-department-rename-entries', run: syncDepartmentRenameEntries },
+  // 离职扣除只保留「扣金额」：删掉扣差价与离职日期的词条，改掉带两条线口径的文案。
+  { name: '2026-12-03-sync-attendance-amount-only-entries', run: syncAttendanceAmountOnlyEntries },
 ];
 
 /**

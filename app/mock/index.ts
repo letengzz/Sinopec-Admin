@@ -788,10 +788,8 @@ const routes: Route[] = [
       if (!user) return fail('账号不存在');
       return ok({
         userId,
-        resignDate: user.resignDate ?? '',
         amount: null,
         dailyWage: user.attendanceSalary,
-        actualWage: user.actualSalary,
         days: [],
       });
     },

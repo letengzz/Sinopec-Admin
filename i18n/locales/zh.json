@@ -438,9 +438,8 @@
         "summary": "本月工时 {total} 小时 · 日均 {average} 小时 · 加班 {overtime} 小时",
         "overtime": "加班 {hours} 小时",
         "deduct-amount": "扣金额",
-        "deduct-difference": "扣差价",
-        "deducted": "{kind} {hours} 小时",
-        "deductedSummary": "本月扣除 {total} 小时（扣金额 {amount} / 扣差价 {difference}）"
+        "deducted": "扣除 {hours} 小时",
+        "deductedSummary": "本月扣除 {total} 小时"
       },
       "detail": {
         "title": "考勤详情",
@@ -591,33 +590,24 @@
         "lateStay": "加班晚走也算一天",
         "lateStayHint": "最后一次打卡比「下午下班」晚 30 分钟以上时，即使中间缺一段卡（例如下午上班的卡打在傍晚、被归到下班那一段），也按一天计算，工时按整天补足，晚出部分照常计入加班。不勾选时按原有规则判断。",
         "deductAmount": "离职人员扣除金额",
-        "deductAmountHint": "勾选后，在工具栏「离职扣除」里给离职的人填一笔金额：按「金额 ÷ 考勤工资 × 标准日工时」折成工时（不足 0.5 小时按 0.5 算），从最后一次考勤日往前扣，当天的加班也算可扣工时。",
-        "deductDifference": "离职人员扣除差价",
-        "deductDifferenceHint": "勾选后自动算差价：日差价 = 考勤工资 − 实际工资，差价金额 = 日差价 × 考勤天数（考勤工时 ÷ 标准日工时），再按「金额 ÷ 考勤工资 × 标准日工时」折成工时扣除，口径与扣金额一致。实际工资不低于考勤工资时不扣。"
+        "deductAmountHint": "勾选后，在工具栏「离职扣除」里给离职的人填一笔金额：按「金额 ÷ 考勤工资 × 标准日工时」折成工时（不足 0.5 小时按 0.5 算），从最后一次考勤日往前扣，当天的加班也算可扣工时。"
       },
       "deduct": {
         "button": "离职扣除",
         "title": "离职扣除",
-        "resignDate": "离职日期",
-        "resignDatePlaceholder": "选择离职日期",
-        "resignDateRequired": "请先选择离职日期",
         "dailyWage": "考勤工资（日）",
-        "actualWage": "实际工资（日）",
-        "attendanceHours": "考勤工时",
-        "attendanceDays": "{days} 天",
         "wageMissing": "这个人的考勤工资还没填，先到「用户管理」补上日工资，否则算不出要扣多少工时。",
         "amount": "扣除金额（元）",
         "amountPlaceholder": "要扣多少钱",
         "amountHint": "金额按日工资折成工时，从最后一次考勤日往前扣；当天工时不够就扣到前一天。",
         "previewTitle": "扣除预览",
         "amountHours": "应扣 {hours} 小时",
-        "differenceHours": "应扣 {hours} 小时（日差价 {diff} 元 × {days} 天 = {amount} 元）",
         "startDate": "起扣日期",
         "deducted": "实际扣除",
-        "deductedHours": "共 {total} 小时（扣金额 {amount} / 扣差价 {difference}）",
-        "empty": "当前勾选项算不出要扣的工时：检查扣除金额、日工资，或到设置里勾选扣除项目。",
+        "deductedHours": "共 {total} 小时",
+        "empty": "算不出要扣的工时：检查扣除金额和日工资，或到设置里勾选「离职人员扣除金额」。",
         "unallocated": "考勤工时不够扣，还有 {hours} 小时没扣完",
-        "disabled": "先在设置里勾选「离职人员扣除金额」或「扣除差价」",
+        "disabled": "先在设置里勾选「离职人员扣除金额」",
         "saved": "离职扣除已保存"
       },
       "stats": {

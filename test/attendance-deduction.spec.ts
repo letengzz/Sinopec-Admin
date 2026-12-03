@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   deductionHoursOf,
-  differenceAmountOf,
-  differenceHoursOf,
   planAttendanceDeduction,
   roundDeductionHours,
   standardWorkMinutes,
@@ -75,126 +73,71 @@ describe('deductionHoursOf', () => {
     expect(deductionHoursOf(100, null, 480)).toBe(0);
     expect(deductionHoursOf(100, 0, 480)).toBe(0);
     expect(deductionHoursOf(0, 200, 480)).toBe(0);
-  });
-});
-
-describe('differenceAmountOf', () => {
-  it('差价金额 = (考勤工资 − 实际工资) × 考勤天数', () => {
-    // 日差价 40 元，考勤 160 小时 = 20 天 → 800 元
-    expect(differenceAmountOf(300, 260, 160, 480)).toBe(800);
-  });
-
-  it('半个月就按半个月算：4 小时 = 0.5 天', () => {
-    expect(differenceAmountOf(300, 260, 4, 480)).toBe(20);
-  });
-
-  it('实际工资不低于考勤工资时不产生差价', () => {
-    expect(differenceAmountOf(300, 300, 160, 480)).toBe(0);
-    expect(differenceAmountOf(300, 320, 160, 480)).toBe(0);
-  });
-
-  it('没考勤工时或没工资时不产生差价', () => {
-    expect(differenceAmountOf(300, 260, 0, 480)).toBe(0);
-    expect(differenceAmountOf(null, 260, 160, 480)).toBe(0);
-    expect(differenceAmountOf(300, null, 160, 480)).toBe(0);
-  });
-});
-
-describe('differenceHoursOf', () => {
-  it('差价金额再按「金额 ÷ 考勤工资 × 标准日工时」折成工时', () => {
-    // 差价 800 元 ÷ 300 日工资 × 8 小时 = 21.33 → 21.5
-    expect(differenceHoursOf(300, 260, 160, 480)).toBe(21.5);
-  });
-
-  it('考勤工时越多，扣的工时越多（差价按天累加）', () => {
-    const half = differenceHoursOf(300, 260, 80, 480);
-    const full = differenceHoursOf(300, 260, 160, 480);
-    expect(half).toBe(10.5);
-    expect(full).toBeGreaterThan(half);
-  });
-
-  it('没有日差价就不扣', () => {
-    expect(differenceHoursOf(300, 300, 160, 480)).toBe(0);
-    expect(differenceHoursOf(300, 320, 160, 480)).toBe(0);
-  });
-
-  it('任一工资未填、或没有考勤工时都不扣', () => {
-    expect(differenceHoursOf(null, 260, 160, 480)).toBe(0);
-    expect(differenceHoursOf(300, null, 160, 480)).toBe(0);
-    expect(differenceHoursOf(300, 260, 0, 480)).toBe(0);
+    expect(deductionHoursOf(null, 200, 480)).toBe(0);
   });
 });
 
 describe('planAttendanceDeduction', () => {
   it('最后一天干了 4 小时、要扣 5 小时：先扣光最后一天，再往前一天扣 1 小时', () => {
-    const plan = planAttendanceDeduction([{ kind: 'amount', hours: 5 }], [
+    const plan = planAttendanceDeduction(5, [
       { workDate: '2026-10-29', hours: 8 },
       { workDate: '2026-10-30', hours: 4 },
     ]);
 
     expect(plan.startDate).toBe('2026-10-30');
     expect(plan.entries).toEqual([
-      { workDate: '2026-10-30', kind: 'amount', hours: 4 },
-      { workDate: '2026-10-29', kind: 'amount', hours: 1 },
+      { workDate: '2026-10-30', hours: 4 },
+      { workDate: '2026-10-29', hours: 1 },
     ]);
     expect(plan.deductedHours).toBe(5);
     expect(plan.unallocatedHours).toBe(0);
   });
 
   it('离职当天的加班也参与扣工时', () => {
-    const plan = planAttendanceDeduction([{ kind: 'amount', hours: 5 }], [
+    const plan = planAttendanceDeduction(5, [
       { workDate: '2026-10-29', hours: 8 },
       { workDate: '2026-10-30', hours: 6 },
     ]);
 
-    expect(plan.entries).toEqual([{ workDate: '2026-10-30', kind: 'amount', hours: 5 }]);
+    expect(plan.entries).toEqual([{ workDate: '2026-10-30', hours: 5 }]);
   });
 
   it('跳过没有工时的日子（周末 / 请假），只在前一个有考勤的日子扣', () => {
-    const plan = planAttendanceDeduction([{ kind: 'amount', hours: 5 }], [
+    const plan = planAttendanceDeduction(5, [
       { workDate: '2026-10-23', hours: 8 },
       { workDate: '2026-10-26', hours: 4 },
       { workDate: '2026-10-27', hours: 0 },
     ]);
 
     expect(plan.entries).toEqual([
-      { workDate: '2026-10-26', kind: 'amount', hours: 4 },
-      { workDate: '2026-10-23', kind: 'amount', hours: 1 },
+      { workDate: '2026-10-26', hours: 4 },
+      { workDate: '2026-10-23', hours: 1 },
     ]);
   });
 
   it('考勤天数全扣光也扣不完时，余下的记成未扣', () => {
-    const plan = planAttendanceDeduction([{ kind: 'amount', hours: 10 }], [
+    const plan = planAttendanceDeduction(10, [
       { workDate: '2026-10-30', hours: 4 },
       { workDate: '2026-10-29', hours: 3 },
     ]);
 
     expect(plan.deductedHours).toBe(7);
     expect(plan.unallocatedHours).toBe(3);
-  });
-
-  it('两条线共用额度池：先扣金额，再扣差价，同一天可以两种颜色', () => {
-    const plan = planAttendanceDeduction(
-      [
-        { kind: 'amount', hours: 2 },
-        { kind: 'difference', hours: 2 },
-      ],
-      [{ workDate: '2026-10-30', hours: 7 }],
-    );
-
-    expect(plan.entries).toEqual([
-      { workDate: '2026-10-30', kind: 'amount', hours: 2 },
-      { workDate: '2026-10-30', kind: 'difference', hours: 2 },
-    ]);
-    expect(plan.amountHours).toBe(2);
-    expect(plan.differenceHours).toBe(2);
-    expect(plan.deductedHours).toBe(4);
+    expect(plan.requestedHours).toBe(10);
   });
 
   it('没有任何考勤天时全记未扣', () => {
-    const plan = planAttendanceDeduction([{ kind: 'amount', hours: 2 }], []);
+    const plan = planAttendanceDeduction(2, []);
     expect(plan.startDate).toBeNull();
     expect(plan.entries).toEqual([]);
     expect(plan.unallocatedHours).toBe(2);
+  });
+
+  it('金额算不出工时（0 小时）时什么都不扣', () => {
+    const plan = planAttendanceDeduction(0, [{ workDate: '2026-10-30', hours: 8 }]);
+    expect(plan.entries).toEqual([]);
+    expect(plan.startDate).toBe('2026-10-30');
+    expect(plan.deductedHours).toBe(0);
+    expect(plan.unallocatedHours).toBe(0);
   });
 });
