@@ -654,7 +654,7 @@
       }
     },
 "salary": {
-      "searchPlaceholder": "Search name or account",
+      "searchPlaceholder": "Search name",
       "projectAll": "All projects",
       "stateAll": "All statuses",
       "stateSet": "Set",

@@ -654,7 +654,7 @@
       }
     },
 "salary": {
-      "searchPlaceholder": "搜索姓名 / 账号",
+      "searchPlaceholder": "搜索姓名",
       "projectAll": "全部项目",
       "stateAll": "全部状态",
       "stateSet": "已定薪",

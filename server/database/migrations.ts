@@ -626,6 +626,22 @@ async function syncAttendanceAmountOnlyEntries(pool: Pool): Promise<void> {
 }
 
 /**
+ * 工资表去掉「账号」列后，搜索框提示里的「/ 账号」也要跟着去掉。
+ *
+ * 只改了文案值，key 没变，`importLanguageEntries` 的 INSERT IGNORE 覆盖不到老行，
+ * 所以按旧值刷新；管理员在语言管理里改过的译文不受影响。
+ */
+async function syncSalarySearchEntry(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  if (!(await tableExists(pool, 'language_entry'))) return;
+
+  await applyLanguageOverrides(pool, [
+    ['layout.salary.searchPlaceholder', 'zh', '搜索姓名 / 账号', '搜索姓名'],
+    ['layout.salary.searchPlaceholder', 'en', 'Search name or account', 'Search name'],
+  ]);
+}
+
+/**
  * 「项目管理」改名「部门管理」，并把顶级部门的规则从「永远启用、不能删」
  * 改成「和普通部门一样」。
  *
@@ -1828,6 +1844,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-03-sync-department-rename-entries', run: syncDepartmentRenameEntries },
   // 离职扣除只保留「扣金额」：删掉扣差价与离职日期的词条，改掉带两条线口径的文案。
   { name: '2026-12-03-sync-attendance-amount-only-entries', run: syncAttendanceAmountOnlyEntries },
+  // 工资表去掉「账号」列，搜索框提示同步去掉「/ 账号」。
+  { name: '2026-12-03-sync-salary-search-entry', run: syncSalarySearchEntry },
 ];
 
 /**
