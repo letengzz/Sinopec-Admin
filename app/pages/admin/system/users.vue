@@ -145,9 +145,7 @@ const form = reactive({
   password: '',
   nickname: '',
   position: '',
-  /** 工资：null = 未填写（清空后提交 null，服务端写 NULL） */
-  attendanceSalary: null as number | null,
-  actualSalary: null as number | null,
+  // 工资不在这张表单里：不填、不传，编辑时服务端对「未传」的工资字段保留原值。
   /** 离职日期 YYYY-MM-DD；空串 = 在职 */
   resignDate: '',
   bankName: '',
@@ -610,8 +608,6 @@ function openCreate(): void {
     password: '',
     nickname: '',
     position: '',
-    attendanceSalary: null,
-    actualSalary: null,
     resignDate: '',
     bankName: '',
     bankAccount: '',
@@ -689,8 +685,6 @@ function openEdit(raw: unknown): void {
     password: '',
     nickname: row.nickname,
     position: row.position ?? '',
-    attendanceSalary: row.attendanceSalary ?? null,
-    actualSalary: row.actualSalary ?? null,
     resignDate: row.resignDate ?? '',
     // 列表里是脱敏值，先清空，等「查看完整」接口回来再填。
     bankName: '',
@@ -723,8 +717,7 @@ async function submit(): Promise<void> {
       username: form.username,
       nickname: form.nickname,
       position: form.position,
-      attendanceSalary: form.attendanceSalary,
-      actualSalary: form.actualSalary,
+      // 工资不传：服务端把「未传」当作不改，编辑时不会覆盖工资模块里维护的值。
       resignDate: form.resignDate || '',
       email: form.email,
       mobile: form.mobile,
@@ -1433,20 +1426,6 @@ onMounted(() => {
                 <span :class="{ muted: !row.position }">{{ row.position || '—' }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn v-if="!isMobile" :label="t('auth.user.salary')" width="170">
-              <template #default="{ row }">
-                <div class="salary-cell">
-                  <span :class="{ muted: row.attendanceSalary === null }">
-                    <em>{{ t('auth.user.attendanceSalaryShort') }}</em>
-                    {{ salaryText(row.attendanceSalary) }}
-                  </span>
-                  <span :class="{ muted: row.actualSalary === null }">
-                    <em>{{ t('auth.user.actualSalaryShort') }}</em>
-                    {{ salaryText(row.actualSalary) }}
-                  </span>
-                </div>
-              </template>
-            </ElTableColumn>
             <ElTableColumn v-if="!isMobile" :label="t('auth.user.bankInfo')" width="190">
               <template #default="{ row }">
                 <span v-if="!row.bankName && !row.bankAccount && !row.bankCode" class="muted">—</span>
@@ -1664,30 +1643,8 @@ onMounted(() => {
               </ElOptionGroup>
             </ElSelect>
           </ElFormItem>
-          <ElFormItem :label="t('auth.user.attendanceSalary')">
-            <ElInputNumber
-              v-model="form.attendanceSalary"
-              class="full"
-              :min="0"
-              :max="9999999999.99"
-              :precision="2"
-              :step="100"
-              controls-position="right"
-              :value-on-clear="null"
-            />
-          </ElFormItem>
-          <ElFormItem :label="t('auth.user.actualSalary')">
-            <ElInputNumber
-              v-model="form.actualSalary"
-              class="full"
-              :min="0"
-              :max="9999999999.99"
-              :precision="2"
-              :step="100"
-              controls-position="right"
-              :value-on-clear="null"
-            />
-          </ElFormItem>
+          <!-- 工资不在这儿维护：考勤工资 / 实际工资只在工资与考勤模块里用，
+               字段仍在库里、接口仍支持，只是用户资料表单不再展示这两项。 -->
           <!-- 离职日期不只是资料：考勤页的「离职扣除」靠它判断谁离职了，并从最后一次考勤往前扣工时。 -->
           <ElFormItem :label="t('auth.user.resignDate')">
             <ElDatePicker
@@ -1857,12 +1814,6 @@ onMounted(() => {
             <dd>{{ detailTarget.position || '—' }}</dd>
           </div>
           <div>
-            <dt>{{ t('auth.user.attendanceSalary') }}</dt>
-            <dd>{{ salaryText(detailTarget.attendanceSalary) }}</dd>
-          </div>
-          <div>
-            <dt>{{ t('auth.user.actualSalary') }}</dt>
-            <dd>{{ salaryText(detailTarget.actualSalary) }}</dd>
             <dt>{{ t('auth.user.resignDate') }}</dt>
             <dd>{{ detailTarget.resignDate || t('auth.user.resignDateEmpty') }}</dd>
           </div>
