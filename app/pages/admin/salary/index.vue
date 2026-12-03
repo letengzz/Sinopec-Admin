@@ -209,9 +209,6 @@ onMounted(() => {
               <span v-if="row.position" class="muted-cell">{{ row.position }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="t('layout.salary.table.account')" width="150">
-            <template #default="{ row }"><span class="mono">{{ row.username }}</span></template>
-          </ElTableColumn>
           <ElTableColumn
             :label="t('layout.salary.table.project')"
             min-width="180"
@@ -221,11 +218,6 @@ onMounted(() => {
           </ElTableColumn>
           <ElTableColumn :label="t('layout.salary.table.attendanceSalary')" width="130" align="right">
             <template #default="{ row }"><span class="mono">{{ salaryText(row.attendanceSalary) }}</span></template>
-          </ElTableColumn>
-          <ElTableColumn :label="t('layout.salary.table.actualSalary')" width="130" align="right">
-            <template #default="{ row }">
-              <span class="mono salary-strong">{{ salaryText(row.actualSalary) }}</span>
-            </template>
           </ElTableColumn>
           <ElTableColumn :label="t('layout.salary.table.state')" width="110">
             <template #default="{ row }">

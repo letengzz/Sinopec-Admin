@@ -207,14 +207,12 @@ export function buildSalaryExportFile(
   rows: readonly SalaryRow[],
   meta?: SalaryExportMeta,
 ): Buffer {
-  const header = ['姓名', '账号', '项目', '职位', '考勤工资', '实际工资', '定薪状态', '账号状态'];
+  const header = ['姓名', '项目', '职位', '考勤工资', '定薪状态', '账号状态'];
   const body = rows.map((row) => [
     row.nickname,
-    row.username,
     row.departmentName,
     row.position,
     row.attendanceSalary ?? '',
-    row.actualSalary ?? '',
     row.attendanceSalary === null && row.actualSalary === null ? '未定薪' : '已定薪',
     row.status === 'disable' ? '停用' : '启用',
   ]);
@@ -228,10 +226,8 @@ export function buildSalaryExportFile(
   ]);
   sheet['!cols'] = [
     { wch: 14 },
-    { wch: 16 },
     { wch: 26 },
     { wch: 16 },
-    { wch: 12 },
     { wch: 12 },
     { wch: 10 },
     { wch: 10 },

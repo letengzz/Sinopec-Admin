@@ -66,55 +66,36 @@ describe('normalizeSalaryQuery', () => {
 });
 
 describe('buildSalaryExportFile', () => {
-  it('表头齐全，且不含银行卡、身份证这类涉密列', () => {
+  it('表头齐全，且不含账号、实际工资、银行卡、身份证这类字段', () => {
     const rows = readSheet(buildSalaryExportFile([row()]));
-    expect(rows[0]).toEqual([
-      '姓名',
-      '账号',
-      '项目',
-      '职位',
-      '考勤工资',
-      '实际工资',
-      '定薪状态',
-      '账号状态',
-    ]);
-    const header = (rows[0] as string[]).join('、');
-    for (const forbidden of ['银行', '身份证', '卡号']) {
-      expect(header).not.toContain(forbidden);
+    expect(rows[0]).toEqual(['姓名', '项目', '职位', '考勤工资', '定薪状态', '账号状态']);
+    const columns = rows[0] as string[];
+    for (const forbidden of ['账号', '实际工资', '银行', '身份证', '卡号']) {
+      expect(columns).not.toContain(forbidden);
     }
   });
 
   it('金额写成数字：导出的人直接求和，不用先「转为数值」', () => {
     const rows = readSheet(buildSalaryExportFile([row()]));
-    expect(rows[1]).toEqual([
-      '张三',
-      'zhangsan',
-      '技术中心',
-      '工程师',
-      12000,
-      11800,
-      '已定薪',
-      '启用',
-    ]);
+    expect(rows[1]).toEqual(['张三', '技术中心', '工程师', 12000, '已定薪', '启用']);
   });
 
   it('未定薪留空而不是 0：0 元和「还没谈」是两件事', () => {
     const rows = readSheet(
       buildSalaryExportFile([row({ attendanceSalary: null, actualSalary: null })]),
     );
-    expect(rows[1]?.[4]).toBe('');
-    expect(rows[1]?.[5]).toBe('');
-    expect(rows[1]?.[6]).toBe('未定薪');
+    expect(rows[1]?.[3]).toBe('');
+    expect(rows[1]?.[4]).toBe('未定薪');
   });
 
   it('只填了其中一个也算已定薪', () => {
     const rows = readSheet(buildSalaryExportFile([row({ actualSalary: null })]));
-    expect(rows[1]?.[6]).toBe('已定薪');
+    expect(rows[1]?.[4]).toBe('已定薪');
   });
 
   it('停用账号在表里写明「停用」，不要只剩一个 status 码', () => {
     const rows = readSheet(buildSalaryExportFile([row({ status: 'disable' })]));
-    expect(rows[1]?.[7]).toBe('停用');
+    expect(rows[1]?.[5]).toBe('停用');
   });
 
   it('带 meta 时追加一行来源说明，追踪号可回溯到是谁导的', () => {
