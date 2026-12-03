@@ -1009,7 +1009,8 @@ const routes: Route[] = [
         leader: bodyStr(body, 'leader'),
         phone: bodyStr(body, 'phone'),
         weigh: bodyNum(body, 'weigh'),
-        status: bodyNum(body, 'status') || 1,
+        // 0 是合法值（新建即停用），不能被 `|| 1` 吃掉；缺省仍然按启用算。
+        status: body['status'] === 0 || body['status'] === '0' || body['status'] === false ? 0 : 1,
         userCount: 0,
         createTime: now(),
         updateTime: now(),
@@ -1030,7 +1031,7 @@ const routes: Route[] = [
       dept.leader = bodyStr(body, 'leader');
       dept.phone = bodyStr(body, 'phone');
       dept.weigh = bodyNum(body, 'weigh');
-      dept.status = bodyNum(body, 'status') || dept.status;
+      dept.status = body['status'] === 0 || body['status'] === '0' || body['status'] === false ? 0 : 1;
       dept.updateTime = now();
       return ok({ id });
     },
@@ -1040,7 +1041,7 @@ const routes: Route[] = [
     path: '/api/admin/departments/del',
     handler: ({ body }) => {
       const id = bodyNum(body, 'id');
-      if (!deleteById(demoState.departments, id)) return fail('项目不存在');
+      if (!deleteById(demoState.departments, id)) return fail('部门不存在');
       return ok({ id });
     },
   },

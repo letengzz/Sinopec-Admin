@@ -1,15 +1,16 @@
 <script setup lang="ts">
 /**
- * 项目管理：组织树 + 直属成员数。
+ * 部门管理：组织树 + 直属成员数。
  *
  * 三件事需要说清楚：
  *   1. 树是**前端拼的**：接口只给扁平表（pid 指向父级），拼树与排序都在这里做，
  *      因为「哪些节点展开过」本来就是前端状态；
- *   2. 项目决定「能看见谁」（非超管只看本项目及子项目），角色决定「能做什么」；
+ *   2. 部门决定「能看见谁」（非超管只看本部门及子部门），角色决定「能做什么」；
  *      列表由服务端按范围裁剪，所以这个页面仍然没有任何「授权」入口；
- *   3. 有子项目或有成员时不许删：删掉会留下孤儿项目和无归属的账号。
+ *   3. 有子部门或有成员时不许删：删掉会留下孤儿部门和无归属的账号。
+ *      顶级部门**不再特殊**：启停用、删除都和普通部门一样，只要它确实空了就能删。
  *
- * 库里的表名仍叫 department（历史命名），界面口径统一是「项目」。
+ * 库里的表名仍叫 department，界面口径统一是「部门」。
  */
 import { computed, onMounted, reactive, ref } from 'vue';
 import {
@@ -100,17 +101,6 @@ const tree = computed(() => buildTree(list.value));
 const totalMembers = computed(() => list.value.reduce((sum, item) => sum + item.userCount, 0));
 
 /** 上级下拉：编辑时排除自己与自己的子孙，避免把部门挂成环。 */
-/**
- * 弹窗里的状态锁，与后端 `lockRootDepartmentStatus` 同口径：
- * 提交后的上级是顶级、或编辑前本来就是顶级，都不允许改状态。
- * 新建部门默认就是顶级，所以新建弹窗的开关同样是锁定的。
- */
-const formIsRootDepartment = computed(() => {
-  if (form.pid === 0) return true;
-  if (!editingId.value) return false;
-  return list.value.find((item) => item.id === editingId.value)?.pid === 0;
-});
-
 const parentOptions = computed(() => {
   if (!editingId.value) return list.value;
   const banned = new Set<number>();
@@ -173,11 +163,7 @@ async function submit(): Promise<void> {
 
   submitting.value = true;
   try {
-    // 顶级部门的状态锁：即使开关被人为改回可点，也不提交停用。
-    const payload: DepartmentPayload = {
-      ...form,
-      status: formIsRootDepartment.value ? 1 : form.status,
-    };
+    const payload: DepartmentPayload = { ...form };
     if (editingId.value) await editDepartment({ ...payload, id: editingId.value });
     else await addDepartment(payload);
     ElMessage.success(t('auth.common.success'));
@@ -190,13 +176,9 @@ async function submit(): Promise<void> {
   }
 }
 
-/** 启停用同样走编辑接口，只改 status：不动名称与层级。 */
+/** 启停用同样走编辑接口，只改 status：不动名称与层级。顶级部门也允许停用。 */
 async function toggleStatus(raw: unknown, enable: boolean): Promise<void> {
   const row = raw as DepartmentItem;
-  if (row.pid === 0) {
-    ElMessage.warning(t('auth.dept.rootStatusLocked'));
-    return;
-  }
   try {
     await editDepartment({
       id: row.id,
@@ -217,12 +199,13 @@ async function toggleStatus(raw: unknown, enable: boolean): Promise<void> {
 
 async function remove(raw: unknown): Promise<void> {
   const row = raw as DepartmentItem;
-  if (row.pid === 0) {
-    ElMessage.warning(t('auth.dept.rootDeleteLocked'));
-    return;
-  }
+  // 顶级部门也能删，但它撑着整棵组织树的入口，确认框里多一句提醒。
+  const message =
+    row.pid === 0
+      ? `${t('auth.common.confirmDelete')}\n${row.name}\n${t('auth.dept.rootDeleteWarn')}`
+      : `${t('auth.common.confirmDelete')}\n${row.name}`;
   const confirmed = await ElMessageBox.confirm(
-    `${t('auth.common.confirmDelete')}\n${row.name}`,
+    message,
     t('auth.dept.title'),
     {
       type: 'warning',
@@ -271,13 +254,7 @@ onMounted(load);
           <ElTableColumn :label="t('auth.dept.name')" :min-width="isMobile ? 170 : 220">
             <template #default="{ row }">
               <span class="dept-name">{{ row.name }}</span>
-              <ElTag
-                v-if="row.pid === 0"
-                size="small"
-                type="info"
-                class="dept-tag"
-                :title="t('auth.dept.rootDeleteLocked')"
-              >
+              <ElTag v-if="row.pid === 0" size="small" type="info" class="dept-tag">
                 {{ t('auth.dept.root') }}
               </ElTag>
             </template>
@@ -304,8 +281,7 @@ onMounted(load);
                 :active-text="t('auth.user.enableShort')"
                 :inactive-text="t('auth.user.disableShort')"
                 style="--el-switch-off-color: var(--el-color-danger)"
-                :disabled="!auth('edit') || row.pid === 0"
-                :title="row.pid === 0 ? t('auth.dept.rootStatusLocked') : undefined"
+                :disabled="!auth('edit')"
                 @change="(value: string | number | boolean) => toggleStatus(row, Boolean(value))"
               />
             </template>
@@ -322,7 +298,7 @@ onMounted(load);
               <ElButton v-if="auth('edit')" link type="primary" @click="openEdit(row)">
                 {{ t('auth.action.edit') }}
               </ElButton>
-              <ElButton v-if="auth('del') && row.pid !== 0" link type="danger" @click="remove(row)">
+              <ElButton v-if="auth('del')" link type="danger" @click="remove(row)">
                 {{ t('auth.action.delete') }}
               </ElButton>
             </template>
@@ -371,13 +347,7 @@ onMounted(load);
           <template #label>
             <span class="form-label">
               {{ t('auth.common.status') }}
-              <NomiFieldTip
-                :content="
-                  formIsRootDepartment
-                    ? t('auth.dept.rootStatusLocked')
-                    : t('auth.dept.statusHint')
-                "
-              />
+              <NomiFieldTip :content="t('auth.dept.statusHint')" />
             </span>
           </template>
           <ElSwitch
@@ -388,7 +358,6 @@ onMounted(load);
             :active-text="t('auth.user.enableShort')"
             :inactive-text="t('auth.user.disableShort')"
             style="--el-switch-off-color: var(--el-color-danger)"
-            :disabled="formIsRootDepartment"
           />
         </ElFormItem>
       </ElForm>

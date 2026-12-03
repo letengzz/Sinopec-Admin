@@ -551,6 +551,80 @@ async function syncLanguageSeedEntries(pool: Pool): Promise<void> {
 }
 
 /**
+ * 「项目管理」改名「部门管理」，并把顶级部门的规则从「永远启用、不能删」
+ * 改成「和普通部门一样」。
+ *
+ * 两步走：新词条（如 rootDeleteWarn）由 `syncLanguageSeedEntries` 用 INSERT IGNORE 补；
+ * 已有的 key 只是**值**变了，`importLanguageEntries` 不会覆盖，必须按旧值刷新 ——
+ * 这样管理员在语言管理里手工改过的译文不会被冲掉。
+ *
+ * 另外把「顶级不能停用 / 不能删除」这两条废弃词条删掉：代码已不再引用它们，
+ * 留着只会在语言管理里暗示一条已经不成立的规则。种子表里也没有它们，不会复活。
+ */
+async function syncDepartmentRenameEntries(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  if (!(await tableExists(pool, 'language_entry'))) return;
+
+  await applyLanguageOverrides(pool, [
+    ['layout.menu.departments', 'zh', '项目管理', '部门管理'],
+    ['layout.menu.departments', 'en', 'Projects', 'Departments'],
+    ['monitor.module.department', 'zh', '项目管理', '部门管理'],
+    ['monitor.module.department', 'en', 'Projects', 'Departments'],
+    ['auth.dept.title', 'zh', '项目管理', '部门管理'],
+    ['auth.dept.title', 'en', 'Projects', 'Departments'],
+    ['auth.dept.add', 'zh', '新增项目', '新增部门'],
+    ['auth.dept.add', 'en', 'New project', 'New department'],
+    ['auth.dept.edit', 'zh', '编辑项目', '编辑部门'],
+    ['auth.dept.edit', 'en', 'Edit project', 'Edit department'],
+    ['auth.dept.detailTitle', 'zh', '项目详情', '部门详情'],
+    ['auth.dept.detailTitle', 'en', 'Project details', 'Department details'],
+    ['auth.dept.name', 'zh', '项目名称', '部门名称'],
+    ['auth.dept.parent', 'zh', '上级项目', '上级部门'],
+    ['auth.dept.parent', 'en', 'Parent project', 'Parent department'],
+    ['auth.dept.root', 'zh', '顶级项目', '顶级部门'],
+    [
+      'auth.dept.statusHint',
+      'zh',
+      '停用后不能给新账号选这个项目，已有成员不受影响',
+      '停用后不能给新账号选这个部门，已有成员不受影响',
+    ],
+    [
+      'auth.dept.statusHint',
+      'en',
+      'Disabled projects cannot be picked for new accounts; existing members are unaffected',
+      'Disabled departments cannot be picked for new accounts; existing members are unaffected',
+    ],
+    ['auth.dept.empty', 'zh', '还没有项目', '还没有部门'],
+    ['auth.dept.empty', 'en', 'No projects yet', 'No departments yet'],
+    [
+      'auth.dept.deleteHint',
+      'zh',
+      '顶级项目，以及有子项目或成员的项目不能删除',
+      '有子部门或成员的部门不能删除，空部门（含顶级）可以删',
+    ],
+    [
+      'auth.dept.deleteHint',
+      'en',
+      'Top-level projects and those with sub-projects or members cannot be deleted',
+      'Departments with sub-departments or members cannot be deleted; empty ones (including top level) can',
+    ],
+    ['auth.dept.keyword', 'zh', '搜索项目名称', '搜索部门名称'],
+    ['auth.dept.keyword', 'en', 'Search project', 'Search departments'],
+    ['auth.dept.addChild', 'zh', '新增子项目', '新增子部门'],
+    ['auth.dept.addChild', 'en', 'Add sub-project', 'Add sub-department'],
+  ]);
+
+  await pool.query(
+    `DELETE lv FROM \`language_value\` lv
+        INNER JOIN \`language_entry\` le ON le.\`id\` = lv.\`entry_id\`
+      WHERE le.\`key\` IN ('auth.dept.rootStatusLocked','auth.dept.rootDeleteLocked')`,
+  );
+  await pool.query(
+    "DELETE FROM `language_entry` WHERE `key` IN ('auth.dept.rootStatusLocked','auth.dept.rootDeleteLocked')",
+  );
+}
+
+/**
  * 人员顺序改成「按月各存一份」：补上月份下拉的新词条，
  * 并把 orderHint 补一句「每个月的顺序分开保存」。
  *
@@ -1675,6 +1749,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-02-sync-position-entries', run: syncLanguageSeedEntries },
   // 用户表单的「职位」改成按项目选的下拉：提示、空态、原职位兜底三句文案。
   { name: '2026-12-03-sync-user-position-entries', run: syncLanguageSeedEntries },
+  // 「项目管理」改名「部门管理」，同时开放顶级部门的启停用与删除：菜单、页面、空态与删除提示。
+  { name: '2026-12-03-sync-department-rename-entries', run: syncDepartmentRenameEntries },
 ];
 
 /**
