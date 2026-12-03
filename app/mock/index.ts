@@ -730,12 +730,15 @@ const routes: Route[] = [
       return ok({
         list: rows.map((user) => ({
           id: user.id,
-          username: user.username,
           nickname: user.nickname,
           departmentName: user.departmentName,
           position: user.position,
           attendanceSalary: user.attendanceSalary,
           actualSalary: user.actualSalary,
+          // 演示站没有打卡明细（工时来自真实库的 attendance_day），
+          // 工时给 0、最终工资留空，页面上显示「—」而不是编一个数字。
+          monthHours: 0,
+          finalSalary: null,
           status: user.status,
         })),
         total: users.length,

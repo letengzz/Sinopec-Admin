@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1246 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1249 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -846,6 +846,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.export', module: 'layout', zh: '导出工资表', en: 'Export payroll' },
   { key: 'layout.salary.exportTruncated', module: 'layout', zh: '数据超过导出上限，只导出了前 {total} 条', en: 'Too many rows — only the first {total} were exported' },
   { key: 'layout.salary.exported', module: 'layout', zh: '已导出 {total} 条工资记录', en: 'Exported {total} payroll records' },
+  { key: 'layout.salary.monthPlaceholder', module: 'layout', zh: '工资月份', en: 'Payroll month' },
   { key: 'layout.salary.projectAll', module: 'layout', zh: '全部项目', en: 'All projects' },
   { key: 'layout.salary.query', module: 'layout', zh: '查询', en: 'Search' },
   { key: 'layout.salary.reset', module: 'layout', zh: '重置', en: 'Reset' },
@@ -859,6 +860,8 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.table.accountStatus', module: 'layout', zh: '账号状态', en: 'Account status' },
   { key: 'layout.salary.table.actualSalary', module: 'layout', zh: '实际工资', en: 'Actual salary' },
   { key: 'layout.salary.table.attendanceSalary', module: 'layout', zh: '考勤工资', en: 'Attendance salary' },
+  { key: 'layout.salary.table.finalSalary', module: 'layout', zh: '最终工资', en: 'Final salary' },
+  { key: 'layout.salary.table.monthHours', module: 'layout', zh: '考勤工时', en: 'Attendance hours' },
   { key: 'layout.salary.table.name', module: 'layout', zh: '姓名', en: 'Name' },
   { key: 'layout.salary.table.project', module: 'layout', zh: '项目', en: 'Project' },
   { key: 'layout.salary.table.seq', module: 'layout', zh: '序号', en: 'No.' },

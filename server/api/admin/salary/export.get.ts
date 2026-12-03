@@ -23,12 +23,13 @@ export default defineAdminHandler(
     if (rows.length === 0) throw new ApiError('没有符合当前筛选条件的工资数据可导出');
 
     return ok({
-      fileName: timestampedFileName('salary'),
+      fileName: timestampedFileName(`工资表-${query.month}`),
       mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       base64: buildSalaryExportFile(rows, {
         operator: context.admin.username,
         exportedAt: formatSeconds(Math.floor(Date.now() / 1000)),
         traceId: event.context.traceId ?? '-',
+        month: query.month,
       }).toString('base64'),
       total,
       truncated,

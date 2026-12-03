@@ -1,16 +1,19 @@
 <script setup lang="ts">
 /**
- * 工资管理：一行一个账号，金额来自用户管理里的「考勤工资 / 实际工资」。
+ * 工资管理：一行一个账号、一个月一张表。
+ *
+ * 金额来自用户管理里的「考勤工资 / 实际工资」，工时来自考勤打卡记录：
+ * 选定月份后，服务端按考勤页同一份判定规则算出当月工时，
+ * 最终工资 = 工时 ÷ 标准日工时 × 考勤日工资（考勤工资是日薪）。
  *
  * 版式与系统日志的列表保持一致：工具条（筛选 + 查询/重置）→ 表体 → 分页，
  * 右侧固定「导出工资表 / 设置」。滚轮留在表体里，翻页时工具条和分页不跟着动。
- *
- * 为什么不在页面上做增删改：工资的两个数字只有一个维护入口（用户管理 / 导入），
- * 这里再开一条编辑路径，两处校验迟早会不一致。这个页面只负责「看」和「导出」。
  */
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useStorage } from '@vueuse/core';
 import {
   ElButton,
+  ElDatePicker,
   ElInput,
   ElMessage,
   ElOption,
@@ -26,6 +29,12 @@ import { exportSalaries, fetchSalaries, fetchSalaryProjects } from '../../../ser
 import type { DepartmentItem } from '../../../types/permission';
 import type { SalaryItem, SalaryState } from '../../../types/salary';
 import { saveBase64File } from '../../../utils/download';
+import {
+  ATTENDANCE_SETTINGS_KEY,
+  createDefaultSettings,
+  normalizeSettings,
+  type AttendanceSettings,
+} from '../../../utils/attendance-settings';
 
 definePageMeta({ layout: 'admin', keepalive: true, pageFill: true });
 defineOptions({ name: 'NomiAdminSalary' });
@@ -33,6 +42,16 @@ defineOptions({ name: 'NomiAdminSalary' });
 const { t } = useI18n();
 const { wrapRef: tableWrap, tableHeight } = useFillTable();
 useHead({ title: computed(() => t('layout.menu.salary')) });
+
+/**
+ * 判定规则和考勤页共用同一个存储键：两页各存一份，
+ * 「日历上 8 小时、工资表按 7.5 小时发」这种事迟早会发生。
+ */
+const storedSettings = useStorage<AttendanceSettings>(
+  ATTENDANCE_SETTINGS_KEY,
+  createDefaultSettings(),
+);
+const activeSettings = computed(() => normalizeSettings(storedSettings.value));
 
 const state = reactive({
   list: [] as SalaryItem[],
@@ -45,6 +64,12 @@ const state = reactive({
   salaryState: '' as SalaryState,
 });
 
+/** 月份选择：ElDatePicker 的 months 类型给 Date，接口要 YYYY-MM。 */
+const monthDate = ref(new Date());
+const monthKey = computed(
+  () => `${monthDate.value.getFullYear()}-${String(monthDate.value.getMonth() + 1).padStart(2, '0')}`,
+);
+
 const departments = ref<DepartmentItem[]>([]);
 const projectLoading = ref(false);
 const exporting = ref(false);
@@ -56,6 +81,11 @@ const topProjects = computed(() => departments.value.filter((item) => !item.pid 
 function salaryText(value: number | null): string {
   if (value === null || value === undefined) return '—';
   return `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** 工时统一保留一位小数：半天的活不该显示成 4.999999。 */
+function hoursText(value: number): string {
+  return `${value.toFixed(1)} h`;
 }
 
 /** 表格插槽给的是 DefaultRow，这里收窄一次：调用方不必在模板里到处写 as。 */
@@ -78,6 +108,8 @@ async function load(): Promise<void> {
       keyword: state.keyword,
       departmentId: state.departmentId,
       state: state.salaryState,
+      month: monthKey.value,
+      settings: JSON.stringify(activeSettings.value),
     });
     state.list = result.list;
     state.total = result.total;
@@ -97,6 +129,7 @@ function reset(): void {
   state.keyword = '';
   state.departmentId = 0;
   state.salaryState = '';
+  monthDate.value = new Date();
   state.page = 1;
   void load();
 }
@@ -123,6 +156,8 @@ async function onExport(): Promise<void> {
       keyword: state.keyword,
       departmentId: state.departmentId,
       state: state.salaryState,
+      month: monthKey.value,
+      settings: JSON.stringify(activeSettings.value),
     });
     saveBase64File(file);
     // 条数上限是服务端的硬闸（见 salary-service 的 MAX_EXPORT_ROWS），
@@ -177,6 +212,15 @@ onMounted(() => {
           <ElOption :label="t('layout.salary.stateSet')" value="set" />
           <ElOption :label="t('layout.salary.stateUnset')" value="unset" />
         </ElSelect>
+        <ElDatePicker
+          v-model="monthDate"
+          type="month"
+          class="filter-month"
+          :placeholder="t('layout.salary.monthPlaceholder')"
+          :clearable="false"
+          :editable="false"
+          @change="search"
+        />
         <ElButton type="primary" @click="search">{{ t('layout.salary.query') }}</ElButton>
         <ElButton @click="reset">{{ t('layout.salary.reset') }}</ElButton>
 
@@ -218,6 +262,16 @@ onMounted(() => {
           </ElTableColumn>
           <ElTableColumn :label="t('layout.salary.table.attendanceSalary')" width="130" align="right">
             <template #default="{ row }"><span class="mono">{{ salaryText(row.attendanceSalary) }}</span></template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('layout.salary.table.monthHours')" width="120" align="right">
+            <template #default="{ row }">
+              <span class="mono">{{ hoursText(row.monthHours) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('layout.salary.table.finalSalary')" width="150" align="right">
+            <template #default="{ row }">
+              <span class="mono salary-strong">{{ salaryText(row.finalSalary) }}</span>
+            </template>
           </ElTableColumn>
           <ElTableColumn :label="t('layout.salary.table.state')" width="110">
             <template #default="{ row }">
@@ -261,6 +315,10 @@ onMounted(() => {
   width: 150px;
 }
 
+.filter-month {
+  width: 150px;
+}
+
 /* 两个操作按钮靠右；筛选那一组留在左边，和系统日志的工具条手感一致。 */
 .salary-actions {
   display: flex;
@@ -300,7 +358,8 @@ onMounted(() => {
     width: 100%;
   }
 
-  .filter-select {
+  .filter-select,
+  .filter-month {
     flex: 1 1 140px;
     width: auto;
   }

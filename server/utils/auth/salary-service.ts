@@ -1,10 +1,13 @@
 /**
  * 工资表：列表与导出。
  *
- * 数据就只有 `user` 表上的 `attendance_salary` / `actual_salary` 两个字段
- * （在用户管理里维护，导入账号时也能带进来）。**不另建月度工资表**：
- * 现在系统里只有「这个人一个月多少钱」这一个口径，多建一张表只会让两处数字
- * 各说各话，还得再写一套同步逻辑。
+ * 金额来自 `user` 表上的 `attendance_salary` / `actual_salary` 两个字段（在工资页的
+ * 「工资设置」里维护，导入账号时也能带进来）；**工时来自 `attendance_day`**，
+ * 按当前判定规则实时折算，所以工资表里的工时和考勤日历永远是同一个数。
+ *
+ * 最终工资 = 当月考勤工时 ÷ 标准日工时 × 考勤日工资。
+ * 考勤工资是**日**薪（见 schema 注释），直接用「工时 × 日工资」会放大 8 倍，
+ * 必须先按标准日工时折成工日。
  *
  * 数据范围直接复用账号列表那套判据（`buildUserListConditions`）：
  * 非超管只能看到自己管辖项目里的人，前端传的部门筛选只能在这个范围内再收窄。
@@ -13,6 +16,12 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import * as XLSX from 'xlsx';
 import { getPool } from '../../database/pool';
+import { judgeAttendanceDay, resolveDayHours } from '../../../app/utils/attendance';
+import type { AttendanceRuleSettings } from '../../../app/utils/attendance';
+import {
+  parseAttendanceSettings,
+  standardDayHoursOf,
+} from './attendance-rule-settings';
 import type { AdminContext } from './rbac';
 import {
   MAX_EXPORT_ROWS,
@@ -33,6 +42,26 @@ export interface SalaryListQuery {
   /** 部门 id（含子部门），0 = 不限 */
   departmentId: number;
   state: SalaryState;
+  /** 工资月份 YYYY-MM：工时按这个月统计，默认当月 */
+  month: string;
+  /** 判定规则：从页面本地偏好传上来，决定每天的工时怎么算 */
+  settings: AttendanceRuleSettings;
+}
+
+/** 月工资的口径：工时来自考勤、工资来自 user 表。 */
+export interface SalaryMonthContext {
+  month: string;
+  settings: AttendanceRuleSettings;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+/** 服务器本地时区的当前月份；没传 month 时用它。 */
+function currentMonth(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}`;
 }
 
 /**
@@ -49,20 +78,27 @@ export function normalizeSalaryQuery(raw: unknown): SalaryListQuery {
   const departmentId = Math.max(0, Number(value.departmentId ?? 0) || 0);
   const state: SalaryState =
     value.state === 'set' || value.state === 'unset' ? value.state : '';
-  return { page, limit, keyword, departmentId, state };
+  const month =
+    typeof value.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value.month.trim())
+      ? value.month.trim()
+      : currentMonth();
+  return { page, limit, keyword, departmentId, state, month, settings: parseAttendanceSettings(value.settings) };
 }
 
 export interface SalaryRow {
   id: number;
-  username: string;
   nickname: string;
   /** 全部项目名称，按展示顺序拼接；未分配 = 空串 */
   departmentName: string;
   position: string;
-  /** 考勤工资（元），未定薪 = null（与 0 元区分） */
+  /** 考勤工资（元/日），未定薪 = null（与 0 元区分） */
   attendanceSalary: number | null;
-  /** 实际工资（元），未定薪 = null */
+  /** 实际工资（元/日），未定薪 = null（列表不展示，工资设置弹窗用） */
   actualSalary: number | null;
+  /** 当月考勤工时（小时，含加班）；没有考勤记录 = 0 */
+  monthHours: number;
+  /** 当月最终工资（元）；考勤工资没填 = null */
+  finalSalary: number | null;
   /** enable / disable */
   status: string;
 }
@@ -106,6 +142,81 @@ function joinDepartmentNames(
     .join('、');
 }
 
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * 最终工资 = 工时 ÷ 标准日工时 × 日工资。
+ *
+ * 日工资没填时返回 null（不是 0）：没定薪和「这个月挣了 0 元」是两件事，
+ * 页面上一个显示「—」、一个显示「¥0.00」。
+ */
+export function computeFinalSalary(
+  hours: number,
+  dailyWage: number | null,
+  standardDayHours: number,
+): number | null {
+  if (dailyWage === null || dailyWage === undefined) return null;
+  if (!Number.isFinite(hours) || hours <= 0 || standardDayHours <= 0) return 0;
+  return round2((hours / standardDayHours) * dailyWage);
+}
+
+/**
+ * 这批人某个月的考勤工时（小时，含加班）。
+ *
+ * 工时按当前判定规则现算，和考勤页 / 考勤导出表用同一套函数与同一份设置；
+ * 手动改过时长的天按人工值算（`resolveDayHours` 已经处理）。
+ */
+export async function loadMonthHours(
+  userIds: readonly number[],
+  month: SalaryMonthContext,
+): Promise<Map<number, number>> {
+  const result = new Map<number, number>();
+  if (userIds.length === 0) return result;
+
+  const pool = getPool();
+  const [rows] = await pool.query<
+    Array<{
+      user_id: number;
+      punches: string;
+      manual_hours: unknown;
+      manual_overtime: unknown;
+    } & RowDataPacket>
+  >(
+    'SELECT `user_id`,`punches`,`manual_hours`,`manual_overtime` FROM `attendance_day` WHERE `user_id` IN (?) AND `work_date` LIKE ?',
+    [userIds, `${month.month}-%`],
+  );
+
+  const minutes = new Map<number, number>();
+  for (const row of rows) {
+    const punches = String(row.punches ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const verdict = judgeAttendanceDay(punches, month.settings);
+    const resolved = resolveDayHours(verdict, {
+      hours: toHoursOrNull(row.manual_hours),
+      overtime: toHoursOrNull(row.manual_overtime),
+    });
+    const userId = Number(row.user_id);
+    minutes.set(userId, (minutes.get(userId) ?? 0) + (resolved.hours + resolved.overtime) * 60);
+  }
+
+  for (const [userId, total] of minutes) result.set(userId, round1(total / 60));
+  return result;
+}
+
+function toHoursOrNull(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
 async function querySalaryRows(
   context: AdminContext,
   query: SalaryListQuery,
@@ -143,24 +254,34 @@ async function querySalaryRows(
   ]);
 
   const departmentNames = new Map(departments.map((dept) => [dept.id, dept.name]));
-  const projectMap = await loadUserDepartments(rawRows.map((row) => row.id));
+  const ids = rawRows.map((row) => Number(row.id));
+  const standardDayHours = standardDayHoursOf(query.settings);
+  const [projectMap, hoursMap] = await Promise.all([
+    loadUserDepartments(ids),
+    loadMonthHours(ids, { month: query.month, settings: query.settings }),
+  ]);
 
   return {
     total: Number(countRows[0]?.total ?? 0),
-    rows: rawRows.map((row) => ({
-      id: row.id,
-      username: row.username,
-      nickname: row.nickname,
-      departmentName: joinDepartmentNames(
-        Number(row.department_id ?? 0),
-        projectMap.get(row.id) ?? [],
-        departmentNames,
-      ),
-      position: row.position ?? '',
-      attendanceSalary: toSalaryAmount(row.attendance_salary),
-      actualSalary: toSalaryAmount(row.actual_salary),
-      status: row.status,
-    })),
+    rows: rawRows.map((row) => {
+      const attendanceSalary = toSalaryAmount(row.attendance_salary);
+      const monthHours = hoursMap.get(Number(row.id)) ?? 0;
+      return {
+        id: row.id,
+        nickname: row.nickname,
+        departmentName: joinDepartmentNames(
+          Number(row.department_id ?? 0),
+          projectMap.get(row.id) ?? [],
+          departmentNames,
+        ),
+        position: row.position ?? '',
+        attendanceSalary,
+        actualSalary: toSalaryAmount(row.actual_salary),
+        monthHours,
+        finalSalary: computeFinalSalary(monthHours, attendanceSalary, standardDayHours),
+        status: row.status,
+      };
+    }),
   };
 }
 
@@ -194,6 +315,8 @@ export interface SalaryExportMeta {
   operator: string;
   exportedAt: string;
   traceId: string;
+  /** 工资月份 YYYY-MM；写进表头和文件名，避免几张工资表混在一起分不清 */
+  month?: string;
 }
 
 /**
@@ -207,12 +330,15 @@ export function buildSalaryExportFile(
   rows: readonly SalaryRow[],
   meta?: SalaryExportMeta,
 ): Buffer {
-  const header = ['姓名', '项目', '职位', '考勤工资', '定薪状态', '账号状态'];
+  const header = ['月份', '姓名', '项目', '职位', '考勤工资', '考勤工时', '最终工资', '定薪状态', '账号状态'];
   const body = rows.map((row) => [
+    meta?.month ?? '',
     row.nickname,
     row.departmentName,
     row.position,
     row.attendanceSalary ?? '',
+    row.monthHours,
+    row.finalSalary ?? '',
     row.attendanceSalary === null && row.actualSalary === null ? '未定薪' : '已定薪',
     row.status === 'disable' ? '停用' : '启用',
   ]);
@@ -225,9 +351,12 @@ export function buildSalaryExportFile(
       : []),
   ]);
   sheet['!cols'] = [
+    { wch: 10 },
     { wch: 14 },
     { wch: 26 },
     { wch: 16 },
+    { wch: 12 },
+    { wch: 12 },
     { wch: 12 },
     { wch: 10 },
     { wch: 10 },

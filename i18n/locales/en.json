@@ -664,6 +664,7 @@
       "export": "Export payroll",
       "settings": "Settings",
       "settingsTodo": "Payroll settings are not available yet. Values come from the salary fields in user management.",
+      "monthPlaceholder": "Payroll month",
       "empty": "No payroll records match the current filters",
       "exported": "Exported {total} payroll records",
       "exportTruncated": "Too many rows — only the first {total} were exported",
@@ -674,6 +675,8 @@
         "project": "Project",
         "attendanceSalary": "Attendance salary",
         "actualSalary": "Actual salary",
+        "monthHours": "Attendance hours",
+        "finalSalary": "Final salary",
         "state": "Pay status",
         "accountStatus": "Account status"
       },

@@ -42,6 +42,13 @@ import {
 import { saveBase64File } from '../../../utils/download';
 import type { DepartmentItem } from '../../../types/permission';
 import {
+  ATTENDANCE_SETTINGS_KEY,
+  cloneSettings,
+  createDefaultSettings,
+  normalizeSettings,
+  type AttendanceSettings,
+} from '../../../utils/attendance-settings';
+import {
   deductionHoursOf,
   planAttendanceDeduction,
   standardWorkMinutes,
@@ -65,67 +72,12 @@ const { t, locale } = useI18n();
 useHead({ title: computed(() => t('layout.menu.attendance')) });
 const { isMobile } = useMobileLayout();
 
-type TimeRuleKey = 'morningStart' | 'morningEnd' | 'afternoonStart' | 'afternoonEnd';
-
-interface TimeRule {
-  key: TimeRuleKey;
-  time: string;
-  /** 允许迟到分钟数：晚于该时间多久才算异常。 */
-  late: number;
-  /** 允许早退分钟数：早于该时间多久才算异常。 */
-  early: number;
-}
-
-interface AttendanceSettings {
-  rules: TimeRule[];
-  /** 只有一次打卡是否算有效打卡（勾选按半天算） */
-  singlePunchCounts: boolean;
-  /** 缺「上午下班 + 下午上班」是否算一天 */
-  missingMiddleCounts: boolean;
-  /** 只有「上午下班 + 下午上班」是否算打卡（勾选按半天算） */
-  middleOnlyCounts: boolean;
-  /** 加班晚走（比下班时间晚半小时以上）是否也算一天 */
-  lateStayCounts: boolean;
-  /** 离职人员扣除金额：给离职的人填一笔钱，按日工资折成工时扣掉 */
-  deductAmount: boolean;
-}
-
-function createDefaultSettings(): AttendanceSettings {
-  return {
-    rules: [
-      { key: 'morningStart', time: '08:30', late: 10, early: 0 },
-      { key: 'morningEnd', time: '12:00', late: 0, early: 10 },
-      { key: 'afternoonStart', time: '13:30', late: 10, early: 0 },
-      { key: 'afternoonEnd', time: '18:00', late: 0, early: 15 },
-    ],
-    singlePunchCounts: false,
-    missingMiddleCounts: false,
-    middleOnlyCounts: false,
-    lateStayCounts: true,
-    deductAmount: false,
-  };
-}
-
-function cloneSettings(source: AttendanceSettings): AttendanceSettings {
-  return { ...source, rules: source.rules.map((rule) => ({ ...rule })) };
-}
-
-/** 老版本本地偏好里没有新勾选项，读出来时用默认值补齐。 */
-function normalizeSettings(source: Partial<AttendanceSettings> | null | undefined): AttendanceSettings {
-  const defaults = createDefaultSettings();
-  return {
-    rules: source?.rules?.length ? source.rules.map((rule) => ({ ...rule })) : defaults.rules,
-    singlePunchCounts: source?.singlePunchCounts ?? defaults.singlePunchCounts,
-    missingMiddleCounts: source?.missingMiddleCounts ?? defaults.missingMiddleCounts,
-    middleOnlyCounts: source?.middleOnlyCounts ?? defaults.middleOnlyCounts,
-    lateStayCounts: source?.lateStayCounts ?? defaults.lateStayCounts,
-    deductAmount: source?.deductAmount ?? defaults.deductAmount,
-  };
-}
+// 设置的结构与默认值放在 utils/attendance-settings.ts：工资页要用同一份规则算工时，
+// 各存一份迟早会「日历 8 小时、工资表按 7.5 小时发」。
 
 // 设置是页面级偏好，刷新后仍保留；判定规则跟着设置走，改了立刻重算日历。
 const storedSettings = useStorage<AttendanceSettings>(
-  'nomi-attendance-settings',
+  ATTENDANCE_SETTINGS_KEY,
   createDefaultSettings(),
 );
 const activeSettings = computed(() => normalizeSettings(storedSettings.value));

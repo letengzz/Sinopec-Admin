@@ -664,6 +664,7 @@
       "export": "导出工资表",
       "settings": "设置",
       "settingsTodo": "工资设置还没做，先按用户管理里维护的工资字段展示。",
+      "monthPlaceholder": "工资月份",
       "empty": "没有符合条件的工资数据",
       "exported": "已导出 {total} 条工资记录",
       "exportTruncated": "数据超过导出上限，只导出了前 {total} 条",
@@ -674,6 +675,8 @@
         "project": "项目",
         "attendanceSalary": "考勤工资",
         "actualSalary": "实际工资",
+        "monthHours": "考勤工时",
+        "finalSalary": "最终工资",
         "state": "定薪状态",
         "accountStatus": "账号状态"
       },

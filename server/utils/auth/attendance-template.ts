@@ -12,11 +12,8 @@
 import type { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
-import {
-  judgeAttendanceDay,
-  resolveDayHours,
-  type AttendanceRuleSettings,
-} from '../../../app/utils/attendance';
+import { judgeAttendanceDay, resolveDayHours } from '../../../app/utils/attendance';
+import { normalizeAttendanceSettings } from './attendance-rule-settings';
 import { renderAttendanceWorkbook, type AttendanceExportPerson } from '../attendance-sheet';
 import { collectDepartmentIds } from './department-scope';
 import { decryptSecretSafe } from '../security/secret-crypto';
@@ -136,52 +133,6 @@ async function loadTemplateContent(id: number): Promise<Buffer> {
   const content = rows[0]?.content;
   if (!content) throw new ApiError('模板不存在，请重新上传');
   return Buffer.isBuffer(content) ? content : Buffer.from(content);
-}
-
-/** 页面上的判定规则；导出时由前端把当前设置传上来，对不上就用默认值兜底。 */
-const DEFAULT_RULES: AttendanceRuleSettings = {
-  rules: [
-    { time: '08:30', late: 10, early: 0 },
-    { time: '12:00', late: 0, early: 10 },
-    { time: '13:30', late: 10, early: 0 },
-    { time: '18:00', late: 0, early: 15 },
-  ],
-  singlePunchCounts: false,
-  missingMiddleCounts: false,
-  middleOnlyCounts: false,
-  lateStayCounts: true,
-};
-
-function normalizeTime(value: unknown, fallback: string): string {
-  return typeof value === 'string' && /^\d{2}:\d{2}$/.test(value) ? value : fallback;
-}
-
-function normalizeMinutes(value: unknown): number {
-  const num = Number(value);
-  if (!Number.isFinite(num) || num < 0) return 0;
-  return Math.min(Math.round(num), 240);
-}
-
-/** 设置来自浏览器 localStorage，不能直接信任：逐项校验，坏了就退回默认。 */
-export function normalizeExportSettings(input: unknown): AttendanceRuleSettings {
-  const raw = (input ?? {}) as Partial<AttendanceRuleSettings>;
-  const rules = Array.isArray(raw.rules) ? raw.rules : [];
-  return {
-    rules: DEFAULT_RULES.rules.map((fallback, index) => {
-      const rule = rules[index] as Partial<{ time: unknown; late: unknown; early: unknown }> | undefined;
-      return {
-        time: normalizeTime(rule?.time, fallback.time),
-        late: normalizeMinutes(rule?.late ?? fallback.late),
-        early: normalizeMinutes(rule?.early ?? fallback.early),
-      };
-    }),
-    singlePunchCounts: Boolean(raw.singlePunchCounts),
-    missingMiddleCounts: Boolean(raw.missingMiddleCounts),
-    middleOnlyCounts: Boolean(raw.middleOnlyCounts),
-    // 新加的开关：老版本前端不会传这个键，缺省按「开启」处理，和页面默认值保持一致，
-    // 否则同一份数据在页面和导出表里会差出一个「一天 / 半天」。
-    lateStayCounts: raw.lateStayCounts === undefined ? true : Boolean(raw.lateStayCounts),
-  };
 }
 
 interface AttendanceRow extends RowDataPacket {
@@ -392,7 +343,7 @@ export async function buildAttendanceExport(
   const templateId = Number(input.templateId);
   if (!Number.isInteger(templateId) || templateId <= 0) throw new ApiError('请选择导出模板');
 
-  const settings = normalizeExportSettings(input.settings);
+  const settings = normalizeAttendanceSettings(input.settings);
   const projectId = Number(input.projectId ?? 0);
 
   const pool = getPool();

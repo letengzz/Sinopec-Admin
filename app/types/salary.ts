@@ -1,14 +1,18 @@
 /** 工资表：一行一个账号，金额口径与用户管理里的「考勤工资 / 实际工资」完全一致。 */
 export interface SalaryItem {
   id: number;
-  username: string;
   nickname: string;
   /** 全部项目名称，顿号拼接；未分配 = 空串 */
   departmentName: string;
   position: string;
-  /** 考勤工资（元），未定薪 = null（与 0 元区分） */
+  /** 考勤工资（元/日），未定薪 = null（与 0 元区分） */
   attendanceSalary: number | null;
+  /** 实际工资（元/日）；列表不展示，工资设置弹窗里维护 */
   actualSalary: number | null;
+  /** 当月考勤工时（小时，含加班）：按考勤判定规则实时折算 */
+  monthHours: number;
+  /** 当月最终工资 = 工时 ÷ 标准日工时 × 考勤日工资；未定薪 = null */
+  finalSalary: number | null;
   /** enable / disable */
   status: string;
 }
@@ -30,4 +34,8 @@ export interface SalaryListQuery {
   /** 部门 id（含子部门），0 / 不传 = 不限 */
   departmentId?: number;
   state?: SalaryState;
+  /** 工资月份 YYYY-MM，默认当月 */
+  month?: string;
+  /** 考勤判定规则（JSON 字符串）：工时按它折算，和考勤页共用同一份 */
+  settings?: string;
 }
