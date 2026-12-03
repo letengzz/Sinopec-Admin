@@ -235,6 +235,14 @@ function rowIndex(index: number): number {
   return (state.page - 1) * state.size + index + 1;
 }
 
+/**
+ * 离职人员整行标红：这些人不应该再参与当月发薪，
+ * 灰白表格里混着一个已经离职的人比数字算错更难发现。
+ */
+function salaryRowClass({ row }: { row: SalaryItem }): string {
+  return row.resignDate ? 'is-resigned' : '';
+}
+
 // --- 工资设置弹窗（考勤工资 / 实际工资）----------------------------------------
 
 const wageVisible = ref(false);
@@ -581,6 +589,7 @@ onMounted(() => {
           v-loading="state.loading"
           :height="tableHeight"
           :data="state.list"
+          :row-class-name="salaryRowClass"
           row-key="id"
           border
           stripe
@@ -980,6 +989,24 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * 离职人员整行标红。斑马纹的背景写在 td 上，所以这里也覆盖 td，
+ * 否则 stripe 的浅灰会把红色盖掉一半。
+ */
+.nomi-table-fill :deep(.el-table__body tr.is-resigned > td.el-table__cell) {
+  background-color: var(--el-color-danger-light-9);
+  color: var(--el-color-danger);
+}
+
+.nomi-table-fill :deep(.el-table__body tr.is-resigned:hover > td.el-table__cell) {
+  background-color: var(--el-color-danger-light-8);
+}
+
+/* 最终工资原本用 --fg 强调，离职行整体变红后要跟着走，否则一块黑字很扎眼。 */
+.nomi-table-fill :deep(tr.is-resigned .salary-strong) {
+  color: inherit;
 }
 
 @media (max-width: 800px) {

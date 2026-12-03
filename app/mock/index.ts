@@ -740,6 +740,7 @@ const routes: Route[] = [
           monthHours: 0,
           finalSalary: null,
           paid: false,
+          resignDate: user.resignDate ?? '',
           status: user.status,
         })),
         total: users.length,

@@ -15,6 +15,8 @@ export interface SalaryItem {
   finalSalary: number | null;
   /** 当月工资是否已发放 */
   paid: boolean;
+  /** 离职日期 YYYY-MM-DD；空串 = 在职。列表据此把整行标红 */
+  resignDate: string;
   /** enable / disable */
   status: string;
 }

@@ -30,6 +30,7 @@ function row(overrides: Partial<SalaryRow> = {}): SalaryRow {
     monthHours: 176,
     finalSalary: 6600,
     paid: false,
+    resignDate: '',
     status: 'enable',
     ...overrides,
   };

@@ -102,6 +102,8 @@ export interface SalaryRow {
   finalSalary: number | null;
   /** 当月工资是否已发放：按 `salary_payout` 里这个月有没有记录判断 */
   paid: boolean;
+  /** 离职日期 YYYY-MM-DD；空串 = 在职。列表据此把整行标红 */
+  resignDate: string;
   /** enable / disable */
   status: string;
 }
@@ -114,6 +116,7 @@ interface SalaryDbRow extends RowDataPacket {
   position: string | null;
   attendance_salary: string | number | null;
   actual_salary: string | number | null;
+  resign_date: string | null;
   status: string;
 }
 
@@ -248,7 +251,7 @@ async function querySalaryRows(
     ),
     pool.query<SalaryDbRow[]>(
       `SELECT \`id\`,\`username\`,\`nickname\`,${primaryDepartmentSql()} AS \`department_id\`,\`position\`,
-              \`attendance_salary\`,\`actual_salary\`,\`status\`
+              \`attendance_salary\`,\`actual_salary\`,\`resign_date\`,\`status\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC
         LIMIT ? OFFSET ?`,
@@ -284,6 +287,7 @@ async function querySalaryRows(
         monthHours,
         finalSalary: computeFinalSalary(monthHours, attendanceSalary, standardDayHours),
         paid,
+        resignDate: String(row.resign_date ?? ''),
         status: row.status,
       };
     }),
