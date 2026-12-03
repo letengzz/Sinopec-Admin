@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1276 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1297 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -893,6 +893,27 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.table.project', module: 'layout', zh: '项目', en: 'Project' },
   { key: 'layout.salary.table.seq', module: 'layout', zh: '序号', en: 'No.' },
   { key: 'layout.salary.table.state', module: 'layout', zh: '定薪状态', en: 'Pay status' },
+  { key: 'layout.salary.wage.actualAmount', module: 'layout', zh: '实际工资（元 / 日）', en: 'Actual wage (per day)' },
+  { key: 'layout.salary.wage.actualTitle', module: 'layout', zh: '实际工资设置', en: 'Actual wage settings' },
+  { key: 'layout.salary.wage.amountPlaceholder', module: 'layout', zh: '金额', en: 'Amount' },
+  { key: 'layout.salary.wage.attendanceAmount', module: 'layout', zh: '考勤工资（元 / 日）', en: 'Attendance wage (per day)' },
+  { key: 'layout.salary.wage.attendanceTitle', module: 'layout', zh: '考勤工资设置', en: 'Attendance wage settings' },
+  { key: 'layout.salary.wage.batchFill', module: 'layout', zh: '批量填入', en: 'Apply' },
+  { key: 'layout.salary.wage.batchLabel', module: 'layout', zh: '按岗位批量填入', en: 'Fill by position' },
+  { key: 'layout.salary.wage.batchRequired', module: 'layout', zh: '请选择岗位并填写金额', en: 'Pick a position and enter an amount' },
+  { key: 'layout.salary.wage.changed', module: 'layout', zh: '，{count} 处未保存', en: ', {count} unsaved' },
+  { key: 'layout.salary.wage.empty', module: 'layout', zh: '没有可设置工资的人员', en: 'No one to set wages for' },
+  { key: 'layout.salary.wage.filled', module: 'layout', zh: '已填入 {count} 人，别忘了保存', en: 'Filled {count} people — remember to save' },
+  { key: 'layout.salary.wage.hint', module: 'layout', zh: '按岗位批量填入，或逐人填写。金额单位是「元 / 日」，保存后写入账号的工资字段。', en: 'Fill in by position in bulk, or edit person by person. Amounts are per day; saving writes them to the account.' },
+  { key: 'layout.salary.wage.noChange', module: 'layout', zh: '没有修改的内容', en: 'Nothing changed' },
+  { key: 'layout.salary.wage.person', module: 'layout', zh: '姓名', en: 'Name' },
+  { key: 'layout.salary.wage.position', module: 'layout', zh: '职位', en: 'Position' },
+  { key: 'layout.salary.wage.positionPlaceholder', module: 'layout', zh: '选择岗位', en: 'Pick a position' },
+  { key: 'layout.salary.wage.project', module: 'layout', zh: '项目', en: 'Project' },
+  { key: 'layout.salary.wage.saved', module: 'layout', zh: '工资已保存：{count} 人', en: 'Wages saved for {count} people' },
+  { key: 'layout.salary.wage.searchPlaceholder', module: 'layout', zh: '搜索姓名 / 岗位', en: 'Search name or position' },
+  { key: 'layout.salary.wage.total', module: 'layout', zh: '共 {total} 人', en: '{total} people' },
+  { key: 'layout.salary.wage.unit', module: 'layout', zh: '元 / 日', en: 'per day' },
   { key: 'layout.search.clear', module: 'layout', zh: '清空', en: 'Clear' },
   { key: 'layout.search.empty', module: 'layout', zh: '没有匹配的菜单', en: 'No matching menu' },
   { key: 'layout.search.hint', module: 'layout', zh: '可用 ↑ ↓ 选择，回车打开', en: 'Use ↑ ↓ to move, Enter to open' },

@@ -39,3 +39,26 @@ export interface SalaryListQuery {
   /** 考勤判定规则（JSON 字符串）：工时按它折算，和考勤页共用同一份 */
   settings?: string;
 }
+
+/** 两种工资：考勤工资（算最终工资）与实际工资（对照参考）。 */
+export type WageField = 'attendance' | 'actual';
+
+/** 工资设置弹窗里的一行。 */
+export interface SalaryWageItem {
+  id: number;
+  nickname: string;
+  departmentName: string;
+  position: string;
+  /** 考勤工资（元/日），未填 = null */
+  attendanceSalary: number | null;
+  /** 实际工资（元/日），未填 = null */
+  actualSalary: number | null;
+  /** enable / disable */
+  status: string;
+}
+
+export interface SalaryWageSaveItem {
+  userId: number;
+  /** 金额（元/日）；null = 清空 */
+  amount: number | null;
+}

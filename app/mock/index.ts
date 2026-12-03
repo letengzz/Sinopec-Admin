@@ -753,6 +753,37 @@ const routes: Route[] = [
     handler: () => fail('演示环境不支持导出工资表，请部署后再使用'),
   },
   {
+    // 工资设置弹窗：演示站按项目筛一遍账号，保存走只读闸门。
+    method: 'GET',
+    path: '/api/admin/salary/wages',
+    handler: ({ query }) => {
+      const departmentId = num(query, 'departmentId', 0);
+      const scope = departmentId ? departmentSubtree(departmentId) : null;
+      const users = scope
+        ? demoState.users.filter(
+            (user) => scope.has(user.departmentId) || user.departmentIds.some((id) => scope.has(id)),
+          )
+        : demoState.users;
+      return ok({
+        list: users.map((user) => ({
+          id: user.id,
+          nickname: user.nickname,
+          departmentName: user.departmentName,
+          position: user.position,
+          attendanceSalary: user.attendanceSalary,
+          actualSalary: user.actualSalary,
+          status: user.status,
+        })),
+        total: users.length,
+      });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/salary/wages',
+    handler: () => fail(demoReadonlyMessage()),
+  },
+  {
     // 工资页的项目筛选：真实后端走 business/salary 节点，演示站直接给部门表。
     method: 'GET',
     path: '/api/admin/salary/projects',

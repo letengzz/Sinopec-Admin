@@ -12,9 +12,12 @@ import {
   buildSalaryExportFile,
   computeFinalSalary,
   normalizeSalaryQuery,
+  normalizeWageField,
+  saveSalaryWages,
   type SalaryRow,
 } from '../server/utils/auth/salary-service';
 import { DEFAULT_ATTENDANCE_RULES } from '../server/utils/auth/attendance-rule-settings';
+import type { AdminContext } from '../server/utils/auth/rbac';
 
 function row(overrides: Partial<SalaryRow> = {}): SalaryRow {
   return {
@@ -160,5 +163,37 @@ describe('buildSalaryExportFile', () => {
     const last = rows[rows.length - 1]?.[0] as string;
     expect(last).toContain('admin');
     expect(last).toContain('trace-abc');
+  });
+});
+
+describe('saveSalaryWages 的入参校验', () => {
+  // 这些用例都在碰数据库之前就被拒绝，所以可以传一个空上下文。
+  const context = {} as AdminContext;
+
+  it('空列表直接拒绝：没有要改的人不该发一次写请求', async () => {
+    await expect(saveSalaryWages(context, 'attendance', [])).rejects.toThrow('没有要保存的工资');
+  });
+
+  it('金额缺失不允许：批量接口只提交改过的行，漏传等于数据被清空', async () => {
+    await expect(
+      saveSalaryWages(context, 'attendance', [{ userId: 1 }]),
+    ).rejects.toThrow('考勤工资必须是数字');
+  });
+
+  it('金额超上限在入参处就拒绝', async () => {
+    await expect(
+      saveSalaryWages(context, 'actual', [{ userId: 1, amount: 1e12 }]),
+    ).rejects.toThrow('实际工资需在');
+  });
+
+  it('一次最多 1000 人', async () => {
+    const items = Array.from({ length: 1001 }, (_, index) => ({ userId: index + 1, amount: 100 }));
+    await expect(saveSalaryWages(context, 'attendance', items)).rejects.toThrow('一次最多保存');
+  });
+
+  it('工资类型只认 attendance / actual', () => {
+    expect(normalizeWageField('attendance')).toBe('attendance');
+    expect(normalizeWageField('actual')).toBe('actual');
+    expect(() => normalizeWageField('other')).toThrow('工资类型不正确');
   });
 });

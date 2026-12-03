@@ -15,6 +15,7 @@ import {
   ElButton,
   ElCheckbox,
   ElDatePicker,
+  ElDialog,
   ElDrawer,
   ElInput,
   ElInputNumber,
@@ -39,12 +40,14 @@ import {
   exportSalaries,
   fetchSalaryProjects,
   fetchSalaryTemplates,
+  fetchSalaryWages,
   fetchSalaries,
+  saveSalaryWages,
   uploadSalaryTemplate,
   type SalaryTemplateItem,
 } from '../../../services/salary';
 import type { DepartmentItem } from '../../../types/permission';
-import type { SalaryItem, SalaryState } from '../../../types/salary';
+import type { SalaryItem, SalaryState, SalaryWageItem, WageField } from '../../../types/salary';
 import { saveBase64File } from '../../../utils/download';
 import {
   ATTENDANCE_SETTINGS_KEY,
@@ -57,7 +60,7 @@ import {
 definePageMeta({ layout: 'admin', keepalive: true, pageFill: true });
 defineOptions({ name: 'NomiAdminSalary' });
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { wrapRef: tableWrap, tableHeight } = useFillTable();
 const { isMobile } = useMobileLayout();
 useHead({ title: computed(() => t('layout.menu.salary')) });
@@ -223,6 +226,130 @@ function rowIndex(index: number): number {
   return (state.page - 1) * state.size + index + 1;
 }
 
+// --- 工资设置弹窗（考勤工资 / 实际工资）----------------------------------------
+
+const wageVisible = ref(false);
+const wageField = ref<WageField>('attendance');
+const wageLoading = ref(false);
+const wageSaving = ref(false);
+const wageRows = ref<SalaryWageItem[]>([]);
+/** 草稿：id → 金额（null = 清空）。保存时只提交和原值不同的行。 */
+const wageDrafts = ref(new Map<number, number | null>());
+const wageKeyword = ref('');
+const batchPosition = ref('');
+const batchAmount = ref<number | null>(null);
+
+const wageTitle = computed(() =>
+  t(
+    wageField.value === 'attendance'
+      ? 'layout.salary.wage.attendanceTitle'
+      : 'layout.salary.wage.actualTitle',
+  ),
+);
+
+function originalWage(row: SalaryWageItem): number | null {
+  return wageField.value === 'attendance' ? row.attendanceSalary : row.actualSalary;
+}
+
+/** 岗位下拉：按本地化排序，空职位的账号不参与批量（没法用空串当选项）。 */
+const positionOptions = computed(() =>
+  [...new Set(wageRows.value.map((row) => row.position).filter(Boolean))].sort((a, b) =>
+    a.localeCompare(b, locale.value === 'en' ? 'en' : 'zh-Hans-CN'),
+  ),
+);
+
+const filteredWageRows = computed(() => {
+  const keyword = wageKeyword.value.trim().toLowerCase();
+  if (!keyword) return wageRows.value;
+  return wageRows.value.filter((row) =>
+    [row.nickname, row.position, row.departmentName].some((value) =>
+      value.toLowerCase().includes(keyword),
+    ),
+  );
+});
+
+/** 改了还没保存的行数：标题栏/按钮上直接显示，避免以为改完就生效了。 */
+const wageChangedCount = computed(
+  () =>
+    wageRows.value.filter((row) => {
+      const draft = wageDrafts.value.get(row.id);
+      return draft !== undefined && draft !== originalWage(row);
+    }).length,
+);
+
+function openWageDialog(field: WageField): void {
+  wageField.value = field;
+  wageKeyword.value = '';
+  batchPosition.value = '';
+  batchAmount.value = null;
+  wageDrafts.value = new Map();
+  wageVisible.value = true;
+  void loadWages();
+}
+
+async function loadWages(): Promise<void> {
+  wageLoading.value = true;
+  try {
+    // 名单跟着页面上的项目筛选走：在某个项目里设置工资，不该顺手改到别的项目。
+    const result = await fetchSalaryWages({ departmentId: state.departmentId });
+    wageRows.value = result.list;
+    const drafts = new Map<number, number | null>();
+    for (const row of result.list) drafts.set(row.id, originalWage(row));
+    wageDrafts.value = drafts;
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    wageLoading.value = false;
+  }
+}
+
+function setWageDraft(id: number, value: number | null | undefined): void {
+  // ElInputNumber 清空时给 null；undefined 视同清空，不留在草稿里。
+  wageDrafts.value.set(id, value ?? null);
+}
+
+/** 按岗位批量填入：只改草稿，保存前还能逐人微调。 */
+function fillByPosition(): void {
+  if (!batchPosition.value || batchAmount.value === null) {
+    ElMessage.warning(t('layout.salary.wage.batchRequired'));
+    return;
+  }
+  let count = 0;
+  for (const row of wageRows.value) {
+    if (row.position !== batchPosition.value) continue;
+    wageDrafts.value.set(row.id, batchAmount.value);
+    count += 1;
+  }
+  ElMessage.success(t('layout.salary.wage.filled', { count }));
+}
+
+async function saveWages(): Promise<void> {
+  const items = wageRows.value
+    .filter((row) => {
+      const draft = wageDrafts.value.get(row.id);
+      return draft !== undefined && draft !== originalWage(row);
+    })
+    .map((row) => ({ userId: row.id, amount: wageDrafts.value.get(row.id) ?? null }));
+
+  if (items.length === 0) {
+    ElMessage.info(t('layout.salary.wage.noChange'));
+    return;
+  }
+
+  wageSaving.value = true;
+  try {
+    const result = await saveSalaryWages(wageField.value, items);
+    wageVisible.value = false;
+    ElMessage.success(t('layout.salary.wage.saved', { count: result.updated }));
+    // 最终工资跟着考勤工资变，列表必须重拉。
+    void load();
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    wageSaving.value = false;
+  }
+}
+
 async function load(): Promise<void> {
   if (state.loading) return;
   state.loading = true;
@@ -351,6 +478,12 @@ onMounted(() => {
         <ElButton @click="reset">{{ t('layout.salary.reset') }}</ElButton>
 
         <div class="salary-actions">
+          <button type="button" class="nomi-btn" @click="openWageDialog('attendance')">
+            <NomiIcon name="wallet" :size="15" />{{ t('layout.salary.wage.attendanceTitle') }}
+          </button>
+          <button type="button" class="nomi-btn" @click="openWageDialog('actual')">
+            <NomiIcon name="wallet" :size="15" />{{ t('layout.salary.wage.actualTitle') }}
+          </button>
           <button type="button" class="nomi-btn nomi-btn--primary" :disabled="exporting" @click="onExport">
             <NomiIcon name="external" :size="15" />{{ t('layout.salary.export') }}
           </button>
@@ -556,6 +689,112 @@ onMounted(() => {
         <ElButton type="primary" @click="saveSettings">{{ t('auth.common.save') }}</ElButton>
       </template>
     </ElDrawer>
+
+    <!--
+      工资设置：上面按岗位批量填入（同一岗位往往一个价），下面逐人微调。
+      批量只改草稿，保存前不会动库，所以填错了直接关掉就行。
+    -->
+    <ElDialog
+      v-model="wageVisible"
+      class="nomi-salary-wage"
+      :title="wageTitle"
+      :width="isMobile ? '94%' : '860px'"
+      append-to-body
+      align-center
+      destroy-on-close
+    >
+      <p class="settings-hint wage-hint">{{ t('layout.salary.wage.hint') }}</p>
+
+      <div class="wage-batch">
+        <span class="wage-batch-label">{{ t('layout.salary.wage.batchLabel') }}</span>
+        <ElSelect
+          v-model="batchPosition"
+          class="wage-batch-select"
+          :placeholder="t('layout.salary.wage.positionPlaceholder')"
+          filterable
+          clearable
+        >
+          <ElOption v-for="item in positionOptions" :key="item" :label="item" :value="item" />
+        </ElSelect>
+        <ElInputNumber
+          v-model="batchAmount"
+          class="wage-batch-amount"
+          :min="0"
+          :max="999999"
+          :precision="2"
+          :controls="false"
+          :placeholder="t('layout.salary.wage.amountPlaceholder')"
+        />
+        <span class="wage-unit">{{ t('layout.salary.wage.unit') }}</span>
+        <ElButton type="primary" plain @click="fillByPosition">
+          {{ t('layout.salary.wage.batchFill') }}
+        </ElButton>
+      </div>
+
+      <div class="wage-search">
+        <ElInput
+          v-model="wageKeyword"
+          class="wage-search-input"
+          :placeholder="t('layout.salary.wage.searchPlaceholder')"
+          clearable
+        />
+        <span class="wage-count">
+          {{ t('layout.salary.wage.total', { total: filteredWageRows.length }) }}
+          <em v-if="wageChangedCount">{{ t('layout.salary.wage.changed', { count: wageChangedCount }) }}</em>
+        </span>
+      </div>
+
+      <div v-loading="wageLoading" class="wage-table">
+        <ElTable :data="filteredWageRows" height="360" border :empty-text="t('layout.salary.wage.empty')">
+          <ElTableColumn :label="t('layout.salary.wage.person')" width="130" fixed="left">
+            <template #default="{ row }">
+              <span>{{ row.nickname || '—' }}</span>
+              <span v-if="row.status === 'disable'" class="wage-disabled">
+                {{ t('layout.salary.accountStatus.disable') }}
+              </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            :label="t('layout.salary.wage.project')"
+            min-width="160"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">{{ row.departmentName || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('layout.salary.wage.position')" width="120">
+            <template #default="{ row }">{{ row.position || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn
+            :label="
+              wageField === 'attendance'
+                ? t('layout.salary.wage.attendanceAmount')
+                : t('layout.salary.wage.actualAmount')
+            "
+            width="200"
+            align="right"
+          >
+            <template #default="{ row }">
+              <ElInputNumber
+                :model-value="wageDrafts.get(row.id) ?? null"
+                class="wage-input"
+                :min="0"
+                :max="999999"
+                :precision="2"
+                :controls="false"
+                @update:model-value="(value) => setWageDraft(row.id, value as number | null)"
+              />
+            </template>
+          </ElTableColumn>
+        </ElTable>
+      </div>
+
+      <template #footer>
+        <ElButton @click="wageVisible = false">{{ t('auth.common.cancel') }}</ElButton>
+        <ElButton type="primary" :loading="wageSaving" @click="saveWages">
+          {{ t('auth.common.save') }}
+        </ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -798,6 +1037,97 @@ onMounted(() => {
 
   .time-rule-label {
     font-weight: 500;
+  }
+}
+
+/* --- 工资设置弹窗 ----------------------------------------------------------- */
+.wage-hint {
+  margin: 0 0 12px;
+}
+
+.wage-batch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--nomi-border);
+  border-radius: 8px;
+  background: var(--nomi-bg-soft, transparent);
+}
+
+.wage-batch-label {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.wage-batch-select {
+  width: 160px;
+}
+
+.wage-batch-amount {
+  width: 120px;
+}
+
+.wage-unit {
+  color: var(--fg-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.wage-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 10px;
+}
+
+.wage-search-input {
+  width: 240px;
+}
+
+.wage-count {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.wage-count em {
+  margin-left: 6px;
+  color: var(--el-color-warning);
+  font-style: normal;
+}
+
+.wage-table :deep(.el-table__cell) {
+  padding: 6px 0;
+}
+
+.wage-input {
+  width: 100%;
+}
+
+/* 数字框去掉上下箭头后只剩输入区，右对齐和金额列的表头一致。 */
+.wage-input :deep(.el-input__inner) {
+  text-align: right;
+}
+
+.wage-disabled {
+  display: block;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+@media (max-width: 640px) {
+  .wage-batch-select,
+  .wage-batch-amount {
+    flex: 1 1 120px;
+    width: auto;
+  }
+
+  .wage-search-input {
+    flex: 1;
+    width: auto;
   }
 }
 </style>

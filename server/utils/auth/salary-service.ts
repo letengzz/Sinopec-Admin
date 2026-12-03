@@ -16,17 +16,17 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import * as XLSX from 'xlsx';
 import { getPool } from '../../database/pool';
+import { ApiError } from '../http';
 import { judgeAttendanceDay, resolveDayHours } from '../../../app/utils/attendance';
 import type { AttendanceRuleSettings } from '../../../app/utils/attendance';
-import {
-  parseAttendanceSettings,
-  standardDayHoursOf,
-} from './attendance-rule-settings';
+import { parseAttendanceSettings, standardDayHoursOf } from './attendance-rule-settings';
 import type { AdminContext } from './rbac';
 import {
   MAX_EXPORT_ROWS,
+  assertUsersInScope,
   buildUserListConditions,
   loadUserDepartments,
+  normalizeSalary,
   toSalaryAmount,
   type UserListQuery,
 } from './user-service';
@@ -285,14 +285,145 @@ async function querySalaryRows(
   };
 }
 
+/** 工资设置弹窗里的一行：只带设置工资需要的字段，不算工时、不查发放。 */
+export interface SalaryWageRow {
+  id: number;
+  nickname: string;
+  departmentName: string;
+  position: string;
+  /** 考勤工资（元/日），未填 = null */
+  attendanceSalary: number | null;
+  /** 实际工资（元/日），未填 = null */
+  actualSalary: number | null;
+  /** enable / disable */
+  status: string;
+}
+
+/**
+ * 工资设置弹窗的人员名单：当前数据范围内所有账号（不分页）。
+ *
+ * 为什么不分页：按岗位批量填工资时要一次改一批人，分页会把同一岗位拆到几页里。
+ * 上限沿用导出的 5000 行，正常规模的公司够用；超了也只影响这个弹窗，不影响列表。
+ */
+export async function listSalaryWages(
+  context: AdminContext,
+  query: SalaryListQuery,
+): Promise<SalaryWageRow[]> {
+  const { where, params, departments } = await buildUserListConditions(
+    context,
+    toUserListQuery(query),
+  );
+  const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const pool = getPool();
+  const [rows] = await pool.query<SalaryDbRow[]>(
+    `SELECT \`id\`,\`username\`,\`nickname\`,${primaryDepartmentSql()} AS \`department_id\`,\`position\`,
+            \`attendance_salary\`,\`actual_salary\`,\`status\`
+       FROM \`user\` ${clause}
+      ORDER BY \`id\` ASC
+      LIMIT ?`,
+    [...params, MAX_EXPORT_ROWS],
+  );
+
+  const departmentNames = new Map(departments.map((dept) => [dept.id, dept.name]));
+  const projectMap = await loadUserDepartments(rows.map((row) => Number(row.id)));
+  return rows.map((row) => ({
+    id: Number(row.id),
+    nickname: String(row.nickname ?? ''),
+    departmentName: joinDepartmentNames(
+      Number(row.department_id ?? 0),
+      projectMap.get(Number(row.id)) ?? [],
+      departmentNames,
+    ),
+    position: String(row.position ?? ''),
+    attendanceSalary: toSalaryAmount(row.attendance_salary),
+    actualSalary: toSalaryAmount(row.actual_salary),
+    status: String(row.status ?? 'enable'),
+  }));
+}
+
+/** 两种工资：考勤工资（算最终工资用）与实际工资（对照 / 发放参考）。 */
+export type WageField = 'attendance' | 'actual';
+
+const WAGE_COLUMN: Record<WageField, string> = {
+  attendance: 'attendance_salary',
+  actual: 'actual_salary',
+};
+
+const WAGE_LABEL: Record<WageField, string> = {
+  attendance: '考勤工资',
+  actual: '实际工资',
+};
+
+/** 一次最多改多少人：按岗位批量填可能一次上百，给个明确上限防止误提交整库。 */
+const MAX_WAGE_ITEMS = 1000;
+
+export function normalizeWageField(value: unknown): WageField {
+  if (value === 'attendance' || value === 'actual') return value;
+  throw new ApiError('工资类型不正确');
+}
+
+/**
+ * 批量写工资。
+ *
+ * 只更新传上来的这些人、这一个字段，另一列原样保留 —— 前端只提交改过的行，
+ * 所以「只改实际工资」不会顺手把考勤工资清掉。
+ *
+ * 写之前统一过 `assertUsersInScope`：数据范围是硬边界，前端传谁的 id 都不能越权。
+ */
+export async function saveSalaryWages(
+  context: AdminContext,
+  field: WageField,
+  items: unknown,
+): Promise<{ field: WageField; updated: number }> {
+  if (!Array.isArray(items) || items.length === 0) throw new ApiError('没有要保存的工资');
+  if (items.length > MAX_WAGE_ITEMS) throw new ApiError(`一次最多保存 ${MAX_WAGE_ITEMS} 人的工资`);
+
+  const label = WAGE_LABEL[field];
+  const amounts = new Map<number, number | null>();
+  for (const raw of items) {
+    const item = (raw ?? {}) as { userId?: unknown; amount?: unknown };
+    const userId = Number(item.userId);
+    if (!Number.isInteger(userId) || userId <= 0) throw new ApiError('人员不正确');
+    const amount = normalizeSalary(item.amount, label);
+    // undefined = 调用方漏传了金额。这里不接受「不改」的语义：批量接口只提交改过的行。
+    if (amount === undefined) throw new ApiError(`${label}必须是数字`);
+    amounts.set(userId, amount);
+  }
+
+  await assertUsersInScope(
+    context,
+    [...amounts.keys()].map((id) => ({ id })),
+  );
+
+  const column = WAGE_COLUMN[field];
+  const pool = getPool();
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    for (const [userId, amount] of amounts) {
+      await connection.query(
+        `UPDATE \`user\` SET \`${column}\` = ?, \`update_time\` = ? WHERE \`id\` = ?`,
+        [amount, Math.floor(Date.now() / 1000), userId],
+      );
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+
+  return { field, updated: amounts.size };
+}
+
 export async function listSalaries(
   context: AdminContext,
   query: SalaryListQuery,
 ): Promise<{ list: SalaryRow[]; total: number; page: number; limit: number }> {
   const { rows, total } = await querySalaryRows(
     context,
-    query,
-    query.limit,
+    query,    query.limit,
     (query.page - 1) * query.limit,
   );
   return { list: rows, total, page: query.page, limit: query.limit };

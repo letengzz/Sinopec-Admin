@@ -6,7 +6,13 @@
  */
 import { apiFetch } from '../utils/request';
 import type { DepartmentItem, SpreadsheetFile } from '../types/permission';
-import type { SalaryListQuery, SalaryListResult } from '../types/salary';
+import type {
+  SalaryListQuery,
+  SalaryListResult,
+  SalaryWageItem,
+  SalaryWageSaveItem,
+  WageField,
+} from '../types/salary';
 
 export function fetchSalaries(query: SalaryListQuery = {}): Promise<SalaryListResult> {
   return apiFetch<SalaryListResult>('/api/admin/salary/list', { query: { ...query } });
@@ -22,6 +28,26 @@ export function exportSalaries(
 /** 项目筛选下拉：走工资自己的节点，项目管理员也能拿到（部门管理接口会 401）。 */
 export function fetchSalaryProjects(): Promise<{ list: DepartmentItem[]; total: number }> {
   return apiFetch<{ list: DepartmentItem[]; total: number }>('/api/admin/salary/projects');
+}
+
+/** 工资设置弹窗的人员名单：不分页，按岗位批量填时要一次看全同一岗位的人。 */
+export function fetchSalaryWages(
+  query: SalaryListQuery = {},
+): Promise<{ list: SalaryWageItem[]; total: number }> {
+  return apiFetch<{ list: SalaryWageItem[]; total: number }>('/api/admin/salary/wages', {
+    query: { ...query },
+  });
+}
+
+/** 批量保存工资：只提交改过的行，另一列不会被清空。 */
+export function saveSalaryWages(
+  field: WageField,
+  items: SalaryWageSaveItem[],
+): Promise<{ field: WageField; updated: number }> {
+  return apiFetch<{ field: WageField; updated: number }>('/api/admin/salary/wages', {
+    method: 'POST',
+    body: { field, items },
+  });
 }
 
 /** 工资导出模板：服务端只回元信息，原件在导出时按 id 取用。 */
