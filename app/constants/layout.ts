@@ -113,6 +113,7 @@ export const MENU_LIST: readonly NomiMenuItem[] = [
       { path: '/admin/system/users', title: 'layout.menu.users', icon: 'users' },
       { path: '/admin/system/notices', title: 'layout.menu.notices', icon: 'notice' },
       { path: '/admin/system/departments', title: 'layout.menu.departments', icon: 'department' },
+      { path: '/admin/system/positions', title: 'layout.menu.positions', icon: 'position' },
       { path: '/admin/system/roles', title: 'layout.menu.roles', icon: 'role' },
       { path: '/admin/system/rules', title: 'layout.menu.rules', icon: 'menu' },
       { path: '/admin/system/languages', title: 'layout.menu.languages', icon: 'language' },

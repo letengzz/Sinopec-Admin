@@ -155,7 +155,8 @@
       "notices": "通知公告",
       "monitor": "系统监控",
       "onlineUsers": "在线用户",
-      "systemLogs": "系统日志"
+      "systemLogs": "系统日志",
+      "positions": "职位管理"
     },
     "header": {
       "menu": "主导航",
@@ -1229,6 +1230,25 @@
       "weighHint": "数值越大越靠前，同级按它排序",
       "rootStatusLocked": "顶级项目始终启用，不能停用",
       "rootDeleteLocked": "顶级项目不能删除"
+    },
+    "position": {
+      "title": "职位管理",
+      "add": "新建职位",
+      "edit": "编辑职位",
+      "name": "职位名称",
+      "department": "所属项目",
+      "weigh": "排序权重",
+      "weighHint": "数值越大越靠前，同一项目内按它排序",
+      "statusHint": "停用后不再用于新的人员资料，已有资料不受影响",
+      "empty": "这个项目下还没有职位",
+      "emptySelect": "先在左侧选择一个项目",
+      "ancestor": "上级",
+      "scopeHint": "只显示本公司及下级项目的职位",
+      "scopeLocked": "上级项目仅用于显示层级，不能在这里维护职位",
+      "listSummary": "共 {count} 个职位",
+      "duplicate": "同一项目下已有同名职位",
+      "deleteHint": "删除后不影响已有人员的职位文字",
+      "updateTime": "更新时间"
     },
     "notice": {
       "title": "通知公告",

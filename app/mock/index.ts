@@ -17,6 +17,7 @@ import type {
   ApiEnvelope,
   DepartmentItem,
   InitPayload,
+  PositionItem,
   NoticeItem,
   RoleItem,
   UserItem,
@@ -1040,6 +1041,93 @@ const routes: Route[] = [
     handler: ({ body }) => {
       const id = bodyNum(body, 'id');
       if (!deleteById(demoState.departments, id)) return fail('项目不存在');
+      return ok({ id });
+    },
+  },
+
+  // 职位
+  {
+    method: 'GET',
+    path: '/api/admin/positions/tree',
+    handler: () => {
+      // 演示站按「全量视角」给：所有项目都可维护，不做范围裁剪。
+      const list = demoState.departments.map((dept) => ({
+        id: dept.id,
+        pid: dept.pid,
+        name: dept.name,
+        weigh: dept.weigh,
+        status: dept.status,
+        inScope: true,
+        positionCount: demoState.positions.filter((item) => item.departmentId === dept.id).length,
+      }));
+      return ok({ list, total: list.length });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/admin/positions/list',
+    handler: ({ query }) => {
+      const departmentId = Number(str(query, 'departmentId'));
+      const list = demoState.positions
+        .filter((item) => item.departmentId === departmentId)
+        .sort((a, b) => b.weigh - a.weigh || a.id - b.id);
+      return ok({ list, total: list.length });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/positions/add',
+    handler: ({ body }) => {
+      const departmentId = bodyNum(body, 'departmentId');
+      const name = bodyStr(body, 'name').trim();
+      if (!name) return fail('职位名称不能为空');
+      if (!departmentId) return fail('请选择所属项目');
+      const duplicated = demoState.positions.some(
+        (item) => item.departmentId === departmentId && item.name === name,
+      );
+      if (duplicated) return fail('同一项目下已有同名职位');
+      const id = demoState.seq.position++;
+      const position: PositionItem = {
+        id,
+        departmentId,
+        name,
+        weigh: bodyNum(body, 'weigh'),
+        status: bodyNum(body, 'status') || 1,
+        createTime: now(),
+        updateTime: now(),
+      };
+      demoState.positions.push(position);
+      return ok({ id });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/positions/edit',
+    handler: ({ body }) => {
+      const id = bodyNum(body, 'id');
+      const position = demoState.positions.find((item) => item.id === id);
+      if (!position) return fail('职位不存在');
+      const name = bodyStr(body, 'name').trim();
+      if (!name) return fail('职位名称不能为空');
+      const departmentId = bodyNum(body, 'departmentId') || position.departmentId;
+      const duplicated = demoState.positions.some(
+        (item) => item.id !== id && item.departmentId === departmentId && item.name === name,
+      );
+      if (duplicated) return fail('同一项目下已有同名职位');
+      position.name = name;
+      position.departmentId = departmentId;
+      position.weigh = bodyNum(body, 'weigh');
+      position.status = bodyNum(body, 'status') || position.status;
+      position.updateTime = now();
+      return ok({ id });
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/positions/del',
+    handler: ({ body }) => {
+      const id = bodyNum(body, 'id');
+      if (!deleteById(demoState.positions, id)) return fail('职位不存在');
       return ok({ id });
     },
   },

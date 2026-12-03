@@ -123,6 +123,38 @@ export interface DepartmentNode extends DepartmentItem {
   children: DepartmentNode[];
 }
 
+/** 职位：挂在某个项目下的岗位字典，同一项目内名称唯一。 */
+export interface PositionItem {
+  id: number;
+  departmentId: number;
+  name: string;
+  weigh: number;
+  status: number;
+  createTime: number;
+  updateTime: number;
+}
+
+/**
+ * 职位管理左侧的项目节点。
+ *
+ * `inScope=false` 的是**祖先项目**：为了让「架设队的管理员」看得见自己在
+ * 石家庄炼化下面，服务端把上级也带回来了，但只用于显示层级，不能选、不能改。
+ */
+export interface PositionDepartmentItem {
+  id: number;
+  pid: number;
+  name: string;
+  weigh: number;
+  status: number;
+  inScope: boolean;
+  /** 直属职位数；祖先节点不统计 */
+  positionCount: number;
+}
+
+export interface PositionDepartmentNode extends PositionDepartmentItem {
+  children: PositionDepartmentNode[];
+}
+
 export interface AdminLogItem {
   id: number;
   user_id: number;

@@ -61,6 +61,25 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     KEY \`idx_name\` (\`name\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='部门表'`,
 
+  // 职位：挂在项目下的岗位字典。
+  //
+  // 一个职位属于**一个**项目（石家庄炼化-架设队 的「架子工」不该出现在别的项目里），
+  // 名称在同一项目内唯一 —— 同名职位会让「按职位统计人数」没法做，也容易在
+  // 下拉里选错。职位只是字典，不参与权限判定（权限永远是角色的事）。
+  `CREATE TABLE IF NOT EXISTS \`position\` (
+    \`id\` int unsigned NOT NULL AUTO_INCREMENT,
+    \`department_id\` int unsigned NOT NULL DEFAULT 0 COMMENT '所属项目 department.id',
+    \`name\` varchar(50) NOT NULL DEFAULT '' COMMENT '职位名称',
+    \`weigh\` int NOT NULL DEFAULT 0 COMMENT '排序权重，越大越前',
+    \`status\` tinyint(1) NOT NULL DEFAULT 1 COMMENT '1 启用 / 0 停用',
+    \`create_time\` bigint NOT NULL DEFAULT 0,
+    \`update_time\` bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (\`id\`),
+    UNIQUE KEY \`uk_department_name\` (\`department_id\`,\`name\`),
+    KEY \`idx_department\` (\`department_id\`),
+    KEY \`idx_status\` (\`status\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='职位表'`,
+
   // 账号表。**不再有「账号类型」字段**：一个人和后台的关系只有「他有哪些角色」。
   // 角色本身就能表达「只读」「普通员工」「管理员」，多一个 type 字段等于两套真相。
   //

@@ -330,6 +330,40 @@ async function addDepartmentMenu(pool: Pool): Promise<void> {
 }
 
 /**
+ * 职位管理：补菜单节点 + 给「能管项目 / 能管账号」的角色补授权。
+ *
+ * 用两个锚点而不是一个：项目管理员（有 system/department/index）和人事
+ * （有 system/user/index）都该维护职位，锚在单个节点上会漏掉另一批人。
+ * 表结构由 SCHEMA_STATEMENTS 在迁移之前建好（CREATE TABLE IF NOT EXISTS），
+ * 这里只补权限节点 —— 节点是数据，不是结构，种子只在空库时填。
+ */
+async function addPositionMenu(pool: Pool): Promise<void> {
+  const ts = Math.floor(Date.now() / 1000);
+  const systemDir = await ruleIdByName(pool, 'system');
+  if (!systemDir) return;
+
+  let targetId = await ruleIdByName(pool, 'system/position');
+  if (!targetId) {
+    const [inserted] = await pool.query<ResultSetHeader>(
+      "INSERT INTO `permission_rule` (`pid`,`type`,`title`,`name`,`path`,`icon`,`weigh`,`status`,`create_time`,`update_time`) VALUES (?, 'menu', 'layout.menu.positions', 'system/position', '/admin/system/positions', 'position', 45, 1, ?, ?)",
+      [systemDir, ts, ts],
+    );
+    targetId = inserted.insertId;
+  }
+  if (!targetId) return;
+
+  const actions = await ensureRuleNodes(pool, 'system/position', [
+    { name: 'system/position/index', title: 'auth.action.view' },
+    { name: 'system/position/add', title: 'auth.action.add' },
+    { name: 'system/position/edit', title: 'auth.action.edit' },
+    { name: 'system/position/del', title: 'auth.action.delete' },
+  ]);
+  const granted = [targetId, ...actions.values()];
+  await grantRulesToRolesWith(pool, 'system/department/index', granted);
+  await grantRulesToRolesWith(pool, 'system/user/index', granted);
+}
+
+/**
  * 5) 操作日志改成「所有账号的日志」。
  *
  * 之前非超管只能看自己的日志，日志页对普通管理员形同虚设。现在日志是团队
@@ -1635,6 +1669,10 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-02-sync-deduction-difference-rule', run: syncDeductionDifferenceRule },
   // 用户管理新增「项目 / 角色筛选」与「批量修改角色 / 项目」：这批按钮、弹窗与提示文案。
   { name: '2026-12-02-sync-user-batch-assign-entries', run: syncLanguageSeedEntries },
+  // 系统管理新增「职位管理」：按项目管理建菜单与四个按钮，并给能管项目/账号的角色授权。
+  { name: '2026-12-02-add-position-menu', run: addPositionMenu },
+  // 职位管理的界面词条（菜单名、表单、空态、范围提示）。
+  { name: '2026-12-02-sync-position-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

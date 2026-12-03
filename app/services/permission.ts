@@ -13,6 +13,8 @@ import type {
   LoginPayload,
   LoginResult,
   NoticeItem,
+  PositionDepartmentItem,
+  PositionItem,
   RoleItem,
   SpreadsheetFile,
   UserImportResult,
@@ -127,6 +129,51 @@ export function editDepartment(
 
 export function deleteDepartment(id: number): Promise<{ id: number }> {
   return apiFetch<{ id: number }>('/api/admin/departments/del', { method: 'POST', body: { id } });
+}
+
+// --- 职位 --------------------------------------------------------------------
+
+export interface PositionListResult {
+  list: PositionItem[];
+  total: number;
+}
+
+/** 左侧树：可见项目 + 祖先项目（`inScope=false` 只用于显示层级）。 */
+export function fetchPositionDepartments(): Promise<{
+  list: PositionDepartmentItem[];
+  total: number;
+}> {
+  return apiFetch<{ list: PositionDepartmentItem[]; total: number }>(
+    '/api/admin/positions/tree',
+  );
+}
+
+export function fetchPositions(departmentId: number): Promise<PositionListResult> {
+  return apiFetch<PositionListResult>('/api/admin/positions/list', {
+    query: { departmentId },
+  });
+}
+
+export interface PositionPayload {
+  id?: number;
+  name: string;
+  departmentId: number;
+  weigh: number;
+  status: number;
+}
+
+export function addPosition(payload: PositionPayload): Promise<{ id: number }> {
+  return apiFetch<{ id: number }>('/api/admin/positions/add', { method: 'POST', body: payload });
+}
+
+export function editPosition(
+  payload: PositionPayload & { id: number },
+): Promise<{ id: number }> {
+  return apiFetch<{ id: number }>('/api/admin/positions/edit', { method: 'POST', body: payload });
+}
+
+export function deletePosition(id: number): Promise<{ id: number }> {
+  return apiFetch<{ id: number }>('/api/admin/positions/del', { method: 'POST', body: { id } });
 }
 
 // --- 账号 --------------------------------------------------------------------

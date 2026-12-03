@@ -18,6 +18,7 @@ import type {
   DepartmentItem,
   MenuNode,
   NoticeItem,
+  PositionItem,
   RoleItem,
   RuleType,
   UserItem,
@@ -268,6 +269,32 @@ export function buildRoles(users: readonly UserItem[]): RoleItem[] {
       updateTime: ago(20),
     };
   });
+}
+
+/**
+ * 演示用的职位：每个项目 2~3 个，名字取自 `POSITIONS`，同一个项目内不重复。
+ * 数量随项目走，左侧树的角标才有东西可显示。
+ */
+export function buildPositions(): PositionItem[] {
+  const names = ['项目经理', '技术员', '安全员', '资料员'];
+  const list: PositionItem[] = [];
+  let id = 1;
+  for (const dept of SEED_DEPARTMENTS) {
+    const count = dept.pid === 0 ? 2 : 3;
+    for (let index = 0; index < count; index += 1) {
+      list.push({
+        id,
+        departmentId: dept.id,
+        name: names[index % names.length] ?? '职员',
+        weigh: (count - index) * 10,
+        status: 1,
+        createTime: ago(90),
+        updateTime: ago(20),
+      });
+      id += 1;
+    }
+  }
+  return list;
 }
 
 export function buildDepartments(users: readonly UserItem[]): DepartmentItem[] {
@@ -700,6 +727,7 @@ export interface DemoState {
   rules: AdminRule[];
   roles: RoleItem[];
   departments: DepartmentItem[];
+  positions: PositionItem[];
   users: UserItem[];
   notices: NoticeItem[];
   logs: AdminLogItem[];
@@ -713,7 +741,16 @@ export interface DemoState {
   /** 当前登录账号名；登录接口写它，init / profile 读它。 */
   currentUsername: string;
   /** 各表下一个可用 id，避免新增后和种子 id 撞车。 */
-  seq: { user: number; role: number; department: number; notice: number; rule: number; language: number; entry: number };
+  seq: {
+    user: number;
+    role: number;
+    department: number;
+    position: number;
+    notice: number;
+    rule: number;
+    language: number;
+    entry: number;
+  };
 }
 
 export function createDemoState(): DemoState {
@@ -723,6 +760,7 @@ export function createDemoState(): DemoState {
     rules,
     roles: buildRoles(users),
     departments: buildDepartments(users),
+    positions: buildPositions(),
     users,
     notices: buildNotices(),
     logs: buildAdminLogs(users, rules),
@@ -738,6 +776,7 @@ export function createDemoState(): DemoState {
       user: 100,
       role: 100,
       department: 100,
+      position: 1000,
       notice: 1000,
       rule: 1000,
       language: 100,

@@ -77,6 +77,13 @@ export const SEED_RULES: readonly RuleSeed[] = [
   { id: 45, pid: 42, type: 'button', name: 'system/department/edit', path: '', title: 'auth.action.edit' },
   { id: 46, pid: 42, type: 'button', name: 'system/department/del', path: '', title: 'auth.action.delete' },
 
+  // 职位管理：挂在项目下的岗位字典，与「项目管理」同一套粒度。
+  { id: 82, pid: 15, type: 'menu', name: 'system/position', path: '/admin/system/positions', title: 'layout.menu.positions', icon: 'position', weigh: 45 },
+  { id: 83, pid: 82, type: 'button', name: 'system/position/index', path: '', title: 'auth.action.view' },
+  { id: 84, pid: 82, type: 'button', name: 'system/position/add', path: '', title: 'auth.action.add' },
+  { id: 85, pid: 82, type: 'button', name: 'system/position/edit', path: '', title: 'auth.action.edit' },
+  { id: 86, pid: 82, type: 'button', name: 'system/position/del', path: '', title: 'auth.action.delete' },
+
   // 通知公告：字段口径见 announcement 表；权重落在用户(60)与部门(50)之间
   { id: 64, pid: 15, type: 'menu', name: 'system/notice', path: '/admin/system/notices', title: 'layout.menu.notices', icon: 'notice', weigh: 55 },
   { id: 65, pid: 64, type: 'button', name: 'system/notice/index', path: '', title: 'auth.action.view' },
@@ -146,6 +153,7 @@ export const SEED_ROLES: readonly RoleSeed[] = [
       70, 71, 72, 73, 75, 76, 77, 78,
       4, 5, 6, 7, 8, 40, 41, 80, 81,
       42, 43, 44, 45, 46,
+      82, 83, 84, 85, 86,
       64, 65, 66, 67, 68,
       16, 17, 18,
       19, 20, 21, 22,

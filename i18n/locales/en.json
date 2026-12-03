@@ -155,7 +155,8 @@
       "notices": "Notices",
       "monitor": "System Monitor",
       "onlineUsers": "Online Users",
-      "systemLogs": "System Logs"
+      "systemLogs": "System Logs",
+      "positions": "Positions"
     },
     "header": {
       "menu": "Main navigation",
@@ -1229,6 +1230,25 @@
       "weighHint": "Higher value sorts first among siblings",
       "rootStatusLocked": "Top-level projects are always enabled and cannot be disabled",
       "rootDeleteLocked": "Top-level projects cannot be deleted"
+    },
+    "position": {
+      "title": "Positions",
+      "add": "New position",
+      "edit": "Edit position",
+      "name": "Position name",
+      "department": "Project",
+      "weigh": "Sort weight",
+      "weighHint": "Higher value sorts first within the project",
+      "statusHint": "Disabled positions are no longer offered for new profiles",
+      "empty": "No positions in this project yet",
+      "emptySelect": "Select a project on the left",
+      "ancestor": "Parent",
+      "scopeHint": "Only positions of your project and its sub-projects are shown",
+      "scopeLocked": "Parent projects are shown for context only",
+      "listSummary": "{count} positions",
+      "duplicate": "A position with this name already exists in the project",
+      "deleteHint": "Deleting does not change the position text already saved on people",
+      "updateTime": "Updated"
     },
     "notice": {
       "title": "Notices",

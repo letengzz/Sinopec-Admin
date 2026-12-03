@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1235 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1253 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -155,6 +155,23 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'auth.notice.titleRequired', module: 'auth', zh: '请输入公告标题', en: 'Please enter a title' },
   { key: 'auth.notice.top', module: 'auth', zh: '置顶', en: 'Top' },
   { key: 'auth.notice.uploadImageFailed', module: 'auth', zh: '图片上传失败，请重试', en: 'Image upload failed, please retry' },
+  { key: 'auth.position.add', module: 'auth', zh: '新建职位', en: 'New position' },
+  { key: 'auth.position.ancestor', module: 'auth', zh: '上级', en: 'Parent' },
+  { key: 'auth.position.deleteHint', module: 'auth', zh: '删除后不影响已有人员的职位文字', en: 'Deleting does not change the position text already saved on people' },
+  { key: 'auth.position.department', module: 'auth', zh: '所属项目', en: 'Project' },
+  { key: 'auth.position.duplicate', module: 'auth', zh: '同一项目下已有同名职位', en: 'A position with this name already exists in the project' },
+  { key: 'auth.position.edit', module: 'auth', zh: '编辑职位', en: 'Edit position' },
+  { key: 'auth.position.empty', module: 'auth', zh: '这个项目下还没有职位', en: 'No positions in this project yet' },
+  { key: 'auth.position.emptySelect', module: 'auth', zh: '先在左侧选择一个项目', en: 'Select a project on the left' },
+  { key: 'auth.position.listSummary', module: 'auth', zh: '共 {count} 个职位', en: '{count} positions' },
+  { key: 'auth.position.name', module: 'auth', zh: '职位名称', en: 'Position name' },
+  { key: 'auth.position.scopeHint', module: 'auth', zh: '只显示本公司及下级项目的职位', en: 'Only positions of your project and its sub-projects are shown' },
+  { key: 'auth.position.scopeLocked', module: 'auth', zh: '上级项目仅用于显示层级，不能在这里维护职位', en: 'Parent projects are shown for context only' },
+  { key: 'auth.position.statusHint', module: 'auth', zh: '停用后不再用于新的人员资料，已有资料不受影响', en: 'Disabled positions are no longer offered for new profiles' },
+  { key: 'auth.position.title', module: 'auth', zh: '职位管理', en: 'Positions' },
+  { key: 'auth.position.updateTime', module: 'auth', zh: '更新时间', en: 'Updated' },
+  { key: 'auth.position.weigh', module: 'auth', zh: '排序权重', en: 'Sort weight' },
+  { key: 'auth.position.weighHint', module: 'auth', zh: '数值越大越靠前，同一项目内按它排序', en: 'Higher value sorts first within the project' },
   { key: 'auth.role.account', module: 'auth', zh: '账号', en: 'Account' },
   { key: 'auth.role.add', module: 'auth', zh: '新建角色', en: 'New role' },
   { key: 'auth.role.allPermissions', module: 'auth', zh: '超级管理员拥有全部权限，无需逐个勾选', en: 'Super admins have all permissions; no need to check them one by one' },
@@ -707,6 +724,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.menu.onlineUsers', module: 'layout', zh: '在线用户', en: 'Online Users' },
   { key: 'layout.menu.orderDetail', module: 'layout', zh: '订单详情', en: 'Order Detail' },
   { key: 'layout.menu.orders', module: 'layout', zh: '订单列表', en: 'Orders' },
+  { key: 'layout.menu.positions', module: 'layout', zh: '职位管理', en: 'Positions' },
   { key: 'layout.menu.profile', module: 'layout', zh: '个人中心', en: 'Profile' },
   { key: 'layout.menu.roles', module: 'layout', zh: '角色管理', en: 'Roles' },
   { key: 'layout.menu.rules', module: 'layout', zh: '菜单管理', en: 'Menus' },
