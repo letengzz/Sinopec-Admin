@@ -245,6 +245,46 @@ export async function listPositions(
   return rows.map(toItem);
 }
 
+/**
+ * 解析 `departmentIds=1,2,3` 这类批量参数。纯函数，方便单测。
+ *
+ * 容错是刻意的：前端 join 出来的串里可能带空格、重复、空段；非法值直接丢掉，
+ * 而不是整个请求报错 —— 下拉拉不到顶多是「选不了职位」，不值得让用户看到红字。
+ * 上限 50 只是防滥用（一个人不会有几十个项目），超出的部分丢掉。
+ */
+export function parseDepartmentIds(raw: unknown): number[] {
+  const text = Array.isArray(raw) ? raw.join(',') : typeof raw === 'string' ? raw : '';
+  const ids = text
+    .split(',')
+    .map((piece) => Number(piece.trim()))
+    .filter((id) => Number.isInteger(id) && id > 0);
+  return [...new Set(ids)].slice(0, 50);
+}
+
+/**
+ * 批量取多个项目下的**启用**职位：用户表单的职位下拉用。
+ *
+ * 与管理页的 `listPositions` 有两处不同：
+ *   1. 一次拿多个项目（用户可以有多个项目），前端才能按项目分组渲染；
+ *   2. 只要 status=1。停用职位不该再被安排给新的人 —— 历史资料里已经写着
+ *      停用职位的，由前端拿当前文本兜底显示，不依赖这里返回。
+ */
+export async function listEnabledPositionsForDepartments(
+  scope: DepartmentScope,
+  departmentIds: number[],
+): Promise<PositionItem[]> {
+  const ids = [...new Set(departmentIds)].filter((id) => Number.isInteger(id) && id > 0);
+  if (ids.length === 0) return [];
+  // 逐个校验「存在 + 在范围内」，越界一次就整单拒绝，避免有人拿 id 试探别人的项目。
+  for (const id of ids) await assertPositionDepartment(scope, id);
+  const pool = getPool();
+  const [rows] = await pool.query<PositionDbRow[]>(
+    'SELECT `id`,`department_id`,`name`,`weigh`,`status`,`create_time`,`update_time` FROM `position` WHERE `department_id` IN (?) AND `status` = 1 ORDER BY `weigh` DESC, `id` ASC',
+    [ids],
+  );
+  return rows.map(toItem);
+}
+
 export async function createPosition(input: PositionInput): Promise<number> {
   await assertUniquePositionName(input.departmentId, input.name);
   const pool = getPool();

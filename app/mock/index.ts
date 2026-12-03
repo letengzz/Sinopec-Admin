@@ -1075,6 +1075,23 @@ const routes: Route[] = [
     },
   },
   {
+    // 用户表单的职位下拉：多个项目一次给全，前端按项目分组；只要启用的。
+    method: 'GET',
+    path: '/api/admin/positions/options',
+    handler: ({ query }) => {
+      const ids = new Set(
+        str(query, 'departmentIds')
+          .split(',')
+          .map((piece) => Number(piece.trim()))
+          .filter((id) => Number.isInteger(id) && id > 0),
+      );
+      const list = demoState.positions
+        .filter((item) => ids.has(item.departmentId) && item.status === 1)
+        .sort((a, b) => b.weigh - a.weigh || a.id - b.id);
+      return ok({ list, total: list.length });
+    },
+  },
+  {
     method: 'POST',
     path: '/api/admin/positions/add',
     handler: ({ body }) => {

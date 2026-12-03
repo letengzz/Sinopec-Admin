@@ -154,6 +154,17 @@ export function fetchPositions(departmentId: number): Promise<PositionListResult
   });
 }
 
+/**
+ * 用户表单的职位下拉：一次取多个项目下的启用职位（按项目分组渲染）。
+ *
+ * 走 `options` 而不是 `list`：后者要 `system/position/index`，只管账号的人会 401。
+ */
+export function fetchPositionOptions(departmentIds: number[]): Promise<PositionListResult> {
+  return apiFetch<PositionListResult>('/api/admin/positions/options', {
+    query: { departmentIds: departmentIds.join(',') },
+  });
+}
+
 export interface PositionPayload {
   id?: number;
   name: string;

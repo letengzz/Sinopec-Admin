@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1253 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1257 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -338,6 +338,10 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'auth.user.password', module: 'auth', zh: '密码', en: 'Password' },
   { key: 'auth.user.passwordHint', module: 'auth', zh: '至少 6 位；编辑时请用「重置密码」', en: 'At least 6 characters; use Reset password when editing' },
   { key: 'auth.user.position', module: 'auth', zh: '职位', en: 'Position' },
+  { key: 'auth.user.positionEmpty', module: 'auth', zh: '所选项目下暂无职位', en: 'No positions in the selected projects' },
+  { key: 'auth.user.positionHint', module: 'auth', zh: '职位来自「职位管理」里所选项目的岗位，先选项目再挑；项目下没有合适的，去职位管理新建', en: 'Positions come from the selected projects in Position management. Pick a project first; add missing ones there' },
+  { key: 'auth.user.positionLegacy', module: 'auth', zh: '原职位（不在所选项目下）', en: 'Original position (not in the selected projects)' },
+  { key: 'auth.user.positionPickProject', module: 'auth', zh: '请先选择项目', en: 'Select a project first' },
   { key: 'auth.user.previewAction', module: 'auth', zh: '结果', en: 'Result' },
   { key: 'auth.user.previewHint', module: 'auth', zh: '带红色说明的行不会导入', en: 'Rows with red notes will not be imported' },
   { key: 'auth.user.previewMore', module: 'auth', zh: '另有 {count} 行未展示，导入时会一并处理', en: '{count} more rows are not shown here but will be processed' },

@@ -30,6 +30,7 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
+  ElOptionGroup,
   ElPagination,
   ElRadioButton,
   ElRadioGroup,
@@ -62,6 +63,7 @@ import {
   fetchAssignableRoles,
   fetchDepartments,
   fetchLogs,
+  fetchPositionOptions,
   fetchUserBankInfo,
   fetchUserImportTemplate,
   fetchUsers,
@@ -76,6 +78,7 @@ import type {
   AdminLogItem,
   DepartmentItem,
   DepartmentNode,
+  PositionItem,
   UserImportOutcome,
   UserImportPreview,
   UserImportPreviewRow,
@@ -119,6 +122,17 @@ const deptTreeRef = ref<InstanceType<typeof ElTree>>();
 
 const roleOptions = ref<Array<{ id: number; name: string }>>([]);
 
+/**
+ * 职位下拉的候选项：所选项目下的**启用**职位，一次取回，按项目分组渲染。
+ *
+ * 职位是选填文本，不是外键 —— 老账号里那些自由填写的职位（「施工队长」之类）
+ * 在字典里没有对应项，所以模板里还留了一组「原值」，编辑时不会把人家原来的字弄丢。
+ */
+const positionOptions = ref<PositionItem[]>([]);
+const positionLoading = ref(false);
+/** 请求序号：连续改项目时只认最后一次的回包，避免选项错位。 */
+let positionToken = 0;
+
 const dialogVisible = ref(false);
 const submitting = ref(false);
 const editingId = ref<number | null>(null);
@@ -148,6 +162,77 @@ const form = reactive({
   departmentIds: [] as number[],
   roles: [] as number[],
 });
+
+/**
+ * 职位下拉的分组：按已选项目的顺序，每组只放该项目的职位。
+ *
+ * 职位挂在项目下（`position.department_id`），所以「先选项目、再选职位」
+ * 才是对的顺序：架设队的人不会在下拉里看到别的项目的岗位。
+ */
+interface PositionGroup {
+  key: string;
+  label: string;
+  items: Array<{ key: string; name: string }>;
+}
+
+const positionGroups = computed<PositionGroup[]>(() => {
+  const nameOf = new Map(departments.value.map((dept) => [dept.id, dept.name]));
+  const groups: PositionGroup[] = [];
+  for (const id of form.departmentIds) {
+    const items = positionOptions.value
+      .filter((item) => item.departmentId === id)
+      .map((item) => ({ key: `p-${item.id}`, name: item.name }));
+    if (items.length === 0) continue;
+    groups.push({ key: `d-${id}`, label: nameOf.get(id) ?? '', items });
+  }
+  // 当前值不在候选里（历史上的自由文本、职位被停用、或刚换了项目）：单独放一组。
+  // 不这么做的话，一打开编辑弹窗这个人的职位看起来就像被清空了。
+  const names = new Set(positionOptions.value.map((item) => item.name));
+  if (form.position && !names.has(form.position)) {
+    groups.push({
+      key: 'legacy',
+      label: t('auth.user.positionLegacy'),
+      items: [{ key: 'legacy-current', name: form.position }],
+    });
+  }
+  return groups;
+});
+
+/**
+ * 按当前所选项目加载职位。
+ *
+ * 用递增 token 而不是靠 await 顺序：用户连点项目时先发的请求可能后回来，
+ * 不拦的话下拉里会混进上一个项目的职位。
+ */
+async function loadPositionOptions(): Promise<void> {
+  const ids = [...form.departmentIds];
+  const token = ++positionToken;
+  if (ids.length === 0) {
+    positionOptions.value = [];
+    positionLoading.value = false;
+    return;
+  }
+  positionLoading.value = true;
+  try {
+    const result = await fetchPositionOptions(ids);
+    if (token !== positionToken) return;
+    positionOptions.value = result.list;
+  } catch (error) {
+    if (token !== positionToken) return;
+    positionOptions.value = [];
+    // 职位是选填项，取不到不该把表单卡死：留空能保存，原来的文字也还在。
+    ElMessage.warning((error as Error).message);
+  } finally {
+    if (token === positionToken) positionLoading.value = false;
+  }
+}
+
+// 改项目 = 换一批职位。用 join 当 key：multiple 的 ElSelect 是原地 push/splice，
+// 直接 watch 数组拿不到变化，watch 展开的新数组又会每帧都触发。
+watch(
+  () => form.departmentIds.join(','),
+  () => void loadPositionOptions(),
+);
 
 /**
  * 银行信息默认脱敏：列表 / 详情只有 `**** **** **** 1234`。
@@ -1544,8 +1629,40 @@ onMounted(() => {
           <ElFormItem :label="t('auth.user.nickname')">
             <ElInput v-model="form.nickname" maxlength="50" :placeholder="t('auth.user.nicknameHint')" />
           </ElFormItem>
-          <ElFormItem :label="t('auth.user.position')">
-            <ElInput v-model="form.position" maxlength="50" />
+          <ElFormItem>
+            <template #label>
+              <span class="form-label">
+                {{ t('auth.user.position') }}
+                <NomiFieldTip :content="t('auth.user.positionHint')" />
+              </span>
+            </template>
+            <!-- 职位来自「职位管理」里该项目下的字典：先选项目，再挑岗位，避免各人手填出十几种写法 -->
+            <ElSelect
+              v-model="form.position"
+              class="full"
+              filterable
+              clearable
+              :loading="positionLoading"
+              :disabled="form.departmentIds.length === 0"
+              :placeholder="
+                form.departmentIds.length === 0
+                  ? t('auth.user.positionPickProject')
+                  : t('auth.user.positionEmpty')
+              "
+            >
+              <ElOptionGroup
+                v-for="group in positionGroups"
+                :key="group.key"
+                :label="group.label"
+              >
+                <ElOption
+                  v-for="item in group.items"
+                  :key="item.key"
+                  :label="item.name"
+                  :value="item.name"
+                />
+              </ElOptionGroup>
+            </ElSelect>
           </ElFormItem>
           <ElFormItem :label="t('auth.user.attendanceSalary')">
             <ElInputNumber

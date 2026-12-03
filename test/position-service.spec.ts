@@ -12,6 +12,7 @@ import {
   collectVisibleDepartmentRows,
   hasDuplicatePositionName,
   normalizePositionInput,
+  parseDepartmentIds,
 } from '../server/utils/auth/position-service';
 
 const rows = [
@@ -118,5 +119,30 @@ describe('hasDuplicatePositionName', () => {
   it('不同名字不判重，空名字也不判重（由必填校验先拦）', () => {
     expect(hasDuplicatePositionName(existing, '安全员')).toBe(false);
     expect(hasDuplicatePositionName(existing, '  ')).toBe(false);
+  });
+});
+
+describe('parseDepartmentIds', () => {
+  it('逗号串解析成去重后的正整数数组', () => {
+    expect(parseDepartmentIds('17,2')).toEqual([17, 2]);
+    expect(parseDepartmentIds('17, 2 ,17')).toEqual([17, 2]);
+    expect(parseDepartmentIds(' 17,,2,')).toEqual([17, 2]);
+  });
+
+  it('也接受数组（query 参数重复出现时 h3 给的是数组）', () => {
+    expect(parseDepartmentIds(['17', '2'])).toEqual([17, 2]);
+  });
+
+  it('非法值直接丢，不抛错 —— 下拉拿不到最多是选不了，不该让人看见红字', () => {
+    expect(parseDepartmentIds('abc,0,-3,1.5,8')).toEqual([8]);
+    expect(parseDepartmentIds('')).toEqual([]);
+    expect(parseDepartmentIds(undefined)).toEqual([]);
+    expect(parseDepartmentIds(null)).toEqual([]);
+    expect(parseDepartmentIds({})).toEqual([]);
+  });
+
+  it('超过 50 个只取前 50，防滥用', () => {
+    const text = Array.from({ length: 80 }, (_, index) => index + 1).join(',');
+    expect(parseDepartmentIds(text)).toHaveLength(50);
   });
 });

@@ -1673,6 +1673,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-02-add-position-menu', run: addPositionMenu },
   // 职位管理的界面词条（菜单名、表单、空态、范围提示）。
   { name: '2026-12-02-sync-position-entries', run: syncLanguageSeedEntries },
+  // 用户表单的「职位」改成按项目选的下拉：提示、空态、原职位兜底三句文案。
+  { name: '2026-12-03-sync-user-position-entries', run: syncLanguageSeedEntries },
 ];
 
 /**
