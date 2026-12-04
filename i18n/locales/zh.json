@@ -390,7 +390,7 @@
       "comma": "逗号",
       "newline": "回车换行",
       "custom": "自定义",
-      "customPlaceholder": "输入分隔符，如 ; 或 ||",
+      "customPlaceholder": "输入分隔符，如 ; 或两个竖线",
       "customRequired": "请先填写自定义分隔符",
       "left": "左侧内容",
       "right": "右侧内容",

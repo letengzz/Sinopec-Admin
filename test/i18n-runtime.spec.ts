@@ -4,6 +4,7 @@
  * 这三段逻辑决定「页面上的每个字从哪来」，一旦跑偏就是整站文案错乱，
  * 所以不依赖组件、直接钉死输入输出。
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   isI18nEntryKey,
@@ -26,6 +27,23 @@ describe('isI18nEntryKey', () => {
     }
     expect(isI18nEntryKey(undefined)).toBe(false);
     expect(isI18nEntryKey(123)).toBe(false);
+  });
+});
+
+describe('语言包源文件', () => {
+  it('文案里不出现裸竖线：Vue I18n 会把它当复数分隔符解析', () => {
+    // 曾经踩过：自定义分隔符示例写 "||"，点开自定义单选就报 Plural must have messages。
+    for (const locale of ['zh', 'en']) {
+      const raw = readFileSync(`${process.cwd()}/i18n/locales/${locale}.json`, 'utf-8');
+      const walk = (node: unknown): void => {
+        if (typeof node === 'string') {
+          expect(node, `${locale}.json: ${node}`).not.toMatch(/(?<!\\)\|/);
+        } else if (node && typeof node === 'object') {
+          for (const value of Object.values(node)) walk(value);
+        }
+      };
+      walk(JSON.parse(raw));
+    }
   });
 });
 

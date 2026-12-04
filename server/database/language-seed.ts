@@ -647,7 +647,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.contentCompare.commonLabel', module: 'layout', zh: '相同：', en: 'Common:' },
   { key: 'layout.contentCompare.compare', module: 'layout', zh: '开始对比', en: 'Compare' },
   { key: 'layout.contentCompare.custom', module: 'layout', zh: '自定义', en: 'Custom' },
-  { key: 'layout.contentCompare.customPlaceholder', module: 'layout', zh: '输入分隔符，如 ; 或 ||', en: 'Enter a delimiter, e.g. ; or ||' },
+  { key: 'layout.contentCompare.customPlaceholder', module: 'layout', zh: '输入分隔符，如 ; 或两个竖线', en: 'Enter a delimiter, e.g. ; or two vertical bars' },
   { key: 'layout.contentCompare.customRequired', module: 'layout', zh: '请先填写自定义分隔符', en: 'Enter a custom delimiter first' },
   { key: 'layout.contentCompare.delimiter', module: 'layout', zh: '分隔方式', en: 'Delimiter' },
   { key: 'layout.contentCompare.emptyGroup', module: 'layout', zh: '无', en: 'None' },

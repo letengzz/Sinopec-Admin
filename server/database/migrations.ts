@@ -642,6 +642,33 @@ async function syncSalarySearchEntry(pool: Pool): Promise<void> {
 }
 
 /**
+ * 自定义分隔符示例里的 `||` 会被 Vue I18n 当成复数分隔符解析，页面直接报
+ * "Plural must have messages"。改成文字描述，绕开消息语法里的保留字符。
+ *
+ * 上一条词条迁移可能已经把旧值写进库，所以除了重新同步种子（INSERT IGNORE），
+ * 还要按旧值 overrides 一次；管理员手工改过的值不会被冲掉。
+ */
+async function fixToolboxPlaceholderEntries(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  if (!(await tableExists(pool, 'language_entry'))) return;
+
+  await applyLanguageOverrides(pool, [
+    [
+      'layout.contentCompare.customPlaceholder',
+      'zh',
+      '输入分隔符，如 ; 或 ||',
+      '输入分隔符，如 ; 或两个竖线',
+    ],
+    [
+      'layout.contentCompare.customPlaceholder',
+      'en',
+      'Enter a delimiter, e.g. ; or ||',
+      'Enter a delimiter, e.g. ; or two vertical bars',
+    ],
+  ]);
+}
+
+/**
  * 「项目管理」改名「部门管理」，并把顶级部门的规则从「永远启用、不能删」
  * 改成「和普通部门一样」。
  *
@@ -1850,6 +1877,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-add-toolbox-menu', run: addToolboxMenu },
   // 工具箱页面的分隔方式、两侧输入与三项统计结果文案。
   { name: '2026-12-04-sync-toolbox-entries', run: syncLanguageSeedEntries },
+  // 自定义分隔符示例里的 `||` 触发 i18n 复数解析错误，改成不含竖线的写法。
+  { name: '2026-12-04-fix-toolbox-placeholder', run: fixToolboxPlaceholderEntries },
 ];
 
 /**

@@ -390,7 +390,7 @@
       "comma": "Comma",
       "newline": "New line",
       "custom": "Custom",
-      "customPlaceholder": "Enter a delimiter, e.g. ; or ||",
+      "customPlaceholder": "Enter a delimiter, e.g. ; or two vertical bars",
       "customRequired": "Enter a custom delimiter first",
       "left": "Left content",
       "right": "Right content",
