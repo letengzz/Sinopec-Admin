@@ -718,7 +718,7 @@
         "pagingTitle": "分页与小计",
         "pageSize": "每页条数",
         "pageSizeUnit": "条 / 页",
-        "pageSizeHint": "按每页条数分页：例如共 21 条、每页 20 条时分为 2 页（第一页 20 条，第二页 1 条）。",
+        "pageSizeHint": "手工输入每页显示多少条（1 ~ 500）。填 -1 表示不分页：当前筛选结果一次全部显示，页脚只保留总条数。",
         "summary": "每页小计",
         "summaryPick": "选择字段",
         "summaryPickHint": "勾选要参与小计的列，只统计当前页的数据。",
@@ -793,6 +793,9 @@
       "summary": {
         "label": "小计",
         "count": "本页 {count} 条"
+      },
+      "pager": {
+        "all": "共 {total} 条 · 不分页"
       },
       "wage": {
         "attendanceTitle": "考勤工资设置",

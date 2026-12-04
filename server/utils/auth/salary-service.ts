@@ -70,6 +70,27 @@ function currentMonth(): string {
   return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}`;
 }
 
+/** 默认每页条数：前端本地偏好被清掉时用它。 */
+export const DEFAULT_PAGE_LIMIT = 10;
+/** 手工输入的每页条数上限：再大就用 -1（不分页），别让单次请求拉太多行。 */
+export const MAX_PAGE_LIMIT = 500;
+/** 不分页哨兵：前端每页条数填 -1 时一次取完，仍受导出上限保护。 */
+export const NO_PAGINATION_LIMIT = -1;
+
+/**
+ * 每页条数归一：与前端 `normalizePageSize` 同一套规则。
+ *
+ * 负数一律当「不分页」（-1 是约定值，手滑成 -5 也不该当 5 条）；
+ * 0 / 脏值 / 超大值夹到合法区间，避免负 OFFSET 或一次拉整个库。
+ */
+function normalizePageLimit(value: unknown): number {
+  if (value === null || value === undefined || value === '') return DEFAULT_PAGE_LIMIT;
+  const size = Math.round(Number(value));
+  if (!Number.isFinite(size)) return DEFAULT_PAGE_LIMIT;
+  if (size < 0) return NO_PAGINATION_LIMIT;
+  return Math.min(MAX_PAGE_LIMIT, Math.max(1, size));
+}
+
 /**
  * 查询参数归一：非法值一律退回默认，不抛错。
  *
@@ -79,7 +100,7 @@ function currentMonth(): string {
 export function normalizeSalaryQuery(raw: unknown): SalaryListQuery {
   const value = (raw ?? {}) as Record<string, unknown>;
   const page = Math.max(1, Number(value.page ?? 1) || 1);
-  const limit = Math.min(100, Math.max(1, Number(value.limit ?? 10) || 10));
+  const limit = normalizePageLimit(value.limit);
   const keyword = typeof value.keyword === 'string' ? value.keyword.trim() : '';
   const departmentId = Math.max(0, Number(value.departmentId ?? 0) || 0);
   const state: SalaryState =
@@ -484,6 +505,21 @@ export async function saveSalaryWages(
   return { field, updated: amounts.size };
 }
 
+/**
+ * 列表取数的窗口（LIMIT / OFFSET）。
+ *
+ * limit = -1 表示不分页：OFFSET 必须归零，一次取到导出上限为止 ——
+ * 直接拿 -1 去算 OFFSET 会得到负数，MySQL 直接报语法错。
+ */
+export function resolveSalaryWindow(
+  page: number,
+  limit: number,
+  maxRows: number,
+): { limit: number; offset: number } {
+  if (limit === NO_PAGINATION_LIMIT) return { limit: maxRows, offset: 0 };
+  return { limit, offset: (Math.max(1, page) - 1) * limit };
+}
+
 export async function listSalaries(
   context: AdminContext,
   query: SalaryListQuery,
@@ -495,11 +531,13 @@ export async function listSalaries(
   /** 当前筛选范围内是否有人填了实际工资：决定列表要不要显示那一列 */
   actualSalaryInUse: boolean;
 }> {
+  // limit = -1 表示不分页：OFFSET 归零，一次取到导出上限（5000 行）为止。
+  const window = resolveSalaryWindow(query.page, query.limit, MAX_EXPORT_ROWS);
   const { rows, total, actualSalaryInUse } = await querySalaryRows(
     context,
     query,
-    query.limit,
-    (query.page - 1) * query.limit,
+    window.limit,
+    window.offset,
   );
   return { list: rows, total, page: query.page, limit: query.limit, actualSalaryInUse };
 }

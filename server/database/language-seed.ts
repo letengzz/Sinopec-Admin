@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1375 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1376 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -898,6 +898,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.exportTruncated', module: 'layout', zh: '数据超过导出上限，只导出了前 {total} 条', en: 'Too many rows — only the first {total} were exported' },
   { key: 'layout.salary.exported', module: 'layout', zh: '已导出 {total} 条工资记录', en: 'Exported {total} payroll records' },
   { key: 'layout.salary.monthPlaceholder', module: 'layout', zh: '工资月份', en: 'Payroll month' },
+  { key: 'layout.salary.pager.all', module: 'layout', zh: '共 {total} 条 · 不分页', en: '{total} rows in total · no pagination' },
   { key: 'layout.salary.payout.button', module: 'layout', zh: '是否发放', en: 'Payout status' },
   { key: 'layout.salary.payout.department', module: 'layout', zh: '项目', en: 'Project' },
   { key: 'layout.salary.payout.departmentFixed', module: 'layout', zh: '当前项目：{name}', en: 'Project: {name}' },
@@ -929,7 +930,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.settings.missingMiddleHint', module: 'layout', zh: '只要求上午上班、下午下班都有打卡：缺上午下班、缺下午上班、两段都缺都按一天计算，工时按整天补足。不勾选时按半天计算。', en: 'As long as the first clock-in and last clock-out exist, a missing middle punch counts as a full day with full hours. Unchecked counts as a half day.' },
   { key: 'layout.salary.settings.overtimeHint', module: 'layout', zh: '下班之后的时长按半小时记账：零头在「允许迟到」内抹掉，距下一个半点在「允许早退」内补满，只统计当天最后一次打卡。', en: 'Time after clock-out is counted in 30-minute steps: the remainder is dropped within the late tolerance and rounded up within the early tolerance; only the last punch of the day counts.' },
   { key: 'layout.salary.settings.pageSize', module: 'layout', zh: '每页条数', en: 'Rows per page' },
-  { key: 'layout.salary.settings.pageSizeHint', module: 'layout', zh: '按每页条数分页：例如共 21 条、每页 20 条时分为 2 页（第一页 20 条，第二页 1 条）。', en: 'Pages are split by this size: with 21 rows and 20 rows per page you get 2 pages (20 + 1).' },
+  { key: 'layout.salary.settings.pageSizeHint', module: 'layout', zh: '手工输入每页显示多少条（1 ~ 500）。填 -1 表示不分页：当前筛选结果一次全部显示，页脚只保留总条数。', en: 'Enter how many rows each page shows (1–500). Enter -1 for no pagination: every filtered row appears at once and the footer only shows the total.' },
   { key: 'layout.salary.settings.pageSizeUnit', module: 'layout', zh: '条 / 页', en: 'rows' },
   { key: 'layout.salary.settings.pagingTitle', module: 'layout', zh: '分页与小计', en: 'Paging and subtotal' },
   { key: 'layout.salary.settings.reset', module: 'layout', zh: '恢复默认', en: 'Restore defaults' },

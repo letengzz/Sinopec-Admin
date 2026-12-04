@@ -1814,6 +1814,34 @@ async function relabelDepartmentAsProject(pool: Pool): Promise<void> {
   ]);
 }
 
+/**
+ * 每页条数改成「手工输入，-1 = 不分页」。
+ *
+ *   1. 页脚「共 N 条 · 不分页」是新词条，INSERT IGNORE 即可新增；
+ *   2. 设置里的说明是改值（旧文案讲的是 21 条分 2 页的例子），
+ *      INSERT IGNORE 不会覆盖已存在的旧句子，所以按旧值再刷一次。
+ * 管理员在语言管理里改过的译文不受影响（WHERE 带了原值）。
+ */
+async function syncSalaryPageSizeEntries(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  if (!(await tableExists(pool, 'language_entry'))) return;
+
+  await applyLanguageOverrides(pool, [
+    [
+      'layout.salary.settings.pageSizeHint',
+      'zh',
+      '按每页条数分页：例如共 21 条、每页 20 条时分为 2 页（第一页 20 条，第二页 1 条）。',
+      '手工输入每页显示多少条（1 ~ 500）。填 -1 表示不分页：当前筛选结果一次全部显示，页脚只保留总条数。',
+    ],
+    [
+      'layout.salary.settings.pageSizeHint',
+      'en',
+      'Pages are split by this size: with 21 rows and 20 rows per page you get 2 pages (20 + 1).',
+      'Enter how many rows each page shows (1–500). Enter -1 for no pagination: every filtered row appears at once and the footer only shows the total.',
+    ],
+  ]);
+}
+
 const MIGRATIONS: readonly Migration[] = [
   { name: '2026-11-15-drop-user-type', run: dropUserType },
   { name: '2026-11-15-add-user-department', run: addUserDepartment },
@@ -1986,6 +2014,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-salary-payout-per-department', run: salaryPayoutPerDepartment },
   // 发放弹窗的项目选择与说明文案。
   { name: '2026-12-04-sync-salary-payout-entries', run: syncLanguageSeedEntries },
+  // 每页条数改为手工输入（-1 = 不分页）：新增页脚提示，并按旧值刷新设置说明。
+  { name: '2026-12-04-sync-salary-page-size-entries', run: syncSalaryPageSizeEntries },
 ];
 
 /**

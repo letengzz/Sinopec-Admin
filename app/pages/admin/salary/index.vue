@@ -66,9 +66,10 @@ import { saveBase64File } from '../../../utils/download';
 import {
   DEFAULT_PAGE_SIZE,
   DEFAULT_SALARY_SUMMARY_FIELDS,
+  isNoPagination,
+  MAX_PAGE_SIZE,
   normalizePageSize,
   normalizeSummaryFields,
-  PAGE_SIZE_OPTIONS,
   SALARY_SUMMARY_FIELDS,
   summarizeSalaryRows,
   type SalarySummaryField,
@@ -108,17 +109,14 @@ const draftTemplateId = ref(0);
 // 有人按 20 条翻、有人一口气看 50 条，没必要统一下发到服务端。
 
 /**
- * 每页条数：设置里的选择器与页脚分页器的 sizes 是同一个值 ——
- * 在页脚改，规则跟着改；在设置里改，页脚也跟着变。两边不会各说各话。
+ * 每页条数：手工输入，只有设置里这一个入口（页脚不再提供下拉）。
+ * 填 -1 表示不分页 —— 一次把当前筛选结果全取回来，页脚只剩一条总数。
  */
 const pageSize = useStorage<number>('nomi-salary-page-size', DEFAULT_PAGE_SIZE);
 const summaryEnabled = useStorage<boolean>('nomi-salary-summary-enabled', false);
 const summaryFields = useStorage<SalarySummaryField[]>('nomi-salary-summary-fields', [
   ...DEFAULT_SALARY_SUMMARY_FIELDS,
 ]);
-
-/** 分页器与设置共用同一组档位，与用户管理保持一致。 */
-const pageSizeOptions = [...PAGE_SIZE_OPTIONS];
 
 /** 小计字段的显示名复用表头文案：改表头时不会出现两套叫法。 */
 const SUMMARY_FIELD_LABELS: Record<SalarySummaryField, string> = {
@@ -145,7 +143,7 @@ const pickedSummaryText = computed(() =>
     .join('、'),
 );
 
-/** 本地值可能被手改过：读出来先吸附到分页器的那几档。 */
+/** 本地值可能被手改过：读出来先归一（负数 → 不分页，0/超大值夹到边界）。 */
 const activePageSize = computed(() => normalizePageSize(pageSize.value));
 const activeSummaryFields = computed(() => normalizeSummaryFields(summaryFields.value));
 
@@ -255,13 +253,16 @@ const state = reactive({
   /** 当前筛选范围内有人填了实际工资 —— 决定「实际工资」列出不出来 */
   actualSalaryInUse: false,
   page: 1,
-  /** 每页条数：设置与页脚下拉共用，见 pageSize */
+  /** 每页条数：来自「设置 → 每页条数」，-1 表示不分页 */
   size: activePageSize.value,
   loading: false,
   keyword: '',
   departmentId: 0,
   salaryState: '' as SalaryState,
 });
+
+/** 不分页：页脚只显示总数，没有页码可翻。 */
+const noPagination = computed(() => isNoPagination(state.size));
 
 /** 月份选择：ElDatePicker 的 months 类型给 Date，接口要 YYYY-MM。 */
 const monthDate = ref(new Date());
@@ -294,6 +295,8 @@ function settled(raw: unknown): boolean {
 }
 
 function rowIndex(index: number): number {
+  // 不分页时 size 是 -1：拿它乘页码会算出负数行号。
+  if (noPagination.value) return index + 1;
   return (state.page - 1) * state.size + index + 1;
 }
 
@@ -653,6 +656,7 @@ async function load(): Promise<void> {
   try {
     const result = await fetchSalaries({
       page: state.page,
+      // 可以是 -1：服务端认这个哨兵值，一次取完当前筛选结果。
       limit: state.size,
       keyword: state.keyword,
       departmentId: state.departmentId,
@@ -673,17 +677,6 @@ async function load(): Promise<void> {
 function search(): void {
   state.page = 1;
   void load();
-}
-
-/**
- * 页脚改每页条数：和设置里改的是同一件事 —— 写回规则，再回第一页重取。
- * 不写回的话，下次打开设置还显示旧条数，一保存又把页脚改回去。
- */
-function changePageSize(size: number): void {
-  const next = normalizePageSize(size);
-  state.size = next;
-  pageSize.value = next;
-  search();
 }
 
 function reset(): void {
@@ -925,20 +918,22 @@ onMounted(() => {
       </div>
 
       <!--
-        与用户管理等列表同一套分页：条数档位（10 / 20 / 50）、布局、
-        靠右对齐都一致。改条数会写回「设置 → 每页条数」，两边永不打架。
+        条数只在「设置 → 每页条数」里改（手工输入），页脚只负责翻页。
+        填 -1 表示不分页：页脚不再有页码，只留一条总数。
       -->
       <div class="pager">
         <ElPagination
+          v-if="!noPagination"
           v-model:current-page="state.page"
-          v-model:page-size="state.size"
+          :page-size="state.size"
           :total="state.total"
-          :page-sizes="pageSizeOptions"
-          layout="total, sizes, prev, pager, next"
+          layout="total, prev, pager, next"
           background
-          @size-change="changePageSize"
           @current-change="load"
         />
+        <span v-else class="pager-note">
+          {{ t('layout.salary.pager.all', { total: state.total }) }}
+        </span>
       </div>
     </section>
 
@@ -959,9 +954,15 @@ onMounted(() => {
 
         <div class="setting-row">
           <span class="setting-label">{{ t('layout.salary.settings.pageSize') }}</span>
-          <ElSelect v-model="draftPageSize" class="setting-select">
-            <ElOption v-for="size in pageSizeOptions" :key="size" :label="String(size)" :value="size" />
-          </ElSelect>
+          <!-- 手工输入，不受档位限制；-1 是「不分页」的约定值 -->
+          <ElInputNumber
+            v-model="draftPageSize"
+            class="setting-number"
+            :min="-1"
+            :max="MAX_PAGE_SIZE"
+            :step="1"
+            :controls="false"
+          />
           <span class="setting-unit">{{ t('layout.salary.settings.pageSizeUnit') }}</span>
         </div>
         <p class="settings-hint">{{ t('layout.salary.settings.pageSizeHint') }}</p>
@@ -1360,6 +1361,13 @@ onMounted(() => {
   margin-top: 14px;
 }
 
+/* 不分页时的页脚：只有一条总数，和分页器同一水平线、同一个位置 */
+.pager-note {
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 32px;
+}
+
 /*
  * 小计行：每页数据最后一条下面那一行，翻页就跟着换一批数。
  * 背景比资料行深一档、字加粗，扫一眼就能和上面的员工行分开。
@@ -1531,7 +1539,7 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.setting-select {
+.setting-number {
   width: 110px;
 }
 

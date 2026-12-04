@@ -27,31 +27,39 @@ export const SALARY_SUMMARY_FIELDS: readonly SalarySummaryField[] = [
   'diff',
 ];
 
-/** 每页条数档位：与用户管理等其它列表的分页器用同一组选项。 */
-export const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
-
 /** 默认小计列：打开工资表先看工时与考勤最终工资。 */
 export const DEFAULT_SALARY_SUMMARY_FIELDS: readonly SalarySummaryField[] = ['monthDays', 'finalSalary'];
 
+/** 每页条数填这个值表示不分页：一次把当前筛选结果全取回来。 */
+export const NO_PAGINATION = -1;
+
 // 显式标成 number：不标的话这里会被推断成字面量 10，
-// ref(DEFAULT_PAGE_SIZE) 就成了 Ref<10>，页脚改档位时赋值直接类型报错。
-export const DEFAULT_PAGE_SIZE: number = PAGE_SIZE_OPTIONS[0];
+// ref(DEFAULT_PAGE_SIZE) 就成了 Ref<10>，输入框往里赋值时直接类型报错。
+export const DEFAULT_PAGE_SIZE = 10;
+export const MIN_PAGE_SIZE = 1;
+/** 手工输入的条数上限：再大就该用「不分页」了，别让一次请求把几百毫秒拖成几秒。 */
+export const MAX_PAGE_SIZE = 500;
 
 /**
- * 每页条数归一：只认分页器给出的三档，其它值吸附到最近的一档。
+ * 每页条数归一：设置里是手工输入，只做边界处理，不改用户填的数。
  *
- * 页脚下拉里选不到 25 条，设置里存着 25 就会显示成一个「选不到的数字」；
- * 吸附之后，设置和页脚永远是同一个值。
+ * 规则：
+ *   · -1（以及任何负数）→ 不分页：手滑成 -5 也该当「不分页」，不能当成每页 5 条；
+ *   · 0 / 小数 / 超大值 → 夹到 1 ~ 500，输入框允许 0 但每页 0 条是空表；
+ *   · 空值 / 非数字 → 默认 10 条。
  */
 export function normalizePageSize(value: unknown): number {
-  // 空值要单独挡掉：Number(null) 是 0，会被当成「用户想每页最小档」。
+  // 空值要单独挡掉：Number(null) 是 0，会被当成「每页 1 条」。
   if (value === null || value === undefined || value === '') return DEFAULT_PAGE_SIZE;
   const size = Math.round(Number(value));
   if (!Number.isFinite(size)) return DEFAULT_PAGE_SIZE;
-  return PAGE_SIZE_OPTIONS.reduce(
-    (best, option) => (Math.abs(option - size) < Math.abs(best - size) ? option : best),
-    DEFAULT_PAGE_SIZE,
-  );
+  if (size < 0) return NO_PAGINATION;
+  return Math.min(MAX_PAGE_SIZE, Math.max(MIN_PAGE_SIZE, size));
+}
+
+/** 当前条数是否表示「不分页」：列表、页脚、行号都按它分支。 */
+export function isNoPagination(size: number): boolean {
+  return size === NO_PAGINATION;
 }
 
 /** 小计字段归一：只保留已知字段，顺序按固定列顺序，重复项自然去掉。 */

@@ -718,7 +718,7 @@
         "pagingTitle": "Paging and subtotal",
         "pageSize": "Rows per page",
         "pageSizeUnit": "rows",
-        "pageSizeHint": "Pages are split by this size: with 21 rows and 20 rows per page you get 2 pages (20 + 1).",
+        "pageSizeHint": "Enter how many rows each page shows (1–500). Enter -1 for no pagination: every filtered row appears at once and the footer only shows the total.",
         "summary": "Subtotal each page",
         "summaryPick": "Pick columns",
         "summaryPickHint": "Pick the numeric columns to total; only the current page is summed.",
@@ -793,6 +793,9 @@
       "summary": {
         "label": "Subtotal",
         "count": "{count} rows"
+      },
+      "pager": {
+        "all": "{total} rows in total · no pagination"
       },
       "wage": {
         "attendanceTitle": "Attendance wage settings",

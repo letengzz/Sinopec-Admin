@@ -9,9 +9,12 @@ import type { SalaryItem } from '../app/types/salary';
 import {
   DEFAULT_PAGE_SIZE,
   DEFAULT_SALARY_SUMMARY_FIELDS,
+  isNoPagination,
+  MAX_PAGE_SIZE,
+  MIN_PAGE_SIZE,
+  NO_PAGINATION,
   normalizePageSize,
   normalizeSummaryFields,
-  PAGE_SIZE_OPTIONS,
   summarizeSalaryRows,
 } from '../app/utils/salary-summary';
 
@@ -36,25 +39,31 @@ function row(overrides: Partial<SalaryItem> = {}): SalaryItem {
 }
 
 describe('normalizePageSize', () => {
-  it('默认档与用户管理等列表一致：10 条，档位 10 / 20 / 50', () => {
+  it('默认 10 条', () => {
     expect(DEFAULT_PAGE_SIZE).toBe(10);
-    expect([...PAGE_SIZE_OPTIONS]).toEqual([10, 20, 50]);
+    expect(NO_PAGINATION).toBe(-1);
   });
 
-  it('档位内的值原样保留，字符串也能认', () => {
+  it('手工输入的值原样保留，不再吸附到固定档位', () => {
     expect(normalizePageSize(10)).toBe(10);
     expect(normalizePageSize('20')).toBe(20);
-    expect(normalizePageSize(50)).toBe(50);
+    // 21 / 25 这种以前会被吸附成 20 的数，现在必须照原样用。
+    expect(normalizePageSize(21)).toBe(21);
+    expect(normalizePageSize(25)).toBe(25);
+    // 输入框可能给出小数：四舍五入，OFFSET 不能是小数。
+    expect(normalizePageSize(20.6)).toBe(21);
   });
 
-  it('不在档位里的值吸附到最近一档：页脚下拉不会出现选不到的数字', () => {
-    expect(normalizePageSize(21)).toBe(20);
-    expect(normalizePageSize(25)).toBe(20);
-    expect(normalizePageSize(9)).toBe(10);
-    expect(normalizePageSize(0)).toBe(10);
-    expect(normalizePageSize(9999)).toBe(50);
-    // 输入框可能给出小数：先取整再吸附。
-    expect(normalizePageSize(20.6)).toBe(20);
+  it('-1 表示不分页；其它负数也按同一个意图处理', () => {
+    expect(normalizePageSize(-1)).toBe(NO_PAGINATION);
+    expect(normalizePageSize('-1')).toBe(NO_PAGINATION);
+    // 手滑成 -5 不该被当成「每页 5 条」。
+    expect(normalizePageSize(-5)).toBe(NO_PAGINATION);
+  });
+
+  it('0 / 超大值夹到边界，不产生空表或整库查询', () => {
+    expect(normalizePageSize(0)).toBe(MIN_PAGE_SIZE);
+    expect(normalizePageSize(9999)).toBe(MAX_PAGE_SIZE);
   });
 
   it('脏值回落默认档', () => {
@@ -62,6 +71,14 @@ describe('normalizePageSize', () => {
     expect(normalizePageSize(null)).toBe(DEFAULT_PAGE_SIZE);
     expect(normalizePageSize(undefined)).toBe(DEFAULT_PAGE_SIZE);
     expect(normalizePageSize('')).toBe(DEFAULT_PAGE_SIZE);
+  });
+});
+
+describe('isNoPagination', () => {
+  it('只认 -1：其它条数都是正常分页', () => {
+    expect(isNoPagination(NO_PAGINATION)).toBe(true);
+    expect(isNoPagination(10)).toBe(false);
+    expect(isNoPagination(0)).toBe(false);
   });
 });
 

@@ -13,8 +13,11 @@ import {
   computeFinalSalary,
   computeMonthDays,
   computeWageDiff,
+  MAX_PAGE_LIMIT,
+  NO_PAGINATION_LIMIT,
   normalizeSalaryQuery,
   normalizeWageField,
+  resolveSalaryWindow,
   saveSalaryWages,
   type SalaryRow,
 } from '../server/utils/auth/salary-service';
@@ -58,7 +61,13 @@ describe('normalizeSalaryQuery', () => {
   it('页码 / 每页条数夹到合法区间，避免负数算出负 OFFSET', () => {
     expect(normalizeSalaryQuery({ page: -3, limit: 0 }).page).toBe(1);
     expect(normalizeSalaryQuery({ page: '7', limit: '50' })).toMatchObject({ page: 7, limit: 50 });
-    expect(normalizeSalaryQuery({ limit: 9999 }).limit).toBe(100);
+    expect(normalizeSalaryQuery({ limit: 9999 }).limit).toBe(MAX_PAGE_LIMIT);
+  });
+
+  it('limit = -1 表示不分页：负数一律当哨兵值，别被夹成 1 条', () => {
+    expect(normalizeSalaryQuery({ limit: -1 }).limit).toBe(NO_PAGINATION_LIMIT);
+    // 手滑成 -5 也是「不分页」的意图，不能当成每页 5 条。
+    expect(normalizeSalaryQuery({ limit: '-5' }).limit).toBe(NO_PAGINATION_LIMIT);
   });
 
   it('关键字去空格，部门 id 非数字退回 0', () => {
@@ -91,6 +100,21 @@ describe('normalizeSalaryQuery', () => {
       early: 5,
     });
     expect(normalizeSalaryQuery({ settings: '{oops' }).settings).toEqual(DEFAULT_ATTENDANCE_RULES);
+  });
+});
+
+describe('resolveSalaryWindow', () => {
+  it('普通分页按页码算 OFFSET', () => {
+    expect(resolveSalaryWindow(1, 20, 5000)).toEqual({ limit: 20, offset: 0 });
+    expect(resolveSalaryWindow(3, 20, 5000)).toEqual({ limit: 20, offset: 40 });
+    // 脏页码不能算出负 OFFSET。
+    expect(resolveSalaryWindow(0, 20, 5000)).toEqual({ limit: 20, offset: 0 });
+  });
+
+  it('limit = -1 不分页：从 0 开始取到上限，页码不再参与', () => {
+    expect(resolveSalaryWindow(1, NO_PAGINATION_LIMIT, 5000)).toEqual({ limit: 5000, offset: 0 });
+    // 停在第 3 页时改成不分页也是从头取，不会漏掉前两页。
+    expect(resolveSalaryWindow(3, NO_PAGINATION_LIMIT, 5000)).toEqual({ limit: 5000, offset: 0 });
   });
 });
 
