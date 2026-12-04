@@ -319,6 +319,46 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     expect(resultSheet.getRow(5).getCell(1).value).toBe('合计');
   });
 
+  it('序号占两行：两行都写序号时，数据从第三行开始、不盖到表头', async () => {
+    const template = await buildTemplateFromRows([
+      ['序号', '姓名'],
+      ['序号', '姓名'],
+      [],
+      ['合计', ''],
+    ]);
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [person(), person({ name: '李四', finalSalary: 7200 })],
+      { mapping: { headerRow: 1, columns: { 1: 'serialNumber', 2: 'name' } } },
+    );
+    const rows = await readBack(buffer);
+
+    expect(rows[0]).toEqual(['序号', '姓名']);
+    expect(rows[1]).toEqual(['序号', '姓名']);
+    expect(rows[2]).toEqual(['1', '张三']);
+    expect(rows[3]).toEqual(['2', '李四']);
+  });
+
+  it('序号单元格跨两行合并时，数据从合并区下方开始', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('工资表');
+    sheet.addRow(['序号', '姓名']);
+    sheet.addRow(['', '']);
+    sheet.addRow(['', '']);
+    sheet.addRow(['合计', '']);
+    sheet.mergeCells('A1:A2');
+    const template = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    const buffer = await renderSalaryWorkbook(template, [person()], {
+      mapping: { headerRow: 1, columns: { 1: 'serialNumber', 2: 'name' } },
+    });
+    const rows = await readBack(buffer);
+
+    expect(rows[0]).toEqual(['序号', '姓名']);
+    expect(rows[2]).toEqual(['1', '张三']);
+    expect(rows[3]?.[0]).toBe('合计');
+  });
+
   it('没传 mapping 时仍走表头自动识别，老模板不受影响', async () => {
     const template = await buildTemplate(['姓名', '考勤工资'], 2);
     const buffer = await renderSalaryWorkbook(template, [person()]);

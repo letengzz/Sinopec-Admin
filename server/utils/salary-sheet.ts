@@ -177,6 +177,41 @@ function detectHeaderRow(worksheet: ExcelJS.Worksheet): number {
   return best.hits >= 2 ? best.row : 0;
 }
 
+/**
+ * 表头实际占用的行数。
+ *
+ * 工资模板里「序号」常占两行：要么那格是上下合并的（A2:A3），
+ * 要么上下两行各写了一个独立的「序号」（第一行是分类栏、第二行才是列名）。
+ * 只从 headerRow + 1 开始填数，就会把第一个人写进第二行的序号表头里。
+ */
+function headerSpanRows(worksheet: ExcelJS.Worksheet, headerRow: number): number {
+  let lastRow = headerRow;
+
+  // 表头行里向下合并的单元格：合并到哪一行，表头就占到哪一行。
+  for (const range of worksheet.model.merges as unknown as string[]) {
+    const [from, to] = range.split(':');
+    if (!from || !to) continue;
+    const start = worksheet.getCell(from);
+    const end = worksheet.getCell(to);
+    if (Number(start.row) === headerRow && Number(end.row) > lastRow) {
+      lastRow = Number(end.row);
+    }
+  }
+
+  // 紧跟着的几行里还写着独立「序号」的，也算表头（最多看三行，避免误吞数据行）。
+  const scanTo = Math.min(worksheet.rowCount, headerRow + 3);
+  for (let rowNumber = headerRow + 1; rowNumber <= scanTo; rowNumber += 1) {
+    let hasSerial = false;
+    worksheet.getRow(rowNumber).eachCell({ includeEmpty: false }, (cell) => {
+      if (label(cell) === '序号') hasSerial = true;
+    });
+    if (!hasSerial) break;
+    lastRow = rowNumber;
+  }
+
+  return lastRow - headerRow + 1;
+}
+
 /** 读出模板表头：行号 + 每列的文字，供「对应关系」弹窗左侧列表用。 */
 export async function extractTemplateHeader(template: Buffer): Promise<TemplateHeader> {
   const worksheet = firstWorksheet(await loadWorkbook(template));
@@ -321,8 +356,10 @@ function rewriteFormulaRows(
 }
 
 interface RowExpansionOptions {
-  /** 表头行号（1 起），数据从下一行开始 */
+  /** 表头行号（1 起） */
   headerRow: number;
+  /** 数据真正开始的行号（表头可能占两行，默认表头下一行） */
+  dataStartRow?: number;
   /** 本次要填几个人 */
   needed: number;
   /** 用哪几列识别「合计 / 签字」行 */
@@ -338,10 +375,10 @@ interface RowExpansionOptions {
  */
 function expandTemplateRows(
   worksheet: ExcelJS.Worksheet,
-  { headerRow, needed, summaryColumns }: RowExpansionOptions,
+  { headerRow, dataStartRow, needed, summaryColumns }: RowExpansionOptions,
 ): void {
-  const firstDataRow = headerRow + 1;
-  let sourceRow = headerRow;
+  const firstDataRow = dataStartRow ?? headerRow + 1;
+  let sourceRow = firstDataRow - 1;
   let dataRows = 0;
 
   for (let rowNumber = firstDataRow; rowNumber <= worksheet.rowCount; rowNumber += 1) {
@@ -580,13 +617,15 @@ function renderByMapping(
     .map(([key, field]) => ({ column: Number(key), field: field as SalaryTemplateField }))
     .sort((left, right) => left.column - right.column);
 
+  const dataStartRow = mapping.headerRow + headerSpanRows(worksheet, mapping.headerRow);
   expandTemplateRows(worksheet, {
     headerRow: mapping.headerRow,
+    dataStartRow,
     needed: rows.length,
     summaryColumns: columns.map(({ column }) => column),
   });
 
-  let rowNumber = mapping.headerRow + 1;
+  let rowNumber = dataStartRow;
   for (let index = 0; index < rows.length; index += 1) {
     const item = rows[index]!;
     const row = worksheet.getRow(rowNumber);
@@ -594,7 +633,7 @@ function renderByMapping(
     const hitSummary = columns.some(({ column }) => SUMMARY_PATTERN.test(label(row.getCell(column))));
     if (hitSummary) {
       throw new ApiError(
-        `模板只留了 ${rowNumber - mapping.headerRow - 1} 行，本次要填 ${rows.length} 人；请换一份行数够的模板`,
+        `模板只留了 ${rowNumber - dataStartRow} 行，本次要填 ${rows.length} 人；请换一份行数够的模板`,
       );
     }
     for (const { column, field } of columns) {
@@ -608,12 +647,14 @@ function renderByMapping(
 /** 没配对应关系时的老路：按表头文字识别列。 */
 function renderByHeader(worksheet: ExcelJS.Worksheet, rows: readonly SalarySheetRow[]): void {
   const header = findHeader(worksheet);
+  const dataStartRow = header.row + headerSpanRows(worksheet, header.row);
   expandTemplateRows(worksheet, {
     headerRow: header.row,
+    dataStartRow,
     needed: rows.length,
     summaryColumns: [header.columns.name],
   });
-  let rowNumber = header.row + 1;
+  let rowNumber = dataStartRow;
 
   for (const item of rows) {
     // 跳过模板里可能存在的空行？不跳：空行也是人该填的位置，按顺序填下去最可预期。
@@ -621,7 +662,7 @@ function renderByHeader(worksheet: ExcelJS.Worksheet, rows: readonly SalarySheet
     const existing = label(nameCell);
     if (SUMMARY_PATTERN.test(existing)) {
       throw new ApiError(
-        `模板只留了 ${rowNumber - header.row - 1} 行，本次要填 ${rows.length} 人；请换一份行数够的模板`,
+        `模板只留了 ${rowNumber - dataStartRow} 行，本次要填 ${rows.length} 人；请换一份行数够的模板`,
       );
     }
     writeRow(worksheet, rowNumber, header.columns, item);
@@ -650,7 +691,8 @@ export async function renderSalaryWorkbook(
   const mapping = normalizeTemplateMapping(options.mapping);
   if (options.month) {
     const headerRow = mapping ? mapping.headerRow : findHeader(worksheet).row;
-    replaceMonthInHeader(worksheet, headerRow, options.month);
+    // 表头占两行时标题可能写在第二行，整个表头区域都要跟着月份走。
+    replaceMonthInHeader(worksheet, headerRow + headerSpanRows(worksheet, headerRow) - 1, options.month);
   }
   if (mapping) renderByMapping(worksheet, rows, mapping);
   else renderByHeader(worksheet, rows);
