@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1372 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1375 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -899,10 +899,13 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.exported', module: 'layout', zh: '已导出 {total} 条工资记录', en: 'Exported {total} payroll records' },
   { key: 'layout.salary.monthPlaceholder', module: 'layout', zh: '工资月份', en: 'Payroll month' },
   { key: 'layout.salary.payout.button', module: 'layout', zh: '是否发放', en: 'Payout status' },
+  { key: 'layout.salary.payout.department', module: 'layout', zh: '项目', en: 'Project' },
+  { key: 'layout.salary.payout.departmentFixed', module: 'layout', zh: '当前项目：{name}', en: 'Project: {name}' },
   { key: 'layout.salary.payout.empty', module: 'layout', zh: '暂无可标记的月份', en: 'No months to mark' },
-  { key: 'layout.salary.payout.hint', module: 'layout', zh: '标记哪个月份的工资已经发放。列表与导出表里的「是否发薪」都按这里显示。', en: 'Mark which months have been paid. The “Paid” column in the list and exports follows these marks.' },
+  { key: 'layout.salary.payout.hint', module: 'layout', zh: '标记哪个项目的哪个月份已经发放。每个项目单独记录：列表与导出表里的「是否发薪」按员工所属项目显示。', en: 'Mark which month has been paid for the selected project. Each project is tracked separately: the “Paid” column in the list and exports follows each employee’s project.' },
   { key: 'layout.salary.payout.marked', module: 'layout', zh: '已标记 {month} 为已发放', en: '{month} marked as paid' },
   { key: 'layout.salary.payout.markedBy', module: 'layout', zh: '{operator} 于 {time} 标记', en: 'Marked by {operator} on {time}' },
+  { key: 'layout.salary.payout.noProject', module: 'layout', zh: '还没有项目，无法标记发放。', en: 'No project yet; payout cannot be marked.' },
   { key: 'layout.salary.payout.paid', module: 'layout', zh: '已发放', en: 'Paid' },
   { key: 'layout.salary.payout.title', module: 'layout', zh: '工资发放', en: 'Payroll payout' },
   { key: 'layout.salary.payout.unmarked', module: 'layout', zh: '已标记 {month} 为未发放', en: '{month} marked as unpaid' },

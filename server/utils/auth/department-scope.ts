@@ -62,6 +62,41 @@ export interface DepartmentScope {
   selfId: number;
 }
 
+/** 部门树（只取 id / pid，几十行）。发放判定要把子部门折回顶级项目。 */
+export async function loadDepartmentTree(): Promise<DepartmentScopeNode[]> {
+  const pool = getPool();
+  const [rows] = await pool.query<Array<DepartmentScopeNode & RowDataPacket>>(
+    'SELECT `id`,`pid` FROM `department`',
+  );
+  return rows.map((row) => ({ id: Number(row.id), pid: Number(row.pid) }));
+}
+
+/**
+ * 某个部门的顶级部门 id（沿 pid 一路往上，pid = 0 的那个）。
+ *
+ * 工资发放按「项目」记 —— 也就是顶级部门；人却常挂在子部门里
+ * （前端组、后端组），所以判断「他这个月发了没」得先把部门折回项目。
+ * 部门不在表里（0 / 脏数据）返回 0；父部门被删时退回最后一个能走到的部门。
+ */
+export function topDepartmentId(
+  departments: ReadonlyArray<DepartmentScopeNode>,
+  departmentId: number,
+): number {
+  const parents = new Map(departments.map((dept) => [Number(dept.id), Number(dept.pid)]));
+  let current = Number(departmentId) || 0;
+  if (current <= 0 || !parents.has(current)) return 0;
+
+  const seen = new Set<number>();
+  while (!seen.has(current)) {
+    seen.add(current);
+    const pid = parents.get(current) ?? 0;
+    if (pid <= 0 || !parents.has(pid)) return current;
+    current = pid;
+  }
+  // 数据成环（A 的父是 B、B 的父是 A）：遇到重复节点就停，返回当前这个。
+  return current;
+}
+
 export interface ScopeIdentity {
   isSuper: boolean;
   adminId: number;
@@ -98,11 +133,7 @@ export async function resolveDepartmentScope(context: AdminContext): Promise<Dep
   };
   if (identity.isSuper) return buildDepartmentScope(identity, []);
 
-  const pool = getPool();
-  const [rows] = await pool.query<Array<{ id: number; pid: number } & RowDataPacket>>(
-    'SELECT `id`,`pid` FROM `department`',
-  );
-  return buildDepartmentScope(identity, rows);
+  return buildDepartmentScope(identity, await loadDepartmentTree());
 }
 
 /** 这个部门能不能出现在我的树里 / 能不能被我指定为筛选条件。 */

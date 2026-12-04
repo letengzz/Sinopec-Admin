@@ -52,20 +52,30 @@ export function saveSalaryWages(
   });
 }
 
-/** 发放月份列表：最近 12 个月 + 历史上标记过的月份。 */
-export function fetchSalaryPayouts(): Promise<{ list: SalaryPayoutMonth[] }> {
-  return apiFetch<{ list: SalaryPayoutMonth[] }>('/api/admin/salary/payout');
+/**
+ * 某项目的发放月份列表：最近 12 个月 + 历史上标记过的月份。
+ *
+ * 发放按项目隔离，所以必须带项目 id —— 切换项目看到的「已发 / 未发」不一样。
+ */
+export function fetchSalaryPayouts(departmentId: number): Promise<{ list: SalaryPayoutMonth[] }> {
+  return apiFetch<{ list: SalaryPayoutMonth[] }>('/api/admin/salary/payout', {
+    query: { departmentId },
+  });
 }
 
-/** 标记 / 撤销某些月份的发放状态。 */
+/** 标记 / 撤销某个项目某些月份的发放状态。 */
 export function setSalaryPayout(
+  departmentId: number,
   months: string[],
   paid: boolean,
-): Promise<{ months: string[]; paid: boolean }> {
-  return apiFetch<{ months: string[]; paid: boolean }>('/api/admin/salary/payout', {
-    method: 'POST',
-    body: { months, paid },
-  });
+): Promise<{ months: string[]; paid: boolean; departmentId: number }> {
+  return apiFetch<{ months: string[]; paid: boolean; departmentId: number }>(
+    '/api/admin/salary/payout',
+    {
+      method: 'POST',
+      body: { departmentId, months, paid },
+    },
+  );
 }
 
 /**

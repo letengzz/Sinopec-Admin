@@ -15,6 +15,7 @@ import {
   isDepartmentVisible,
   isLoginDepartmentAllowed,
   isUserVisible,
+  topDepartmentId,
   userScopeCondition,
   userScopeSubquery,
 } from '../server/utils/auth/department-scope';
@@ -237,5 +238,46 @@ describe('SQL 裁剪条件', () => {
   it('字段名白名单，拒绝拼进 SQL 的怪值', () => {
     expect(() => userScopeCondition(techScope, { selfField: 'id` OR 1=1' })).toThrow(/非法/);
     expect(() => userScopeSubquery(techScope, 'user_id; DROP TABLE')).toThrow(/非法/);
+  });
+});
+
+/**
+ * 发放 / 项目归属：人的部门可能是子部门（前端组），发放记录按顶级项目存，
+ * 所以判定前必须把部门折回项目。
+ */
+describe('topDepartmentId', () => {
+  /** 两个项目各自带子部门：100 → 101 → 102，200 独立。 */
+  const PROJECTS = [
+    { id: 100, pid: 0 },
+    { id: 101, pid: 100 },
+    { id: 102, pid: 101 },
+    { id: 200, pid: 0 },
+  ];
+
+  it('顶级项目返回自己', () => {
+    expect(topDepartmentId(PROJECTS, 100)).toBe(100);
+    expect(topDepartmentId(PROJECTS, 200)).toBe(200);
+  });
+
+  it('子部门一路折回所属项目，跨几层都一样', () => {
+    expect(topDepartmentId(PROJECTS, 101)).toBe(100);
+    expect(topDepartmentId(PROJECTS, 102)).toBe(100);
+  });
+
+  it('0 / 不存在的部门返回 0：没项目的人不参与发放判定', () => {
+    expect(topDepartmentId(PROJECTS, 0)).toBe(0);
+    expect(topDepartmentId(PROJECTS, 999)).toBe(0);
+  });
+
+  it('父部门被删（断链）时退回最后一个能走到的部门', () => {
+    expect(topDepartmentId([{ id: 9, pid: 999 }], 9)).toBe(9);
+  });
+
+  it('数据成环不会死循环', () => {
+    const loop = [
+      { id: 30, pid: 31 },
+      { id: 31, pid: 30 },
+    ];
+    expect([30, 31]).toContain(topDepartmentId(loop, 30));
   });
 });

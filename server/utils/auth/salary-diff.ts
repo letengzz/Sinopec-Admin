@@ -24,6 +24,8 @@ import {
 import type { SalaryListQuery } from './salary-service';
 import { buildUserListConditions, loadUserDepartments, toSalaryAmount } from './user-service';
 import { standardDayHoursOf } from './attendance-rule-settings';
+import { loadDepartmentTree, topDepartmentId } from './department-scope';
+import { loadPaidDepartmentMap } from './salary-payout';
 import type { AdminContext } from './rbac';
 import { primaryDepartmentSql } from './user-department';
 
@@ -149,10 +151,15 @@ export async function listSalaryDiffs(
   if (users.length === 0) return summarizeSalaryDiff([]);
 
   const userIds = users.map((row) => Number(row.id));
-  const [paidRows] = await pool.query<Array<{ month: string } & RowDataPacket>>(
-    'SELECT `month` FROM `salary_payout`',
+  // 发放按项目记：同一个月，技术中心发了不代表生产部也发了 ——
+  // 所以先把这个人的部门折成项目，再按月看那个项目发没发。
+  const [paidProjects, departmentTree] = await Promise.all([
+    loadPaidDepartmentMap(),
+    loadDepartmentTree(),
+  ]);
+  const projectOf = new Map(
+    users.map((row) => [Number(row.id), topDepartmentId(departmentTree, Number(row.department_id ?? 0))]),
   );
-  const paidMonths = new Set(paidRows.map((row) => String(row.month)));
 
   // 这些人有考勤记录的月份：只按「真的上过班」的月份算，
   // 离职后空着的月份不该出现在补差价清单里。
@@ -168,7 +175,9 @@ export async function listSalaryDiffs(
   for (const row of monthRows) {
     const userId = Number(row.user_id);
     const month = String(row.month);
-    if (paidMonths.has(month)) continue;
+    const projectId = projectOf.get(userId) ?? 0;
+    // 没有项目的人（projectId = 0）不参与「已发」判定：没人能给这种账号点发放。
+    if (projectId > 0 && paidProjects.get(month)?.has(projectId)) continue;
     const list = monthsByUser.get(userId) ?? [];
     list.push(month);
     monthsByUser.set(userId, list);

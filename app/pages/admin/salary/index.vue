@@ -479,6 +479,16 @@ const payoutLoading = ref(false);
 /** 正在切换的月份：只锁那一行的开关，别的月份照常能点。 */
 const payoutPending = ref('');
 
+/**
+ * 发放按项目隔离：弹窗里操作的是「哪个项目」，列表里每行按自己所属项目
+ * （子部门折回顶级项目）显示发没发。
+ */
+const payoutDepartmentId = ref(0);
+const payoutProjects = computed(() => topProjects.value);
+const payoutProjectName = computed(
+  () => payoutProjects.value.find((item) => item.id === payoutDepartmentId.value)?.name ?? '',
+);
+
 const payoutRows = ref<SalaryPayoutMonth[]>([]);
 
 function formatPayoutMonth(month: string): string {
@@ -499,10 +509,24 @@ function formatPayoutTime(seconds: number): string {
   }).format(new Date(seconds * 1000));
 }
 
+/**
+ * 默认落在列表当前筛选的项目上；没筛选就取第一个可见项目。
+ * 只有一个项目时自动用它 —— 没得选的时候多一个下拉只是噪音。
+ */
+function defaultPayoutDepartment(): number {
+  const ids = payoutProjects.value.map((item) => item.id);
+  if (state.departmentId > 0 && ids.includes(state.departmentId)) return state.departmentId;
+  return ids[0] ?? 0;
+}
+
 async function loadPayouts(): Promise<void> {
+  if (payoutDepartmentId.value <= 0) {
+    payoutRows.value = [];
+    return;
+  }
   payoutLoading.value = true;
   try {
-    const result = await fetchSalaryPayouts();
+    const result = await fetchSalaryPayouts(payoutDepartmentId.value);
     payoutRows.value = result.list;
   } catch (error) {
     ElMessage.error((error as Error).message);
@@ -512,7 +536,14 @@ async function loadPayouts(): Promise<void> {
 }
 
 function openPayout(): void {
+  payoutDepartmentId.value = defaultPayoutDepartment();
   payoutVisible.value = true;
+  void loadPayouts();
+}
+
+/** 换项目就是换一份发放记录：先把旧项目的月份清掉，别在新项目下面闪一下旧状态。 */
+function changePayoutDepartment(): void {
+  payoutRows.value = [];
   void loadPayouts();
 }
 
@@ -524,9 +555,10 @@ function openPayout(): void {
  */
 async function togglePayout(row: SalaryPayoutMonth, paid: boolean): Promise<void> {
   if (payoutPending.value) return;
+  if (payoutDepartmentId.value <= 0) return;
   payoutPending.value = row.month;
   try {
-    await setSalaryPayout([row.month], paid);
+    await setSalaryPayout(payoutDepartmentId.value, [row.month], paid);
     row.paid = paid;
     row.paidTime = paid ? Math.floor(Date.now() / 1000) : 0;
     ElMessage.success(
@@ -534,7 +566,7 @@ async function togglePayout(row: SalaryPayoutMonth, paid: boolean): Promise<void
         ? t('layout.salary.payout.marked', { month: formatPayoutMonth(row.month) })
         : t('layout.salary.payout.unmarked', { month: formatPayoutMonth(row.month) }),
     );
-    // 当前列表可能正停在这个月：状态列要立刻跟着变。
+    // 当前列表可能正停在这个月：状态列要立刻跟着变（按行所属项目，不是弹窗里选的这个）。
     if (row.month === monthKey.value) void load();
   } catch (error) {
     ElMessage.error((error as Error).message);
@@ -1135,6 +1167,30 @@ onMounted(() => {
     >
       <p class="settings-hint payout-hint">{{ t('layout.salary.payout.hint') }}</p>
 
+      <!--
+        多项目时才能选：账号只管一个项目时，发放本来就是这个项目的，
+        多一个下拉只是噪音；一个项目都没有时也没法标记。
+      -->
+      <div v-if="payoutProjects.length > 1" class="payout-project">
+        <span class="payout-project-label">{{ t('layout.salary.payout.department') }}</span>
+        <ElSelect
+          v-model="payoutDepartmentId"
+          class="payout-project-select"
+          @change="changePayoutDepartment"
+        >
+          <ElOption
+            v-for="project in payoutProjects"
+            :key="project.id"
+            :label="project.name"
+            :value="project.id"
+          />
+        </ElSelect>
+      </div>
+      <p v-else-if="payoutProjects.length === 1" class="payout-project-note">
+        {{ t('layout.salary.payout.departmentFixed', { name: payoutProjectName }) }}
+      </p>
+      <p v-else class="payout-project-note">{{ t('layout.salary.payout.noProject') }}</p>
+
       <div v-loading="payoutLoading" class="payout-list">
         <div v-for="item in payoutRows" :key="item.month" class="payout-row">
           <div class="payout-month">
@@ -1154,6 +1210,7 @@ onMounted(() => {
           <ElSwitch
             :model-value="item.paid"
             :loading="payoutPending === item.month"
+            :disabled="payoutDepartmentId <= 0"
             @update:model-value="(value) => togglePayout(item, Boolean(value))"
           />
         </div>
@@ -1681,6 +1738,29 @@ onMounted(() => {
   gap: 8px;
   max-height: 420px;
   overflow: auto;
+}
+
+/* 项目选择：和下面的月份行同宽，切换后整块列表换一份记录。 */
+.payout-project {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.payout-project-label {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.payout-project-select {
+  width: 220px;
+}
+
+.payout-project-note {
+  margin: 0 0 12px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
 }
 
 .payout-row {

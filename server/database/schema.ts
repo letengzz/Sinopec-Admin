@@ -368,16 +368,18 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     PRIMARY KEY (\`id\`)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='工资导出模板'`,
 
-  // 工资发放记录：一个月一行，标记这个月的工资是否已经发出去。
+  // 工资发放记录：一个项目一个月一行，标记这个项目的工资是否已经发出去。
   // 只记「已发放」——没有这一行就是未发放，不存 0/1 两套状态。
+  // 按项目隔离：技术中心发了、生产部还没发，各记各的。
   `CREATE TABLE IF NOT EXISTS \`salary_payout\` (
     \`month\` char(7) NOT NULL COMMENT '工资月份 YYYY-MM',
+    \`department_id\` int unsigned NOT NULL DEFAULT 0 COMMENT '发放所属项目 department.id（顶级部门）',
     \`paid_time\` bigint NOT NULL DEFAULT 0 COMMENT '标记发放的时间（秒）',
     \`operator_id\` int unsigned NOT NULL DEFAULT 0,
     \`operator_name\` varchar(50) NOT NULL DEFAULT '',
     \`update_time\` bigint NOT NULL DEFAULT 0,
-    PRIMARY KEY (\`month\`)
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='工资发放记录'`,
+    PRIMARY KEY (\`month\`,\`department_id\`)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='工资发放记录（按项目）'`,
 
   // 一次性迁移的记账本。CREATE TABLE IF NOT EXISTS 只能表达「表不存在则建」，
   // 表达不了「给已有表加字段」「把菜单节点换个父级」。这类改动用具名迁移 + 这张

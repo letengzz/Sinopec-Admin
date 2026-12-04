@@ -642,6 +642,69 @@ async function syncSalarySearchEntry(pool: Pool): Promise<void> {
 }
 
 /**
+ * 工资发放按项目隔离。
+ *
+ * `salary_payout` 原来一个月一行（全公司一起标记），现在一个项目一行：
+ *   1. 加 `department_id`，主键改成 (month, department_id)；
+ *   2. 旧记录是「全公司都发了」的语义，按现有顶级项目各复制一份再删掉原行 ——
+ *      升级后原来标过的月份在每个项目里仍是已发，不会突然集体变回未发放。
+ */
+async function salaryPayoutPerDepartment(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'salary_payout'))) return;
+
+  if (!(await hasColumn(pool, 'salary_payout', 'department_id'))) {
+    await pool.query(
+      "ALTER TABLE `salary_payout` ADD COLUMN `department_id` int unsigned NOT NULL DEFAULT 0 COMMENT '发放所属项目 department.id（顶级部门）' AFTER `month`",
+    );
+  }
+
+  // 主键必须带上项目：否则两个项目同一个月的记录会互相顶掉。
+  const [keys] = await pool.query<Array<{ Column_name: string } & RowDataPacket>>(
+    "SHOW KEYS FROM `salary_payout` WHERE `Key_name` = 'PRIMARY'",
+  );
+  if (!keys.some((key) => String(key.Column_name) === 'department_id')) {
+    await pool.query(
+      'ALTER TABLE `salary_payout` DROP PRIMARY KEY, ADD PRIMARY KEY (`month`,`department_id`)',
+    );
+  }
+
+  const [legacy] = await pool.query<
+    Array<{
+      month: string;
+      paid_time: number;
+      operator_id: number;
+      operator_name: string;
+      update_time: number;
+    } & RowDataPacket>
+  >(
+    'SELECT `month`,`paid_time`,`operator_id`,`operator_name`,`update_time` FROM `salary_payout` WHERE `department_id` = 0',
+  );
+  if (legacy.length === 0) return;
+
+  const [projects] = await pool.query<Array<{ id: number } & RowDataPacket>>(
+    'SELECT `id` FROM `department` WHERE `pid` = 0',
+  );
+  if (projects.length > 0) {
+    const rows = legacy.flatMap((row) =>
+      projects.map((project) => [
+        String(row.month),
+        Number(project.id),
+        Number(row.paid_time),
+        Number(row.operator_id),
+        String(row.operator_name),
+        Number(row.update_time),
+      ]),
+    );
+    await pool.query<ResultSetHeader>(
+      'INSERT IGNORE INTO `salary_payout` (`month`,`department_id`,`paid_time`,`operator_id`,`operator_name`,`update_time`) VALUES ?',
+      [rows],
+    );
+  }
+  // 0 = 「没有项目」的占位行：扩散完就删掉，否则会留下一条谁都取消不掉的「已发放」。
+  await pool.query('DELETE FROM `salary_payout` WHERE `department_id` = 0');
+}
+
+/**
  * 自定义分隔符示例里的 `||` 会被 Vue I18n 当成复数分隔符解析，页面直接报
  * "Plural must have messages"。改成文字描述，绕开消息语法里的保留字符。
  *
@@ -1919,6 +1982,10 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-sync-salary-diff-entries', run: syncLanguageSeedEntries },
   // 工资列表新增「每页条数 / 每页小计」规则：设置里的说明与小计行文案（纯新增，INSERT IGNORE 即可）。
   { name: '2026-12-04-sync-salary-paging-entries', run: syncLanguageSeedEntries },
+  // 工资发放按项目隔离：加 department_id、改主键，旧记录按顶级项目扩散。
+  { name: '2026-12-04-salary-payout-per-department', run: salaryPayoutPerDepartment },
+  // 发放弹窗的项目选择与说明文案。
+  { name: '2026-12-04-sync-salary-payout-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

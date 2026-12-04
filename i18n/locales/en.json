@@ -762,7 +762,10 @@
       "payout": {
         "button": "Payout status",
         "title": "Payroll payout",
-        "hint": "Mark which months have been paid. The “Paid” column in the list and exports follows these marks.",
+        "hint": "Mark which month has been paid for the selected project. Each project is tracked separately: the “Paid” column in the list and exports follows each employee’s project.",
+        "department": "Project",
+        "departmentFixed": "Project: {name}",
+        "noProject": "No project yet; payout cannot be marked.",
         "paid": "Paid",
         "unpaid": "Unpaid",
         "marked": "{month} marked as paid",

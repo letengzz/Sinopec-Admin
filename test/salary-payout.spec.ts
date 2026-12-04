@@ -5,7 +5,7 @@
  *   · `isMonthKey` 只认 YYYY-MM，脏值直接丢（月份进 SQL 前必须过这一关）。
  */
 import { describe, expect, it } from 'vitest';
-import { isMonthKey, recentMonths } from '../server/utils/auth/salary-payout';
+import { isMonthKey, normalizePayoutDepartment, recentMonths } from '../server/utils/auth/salary-payout';
 
 describe('recentMonths', () => {
   it('返回连续的 12 个月，新的在前', () => {
@@ -33,5 +33,25 @@ describe('isMonthKey', () => {
     expect(isMonthKey('2026-11-01')).toBe(false);
     expect(isMonthKey(202611)).toBe(false);
     expect(isMonthKey(null)).toBe(false);
+  });
+});
+
+/**
+ * 发放的项目 id：前端可能传空串 / 字符串 / 负数（清空下拉、手改请求），
+ * 统一退化成 0 —— 0 表示「没有项目」，写入前会被服务端拒绝。
+ */
+describe('normalizePayoutDepartment', () => {
+  it('正整数原样保留，字符串也能认', () => {
+    expect(normalizePayoutDepartment(2)).toBe(2);
+    expect(normalizePayoutDepartment('10')).toBe(10);
+  });
+
+  it('空值 / 0 / 负数 / 脏值都退化成 0', () => {
+    expect(normalizePayoutDepartment(null)).toBe(0);
+    expect(normalizePayoutDepartment(undefined)).toBe(0);
+    expect(normalizePayoutDepartment('')).toBe(0);
+    expect(normalizePayoutDepartment(0)).toBe(0);
+    expect(normalizePayoutDepartment(-3)).toBe(0);
+    expect(normalizePayoutDepartment('abc')).toBe(0);
   });
 });

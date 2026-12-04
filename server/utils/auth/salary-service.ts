@@ -24,7 +24,8 @@ import {
 } from '../../../app/utils/attendance';
 import type { AttendanceRuleSettings } from '../../../app/utils/attendance';
 import { parseAttendanceSettings, standardDayHoursOf } from './attendance-rule-settings';
-import { isMonthPaid } from './salary-payout';
+import { loadDepartmentTree, topDepartmentId } from './department-scope';
+import { loadPaidDepartments } from './salary-payout';
 import type { AdminContext } from './rbac';
 import {
   MAX_EXPORT_ROWS,
@@ -113,7 +114,7 @@ export interface SalaryRow {
    * 两个日薪缺一个就是 null —— 算出来的「差价」没有意义。
    */
   diff: number | null;
-  /** 当月工资是否已发放：按 `salary_payout` 里这个月有没有记录判断 */
+  /** 当月工资是否已发放：看本人所属项目（顶级部门）在 `salary_payout` 里有没有记录 */
   paid: boolean;
   /** 离职日期 YYYY-MM-DD；空串 = 在职。列表据此把整行标红 */
   resignDate: string;
@@ -310,10 +311,11 @@ async function querySalaryRows(
   // 上下班时间可以按月单独设置：这个月一天几个工时，按这个月那份规则算。
   const monthSettings = settingsForMonth(query.settings, query.month);
   const standardDayHours = standardDayHoursOf(monthSettings);
-  const [projectMap, hoursMap, paid] = await Promise.all([
+  const [projectMap, hoursMap, paidProjects, departmentTree] = await Promise.all([
     loadUserDepartments(ids),
     loadMonthHours(ids, { month: query.month, settings: monthSettings }),
-    isMonthPaid(query.month),
+    loadPaidDepartments(query.month),
+    loadDepartmentTree(),
   ]);
 
   return {
@@ -324,6 +326,8 @@ async function querySalaryRows(
       const actualSalary = toSalaryAmount(row.actual_salary);
       const monthHours = hoursMap.get(Number(row.id)) ?? 0;
       const monthDays = computeMonthDays(monthHours, standardDayHours);
+      // 发放按项目记：人挂在子部门（前端组）时，看的是它所属项目（技术中心）发没发。
+      const projectId = topDepartmentId(departmentTree, Number(row.department_id ?? 0));
       return {
         id: row.id,
         nickname: row.nickname,
@@ -340,7 +344,7 @@ async function querySalaryRows(
         finalSalary: computeFinalSalary(monthDays, attendanceSalary),
         actualFinalSalary: computeFinalSalary(monthDays, actualSalary),
         diff: computeWageDiff(monthDays, actualSalary, attendanceSalary),
-        paid,
+        paid: paidProjects.has(projectId),
         resignDate: String(row.resign_date ?? ''),
         status: row.status,
       };
