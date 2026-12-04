@@ -13,11 +13,18 @@ import type { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
 import { judgeAttendanceDay, resolveDayHours } from '../../../app/utils/attendance';
+import {
+  applyDeductionToMonth,
+  deductionHoursOf,
+  planAttendanceDeduction,
+  standardWorkMinutes,
+  type AttendanceDeductionEntry,
+} from '../../../app/utils/attendance-deduction';
 import { normalizeAttendanceSettings } from './attendance-rule-settings';
 import { renderAttendanceWorkbook, type AttendanceExportPerson } from '../attendance-sheet';
 import { collectDepartmentIds } from './department-scope';
 import { decryptSecretSafe } from '../security/secret-crypto';
-import { SECRET_FIELDS } from './user-service';
+import { SECRET_FIELDS, toSalaryAmount } from './user-service';
 import { nowSeconds } from './token';
 
 /** 模板文件大小上限：一份考勤表原件也就几十 KB。 */
@@ -336,6 +343,78 @@ export function monthOrderOf(
   return Array.isArray(scoped) ? scoped : input.userOrder;
 }
 
+interface DeductionRow extends RowDataPacket {
+  user_id: number;
+  work_date: string;
+  punches: string;
+  manual_hours: unknown;
+  manual_overtime: unknown;
+  deduction_amount: string | number | null;
+  attendance_salary: string | number | null;
+}
+
+/**
+ * 离职扣除要扣哪些天：金额 → 工时 → 落到具体日期，口径与考勤页完全一致。
+ *
+ * 关键点：读的是这些人**全部**的打卡记录，不受导出月份限制。扣除从最后一次有工时的
+ * 考勤日往前吃，只查导出月份就会算错开始扣的那一天，跨月的那笔钱会落到错误的月份上。
+ *
+ * 没勾选「离职人员扣除金额」、没填金额、日工资也没定薪的人，一律不出现在结果里 ——
+ * 算不出工时就不扣，和 `deductionHoursOf` 的返回 0 是同一套判断。
+ */
+async function loadDeductionEntries(
+  userIds: readonly number[],
+  settings: ReturnType<typeof normalizeAttendanceSettings>,
+): Promise<Map<number, AttendanceDeductionEntry[]>> {
+  const plans = new Map<number, AttendanceDeductionEntry[]>();
+  if (!settings.deductAmount || userIds.length === 0) return plans;
+
+  const [rows] = await getPool().query<DeductionRow[]>(
+    `SELECT d.\`user_id\`,d.\`work_date\`,d.\`punches\`,d.\`manual_hours\`,d.\`manual_overtime\`,
+            u.\`deduction_amount\`,u.\`attendance_salary\`
+       FROM \`attendance_day\` d
+       JOIN \`user\` u ON u.\`id\` = d.\`user_id\`
+      WHERE d.\`user_id\` IN (?)
+        AND u.\`deduction_amount\` > 0
+        AND u.\`attendance_salary\` > 0`,
+    [[...userIds]],
+  );
+
+  const daysByUser = new Map<number, Array<{ workDate: string; hours: number }>>();
+  const wageByUser = new Map<number, { amount: number | null; dailyWage: number | null }>();
+  for (const row of rows) {
+    const userId = Number(row.user_id);
+    const punches = String(row.punches ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const resolved = resolveDayHours(judgeAttendanceDay(punches, settings), {
+      hours: toOverride(row.manual_hours),
+      overtime: toOverride(row.manual_overtime),
+    });
+    const days = daysByUser.get(userId) ?? [];
+    // 可扣的是一天的「正班 + 加班」：离职那天干了 4 小时正班 + 2 小时加班，就有 6 小时可扣。
+    days.push({ workDate: String(row.work_date), hours: resolved.hours + resolved.overtime });
+    daysByUser.set(userId, days);
+    if (!wageByUser.has(userId)) {
+      wageByUser.set(userId, {
+        amount: toSalaryAmount(row.deduction_amount),
+        dailyWage: toSalaryAmount(row.attendance_salary),
+      });
+    }
+  }
+
+  const standardMinutes = standardWorkMinutes(settings);
+  for (const [userId, days] of daysByUser) {
+    const wage = wageByUser.get(userId);
+    const hours = deductionHoursOf(wage?.amount ?? null, wage?.dailyWage ?? null, standardMinutes);
+    if (hours <= 0) continue;
+    const plan = planAttendanceDeduction(hours, days);
+    if (plan.entries.length > 0) plans.set(userId, plan.entries);
+  }
+  return plans;
+}
+
 export async function buildAttendanceExport(
   input: AttendanceExportInput,
 ): Promise<AttendanceExportResult> {
@@ -365,11 +444,13 @@ export async function buildAttendanceExport(
   // 按「月 → 人」聚合；当天工时/加班在这里就地算好，渲染层只管填格子。
   const byMonth = new Map<string, Map<number, PersonDays>>();
   for (const month of months) byMonth.set(month, new Map());
+  const exportUserIds = new Set<number>();
 
   for (const row of rows) {
     const month = String(row.work_date).slice(0, 7);
     const bucket = byMonth.get(month);
     if (!bucket) continue;
+    exportUserIds.add(Number(row.user_id));
 
     const [yearText = '1970', monthText = '1'] = month.split('-');
     const days = new Date(Number(yearText), Number(monthText), 0).getDate();
@@ -402,18 +483,26 @@ export async function buildAttendanceExport(
     person.overtime[day - 1] = resolved.overtime;
   }
 
+  // 离职扣除：先把「扣几小时、扣在哪几天」算出来，再往每个月的格子里减。
+  // 日历上写着扣 8 小时、导出的表里还是满勤，交上去的表就白做了。
+  const deductionEntries = await loadDeductionEntries([...exportUserIds], settings);
+
   const sheets = months.map((month) => {
     const ordered = orderExportPeople(
       [...(byMonth.get(month)?.values() ?? [])],
       monthOrderOf(input, month),
     );
-    const people = ordered.map<AttendanceExportPerson>((person) => ({
-      name: person.name,
-      idCard: person.idCard,
-      position: person.position,
-      hours: person.hours,
-      overtime: person.overtime,
-    }));
+    const people = ordered.map<AttendanceExportPerson>((person) => {
+      const entries = deductionEntries.get(person.userId);
+      if (entries) applyDeductionToMonth(person, month, entries);
+      return {
+        name: person.name,
+        idCard: person.idCard,
+        position: person.position,
+        hours: person.hours,
+        overtime: person.overtime,
+      };
+    });
     return { month, people };
   });
 

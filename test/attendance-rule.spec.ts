@@ -10,6 +10,10 @@ import {
   toMinutes,
   type AttendanceRuleSettings,
 } from '../app/utils/attendance';
+import {
+  normalizeAttendanceSettings,
+  parseAttendanceSettings,
+} from '../server/utils/auth/attendance-rule-settings';
 
 /** 默认设置：08:30 / 12:00 / 13:30 / 18:00，迟到 10 分钟、下班早退 15 分钟。 */
 function settings(overrides: Partial<AttendanceRuleSettings> = {}): AttendanceRuleSettings {
@@ -460,5 +464,20 @@ describe('加班晚走也算一天', () => {
     expect(judgeAttendanceDay(punched, on)).toMatchObject({ status: 'normal', hours: 9.2 });
     expect(judgeAttendanceDay(punched, off)).toMatchObject({ status: 'normal', hours: 9.2 });
     expect(judgeAttendanceDay(punched, off).overtime?.hours).toBe(4);
+  });
+});
+
+describe('normalizeAttendanceSettings', () => {
+  it('离职扣除开关透传给导出用：勾了才是 true，老数据缺省不扣', () => {
+    expect(normalizeAttendanceSettings({ deductAmount: true }).deductAmount).toBe(true);
+    expect(normalizeAttendanceSettings({ deductAmount: false }).deductAmount).toBe(false);
+    // 老版本页面把整份设置塞进 query，但可能还没有这个键 —— 不能因为缺键就变成「扣」。
+    expect(normalizeAttendanceSettings({}).deductAmount).toBe(false);
+    expect(normalizeAttendanceSettings(null).deductAmount).toBe(false);
+  });
+
+  it('JSON 字符串同样解析得出（GET 列表把设置塞在 query 里）', () => {
+    expect(parseAttendanceSettings('{"deductAmount":true}').deductAmount).toBe(true);
+    expect(parseAttendanceSettings('坏 JSON').deductAmount).toBe(false);
   });
 });

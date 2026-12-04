@@ -22,6 +22,8 @@ export const DEFAULT_ATTENDANCE_RULES: AttendanceRuleSettings = {
   missingMiddleCounts: false,
   middleOnlyCounts: false,
   lateStayCounts: true,
+  // 与页面默认值一致：默认不扣。勾选后导出考勤表才会把离职扣除的工时去掉。
+  deductAmount: false,
 };
 
 function normalizeTime(value: unknown, fallback: string): string {
@@ -55,6 +57,8 @@ export function normalizeAttendanceSettings(input: unknown): AttendanceRuleSetti
     // 新加的开关：老版本前端不会传这个键，缺省按「开启」处理，和页面默认值保持一致，
     // 否则同一份数据在页面和导出表里会差出一个「一天 / 半天」。
     lateStayCounts: raw.lateStayCounts === undefined ? true : Boolean(raw.lateStayCounts),
+    // 老版本前端同样不传这一位，缺省按页面默认值「不扣」；勾选了才在导出时扣工时。
+    deductAmount: raw.deductAmount === undefined ? false : Boolean(raw.deductAmount),
   };
 }
 

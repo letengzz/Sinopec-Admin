@@ -126,3 +126,37 @@ export function planAttendanceDeduction(
     unallocatedHours: round1(need / 60),
   };
 }
+
+/**
+ * 把扣除工时落到「某个月」的每日格子上：正班先扣，正班不够再吃当天的加班。
+ *
+ * 为什么先扣正班：这笔钱是按「金额 ÷ 日工资 × 标准日工时」折成工时的，折的就是
+ * **正班时薪**。先吃加班等于按加班价扣钱，扣出来的金额会对不上填进去的那笔。
+ *
+ * 只处理 `month` 内的日期：跨月分摊的其它天由各自月份的导出去承担，
+ * 日历、导出表、工资表三处才可能对同一笔扣除得出同一个数。
+ *
+ * `target.hours` / `target.overtime` 会被就地改写（下标 0 = 1 号）。
+ */
+export function applyDeductionToMonth(
+  target: { hours: number[]; overtime: number[] },
+  month: string,
+  entries: readonly AttendanceDeductionEntry[],
+): void {
+  for (const entry of entries) {
+    if (!entry.workDate.startsWith(`${month}-`)) continue;
+    const index = Number(entry.workDate.slice(8, 10)) - 1;
+    if (!Number.isInteger(index) || index < 0 || index >= target.hours.length) continue;
+
+    let rest = entry.hours;
+    const regular = target.hours[index] ?? 0;
+    const fromRegular = Math.min(regular, rest);
+    target.hours[index] = round1(regular - fromRegular);
+    rest = round1(rest - fromRegular);
+
+    if (rest > 0) {
+      const overtime = target.overtime[index] ?? 0;
+      target.overtime[index] = round1(overtime - Math.min(overtime, rest));
+    }
+  }
+}

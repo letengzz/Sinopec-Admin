@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyDeductionToMonth,
   deductionHoursOf,
   planAttendanceDeduction,
   roundDeductionHours,
@@ -139,5 +140,58 @@ describe('planAttendanceDeduction', () => {
     expect(plan.startDate).toBe('2026-10-30');
     expect(plan.deductedHours).toBe(0);
     expect(plan.unallocatedHours).toBe(0);
+  });
+});
+
+describe('applyDeductionToMonth', () => {
+  /** 一个月 30 天、每天 9 小时的满勤，方便逐格断言。 */
+  function fullMonth(): { hours: number[]; overtime: number[] } {
+    return {
+      hours: Array.from({ length: 30 }, () => 9),
+      overtime: Array.from({ length: 30 }, () => 0),
+    };
+  }
+
+  it('先扣当天的正班：30 号扣 4 小时 → 正班 9 → 5', () => {
+    const target = fullMonth();
+    applyDeductionToMonth(target, '2026-10', [{ workDate: '2026-10-30', hours: 4 }]);
+
+    expect(target.hours[29]).toBe(5);
+    expect(target.overtime[29]).toBe(0);
+  });
+
+  it('正班不够时吃当天加班：29 号 4 小时正班 + 2 小时加班，扣 5 小时 → 正班 0、加班 1', () => {
+    const target = {
+      hours: Array.from({ length: 30 }, () => 0),
+      overtime: Array.from({ length: 30 }, () => 0),
+    };
+    target.hours[28] = 4;
+    target.overtime[28] = 2;
+
+    applyDeductionToMonth(target, '2026-10', [{ workDate: '2026-10-29', hours: 5 }]);
+
+    expect(target.hours[28]).toBe(0);
+    expect(target.overtime[28]).toBe(1);
+  });
+
+  it('只改本月：跨月分摊的另一半留给那个月自己', () => {
+    const target = fullMonth();
+    applyDeductionToMonth(target, '2026-10', [
+      { workDate: '2026-11-02', hours: 4 },
+      { workDate: '2026-10-30', hours: 2 },
+    ]);
+
+    // 11 月那一条不属于这张表，10 月只承担自己那 2 小时。
+    expect(target.hours[29]).toBe(7);
+    expect(target.hours.reduce((sum, item) => sum + item, 0)).toBe(30 * 9 - 2);
+  });
+
+  it('日期越界（31 号遇上 30 天的月份）直接跳过，不写坏数组', () => {
+    const target = fullMonth();
+    applyDeductionToMonth(target, '2026-10', [{ workDate: '2026-10-31', hours: 3 }]);
+
+    expect(target.hours).toHaveLength(30);
+    expect(target.hours[29]).toBe(9);
+    expect(target.overtime[29]).toBe(0);
   });
 });
