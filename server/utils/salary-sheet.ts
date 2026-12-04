@@ -8,8 +8,9 @@
  * 表头是靠列名认的（不写死列序），所以列顺序不同、多几列说明列都能直接用：
  *   姓名 / 项目 / 职位 / 考勤工资（日薪）/ 考勤工时（天）/ 考勤最终工资 /
  *   实际工资 / 实际最终工资 / 差价 / 是否发薪
- * 找到「姓名」所在行即为表头行，其下一行开始填人；遇到「合计 / 签字」这类行就停，
- * 不会把人名盖到合计行上。
+ * 找到「姓名」所在行即为表头行，其下一行开始填人；遇到「合计 / 签字」这类行就停。
+ * 模板留的数据行不够时，按最后一行数据行的样式自动往下扩，合计行顺延，
+ * 这样导出的表仍然保持单位模板的版式。
  */
 import ExcelJS from 'exceljs';
 import { ApiError } from './http';
@@ -283,6 +284,64 @@ function findHeader(worksheet: ExcelJS.Worksheet): { row: number; columns: Colum
 /** 合计行、签字栏：填到这里就该停，不能再往下写人名。 */
 const SUMMARY_PATTERN = /^(合计|小计|总计|负责人|签字|制表|审核|批准|备注)/u;
 
+interface RowExpansionOptions {
+  /** 表头行号（1 起），数据从下一行开始 */
+  headerRow: number;
+  /** 本次要填几个人 */
+  needed: number;
+  /** 用哪几列识别「合计 / 签字」行 */
+  summaryColumns: readonly number[];
+}
+
+/**
+ * 模板留的数据行不够时，按最后一行数据行的样式往下扩到够用。
+ *
+ * duplicateRow 会连单元格样式、行高一起复制，并把下面的合计行顺延；
+ * 它同时把源行的值也复制过来，所以新行的值要清掉，只留下格式。
+ */
+function expandTemplateRows(
+  worksheet: ExcelJS.Worksheet,
+  { headerRow, needed, summaryColumns }: RowExpansionOptions,
+): void {
+  const firstDataRow = headerRow + 1;
+  let sourceRow = headerRow;
+  let dataRows = 0;
+
+  for (let rowNumber = firstDataRow; rowNumber <= worksheet.rowCount; rowNumber += 1) {
+    const row = worksheet.getRow(rowNumber);
+    if (summaryColumns.some((column) => SUMMARY_PATTERN.test(label(row.getCell(column))))) break;
+    dataRows += 1;
+    sourceRow = rowNumber;
+  }
+  if (dataRows >= needed) return;
+
+  // duplicateRow 不复制行内的横向合并，先记下来，新建的行再补一次。
+  // exceljs 的类型把 merges 标成了对象，运行时实际是 'D2:E2' 这样的字符串数组。
+  const mergeRanges = worksheet.model.merges as unknown as string[];
+  const rowMerges = mergeRanges
+    .map((range): { startColumn: number; endColumn: number } | null => {
+      const [from, to] = range.split(':');
+      if (!from || !to) return null;
+      const start = worksheet.getCell(from);
+      const end = worksheet.getCell(to);
+      // 同样地，exceljs 把 Cell.row/col 标成了 string，运行时其实是数字。
+      if (Number(start.row) !== sourceRow || Number(end.row) !== sourceRow) return null;
+      return { startColumn: Number(start.col), endColumn: Number(end.col) };
+    })
+    .filter((item): item is { startColumn: number; endColumn: number } => item !== null);
+
+  const missing = needed - dataRows;
+  worksheet.duplicateRow(sourceRow, missing, true);
+  for (let rowNumber = sourceRow + 1; rowNumber <= sourceRow + missing; rowNumber += 1) {
+    worksheet.getRow(rowNumber).eachCell({ includeEmpty: true }, (cell) => {
+      cell.value = null;
+    });
+    for (const { startColumn, endColumn } of rowMerges) {
+      worksheet.mergeCells(rowNumber, startColumn, rowNumber, endColumn);
+    }
+  }
+}
+
 function writeRow(
   worksheet: ExcelJS.Worksheet,
   rowNumber: number,
@@ -386,6 +445,12 @@ function renderByMapping(
     .map(([key, field]) => ({ column: Number(key), field: field as SalaryTemplateField }))
     .sort((left, right) => left.column - right.column);
 
+  expandTemplateRows(worksheet, {
+    headerRow: mapping.headerRow,
+    needed: rows.length,
+    summaryColumns: columns.map(({ column }) => column),
+  });
+
   let rowNumber = mapping.headerRow + 1;
   for (let index = 0; index < rows.length; index += 1) {
     const item = rows[index]!;
@@ -408,6 +473,11 @@ function renderByMapping(
 /** 没配对应关系时的老路：按表头文字识别列。 */
 function renderByHeader(worksheet: ExcelJS.Worksheet, rows: readonly SalarySheetRow[]): void {
   const header = findHeader(worksheet);
+  expandTemplateRows(worksheet, {
+    headerRow: header.row,
+    needed: rows.length,
+    summaryColumns: [header.columns.name],
+  });
   let rowNumber = header.row + 1;
 
   for (const item of rows) {
@@ -431,8 +501,8 @@ function renderByHeader(worksheet: ExcelJS.Worksheet, rows: readonly SalarySheet
  *   · 传了 `mapping`（设置里配过「对应关系」）→ 严格按配置的列号填，其余列一个字节不动；
  *   · 没传 → 沿用按表头文字自动识别，兼容之前上传、还没配对应关系的模板。
  *
- * 行数不够时直接报错而不是覆盖到合计行上：宁可让导出失败并说清楚「模板只留了 N 行」，
- * 也不要交出一张把合计算成某个人的工资表。
+ * 模板留的行数不够时不报错，按最后一行数据行的样式自动往下扩，合计行顺延；
+ * 这样 7 行模板也能装下 22 个人，且新增行仍是模板里的边框、行高和数字格式。
  */
 export async function renderSalaryWorkbook(
   template: Buffer,

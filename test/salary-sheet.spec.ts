@@ -2,7 +2,7 @@
  * 工资模板填充的单测：
  *
  *   · 按表头找列（不依赖列顺序），列名带空格/换行也能认出来；
- *   · 姓名列遇到「合计」行就停，宁可报错也不把工资盖到合计上；
+ *   · 姓名列遇到「合计」行就停，行数不够时按模板样式扩展、合计行顺延；
  *   · 未定薪留空（不是 0）—— 导出的表交上去就会被当成「这个月工资 0 元」。
  */
 import { describe, expect, it } from 'vitest';
@@ -112,11 +112,19 @@ describe('renderSalaryWorkbook', () => {
     expect(rows[2]).toEqual(['张三', '22', '6600']);
   });
 
-  it('模板只留了一行却要填两个人：报错而不是盖到「合计」上', async () => {
+  it('模板行数不够时自动扩展，不把人写到「合计」上', async () => {
     const template = await buildTemplate(['姓名', '最终工资'], 1);
-    await expect(
-      renderSalaryWorkbook(template, [person(), person({ name: '李四' })]),
-    ).rejects.toThrow(/模板只留了 1 行/);
+    const buffer = await renderSalaryWorkbook(template, [
+      person(),
+      person({ name: '李四', finalSalary: 7200 }),
+    ]);
+    const rows = await readBack(buffer);
+
+    expect(rows.slice(2, 4)).toEqual([
+      ['张三', '6600'],
+      ['李四', '7200'],
+    ]);
+    expect(rows[4]).toEqual(['合计']);
   });
 
   it('没有可识别的表头时直接报错，提示该写哪些列名', async () => {

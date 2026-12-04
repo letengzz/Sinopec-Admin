@@ -5,7 +5,7 @@
  *     表头行不能被上面的大标题抢走；
  *   · 字段建议 —— 「身份证号码」要认成身份证，含糊的「账号」「备注」不许乱猜；
  *   · 按列号填表 —— 配过对应关系就不再看列名，列名写错也能填对；
- *   · 行数不够时仍然报错，绝不写到合计行上。
+ *   · 行数不够时按模板样式自动扩展，合计行顺延，绝不写到合计行上。
  */
 import { describe, expect, it } from 'vitest';
 import ExcelJS from 'exceljs';
@@ -216,13 +216,62 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     expect(rows[3]).toEqual(['2', '李四', '0']);
   });
 
-  it('模板行数不够时报错，提示还剩几行', async () => {
-    const template = await buildTemplate(['身份证号', '姓名'], 1);
-    await expect(
-      renderSalaryWorkbook(template, [person({ idCard: '1' }), person({ idCard: '2' })], {
-        mapping: { headerRow: 1, columns: { 1: 'idCard', 2: 'name' } },
-      }),
-    ).rejects.toThrow(/模板只留了 1 行/u);
+  it('模板行数不够时按最后一行数据行的样式扩展，合计行顺延', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('工资表');
+    sheet.addRow(['序号', '姓名', '考勤最终工资', '备注一', '备注二']);
+    const dataRow = sheet.addRow(['', '', '', '', '']);
+    // 数据行里的横向合并也要跟着复制，不能只有边框一样。
+    sheet.mergeCells(dataRow.number, 4, dataRow.number, 5);
+    dataRow.height = 30;
+    dataRow.eachCell({ includeEmpty: true }, (cell) => {
+      cell.style = {
+        font: { bold: true },
+        alignment: { horizontal: 'center' },
+        border: {
+          top: { style: 'thin' },
+          bottom: { style: 'thin' },
+          left: { style: 'thin' },
+          right: { style: 'thin' },
+        },
+      };
+    });
+    sheet.addRow(['合计', '', '', '', '']);
+    const template = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [person(), person({ name: '李四', finalSalary: 7200 }), person({ name: '王五', finalSalary: 0 })],
+      {
+        mapping: {
+          headerRow: 1,
+          columns: { 1: 'serialNumber', 2: 'name', 3: 'finalSalary' },
+        },
+      },
+    );
+    const rows = await readBack(buffer);
+
+    expect(rows.slice(1, 4).map((cells) => cells.slice(0, 3))).toEqual([
+      ['1', '张三', '6600'],
+      ['2', '李四', '7200'],
+      ['3', '王五', '0'],
+    ]);
+    // 原来的合计行被推到第 5 行，没有被人名盖掉。
+    expect(rows[4]?.[0]).toBe('合计');
+
+    const result = new ExcelJS.Workbook();
+    await result.xlsx.load(buffer as Parameters<ExcelJS.Xlsx['load']>[0]);
+    const resultSheet = result.worksheets[0]!;
+    for (const number of [2, 3, 4]) {
+      const row = resultSheet.getRow(number);
+      expect(row.height).toBe(30);
+      expect(row.getCell(1).font?.bold).toBe(true);
+      expect(row.getCell(1).alignment?.horizontal).toBe('center');
+      expect(row.getCell(1).border?.top?.style).toBe('thin');
+    }
+    expect(resultSheet.model.merges).toContain('D2:E2');
+    expect(resultSheet.model.merges).toContain('D3:E3');
+    expect(resultSheet.model.merges).toContain('D4:E4');
   });
 
   it('没传 mapping 时仍走表头自动识别，老模板不受影响', async () => {
