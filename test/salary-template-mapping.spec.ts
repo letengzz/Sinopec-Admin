@@ -274,6 +274,51 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     expect(resultSheet.model.merges).toContain('D4:E4');
   });
 
+  it('扩展行时公式按行号改写：相对行跟着走，绝对行保持不动', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('工资表');
+    sheet.addRow(['序号', '姓名', '考勤最终工资', '核算', '绝对引用']);
+    sheet.addRow([
+      '',
+      '',
+      '',
+      { formula: 'ROUND(I2*J2,0)', result: 0 },
+      { formula: 'ROUND($I$2*J2,0)', result: 0 },
+    ]);
+    sheet.addRow(['合计', '', '', '', '']);
+    const template = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [person(), person({ name: '李四' }), person({ name: '王五' })],
+      {
+        mapping: {
+          headerRow: 1,
+          columns: { 1: 'serialNumber', 2: 'name', 3: 'finalSalary' },
+        },
+      },
+    );
+    const result = new ExcelJS.Workbook();
+    await result.xlsx.load(buffer as Parameters<ExcelJS.Xlsx['load']>[0]);
+    const resultSheet = result.worksheets[0]!;
+    const formulaAt = (row: number, column: number): string => {
+      const value = resultSheet.getRow(row).getCell(column).value;
+      return value && typeof value === 'object' && 'formula' in value
+        ? String((value as { formula?: unknown }).formula ?? '')
+        : '';
+    };
+
+    expect(formulaAt(2, 4)).toBe('ROUND(I2*J2,0)');
+    expect(formulaAt(3, 4)).toBe('ROUND(I3*J3,0)');
+    expect(formulaAt(4, 4)).toBe('ROUND(I4*J4,0)');
+    // 绝对行引用不随复制往下走。
+    expect(formulaAt(2, 5)).toBe('ROUND($I$2*J2,0)');
+    expect(formulaAt(3, 5)).toBe('ROUND($I$2*J3,0)');
+    expect(formulaAt(4, 5)).toBe('ROUND($I$2*J4,0)');
+    // 合计行顺延，没被人名盖掉。
+    expect(resultSheet.getRow(5).getCell(1).value).toBe('合计');
+  });
+
   it('没传 mapping 时仍走表头自动识别，老模板不受影响', async () => {
     const template = await buildTemplate(['姓名', '考勤工资'], 2);
     const buffer = await renderSalaryWorkbook(template, [person()]);

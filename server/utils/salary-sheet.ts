@@ -284,6 +284,42 @@ function findHeader(worksheet: ExcelJS.Worksheet): { row: number; columns: Colum
 /** 合计行、签字栏：填到这里就该停，不能再往下写人名。 */
 const SUMMARY_PATTERN = /^(合计|小计|总计|负责人|签字|制表|审核|批准|备注)/u;
 
+/** 单元格里的公式文本（exceljs 存的是不带等号的 `ROUND(I9*J9,0)`）。 */
+function formulaOf(cell: ExcelJS.Cell): string | null {
+  const value = cell.value;
+  if (!value || typeof value !== 'object' || !('formula' in value)) return null;
+  const formula = (value as { formula?: unknown }).formula;
+  return typeof formula === 'string' ? formula : null;
+}
+
+/**
+ * 按行号改写公式里的单元格引用。
+ *
+ * `includeAbsolute=false` 用于「往下复制」：只动相对行（`I9` → `I10`），`$I$9` 保持不动。
+ * `includeAbsolute=true` 用于「在中间插行」：插入点之后的绝对行也要顺延，和 Excel 行为一致。
+ * 函数名（`LOG10(`）、带 sheet 名的引用（`Sheet1!A1`）不算单元格引用，原样保留。
+ */
+function rewriteFormulaRows(
+  formula: string,
+  shift: (row: number) => number,
+  includeAbsolute = false,
+): string {
+  return formula.replace(
+    /(\$?)([A-Za-z]{1,3})(\$?)(\d+)/g,
+    (match, columnAbs: string, letters: string, rowAbs: string, digits: string, index: number) => {
+      if (rowAbs && !includeAbsolute) return match;
+      const before = formula[index - 1] ?? '';
+      const after = formula[index + match.length] ?? '';
+      if (/[A-Za-z0-9_]/.test(before) || after === '(' || after === '!') return match;
+      const row = Number(digits);
+      if (!Number.isInteger(row) || row < 1 || row > 1048576) return match;
+      const next = shift(row);
+      if (next === row) return match;
+      return `${columnAbs}${letters}${rowAbs}${next}`;
+    },
+  );
+}
+
 interface RowExpansionOptions {
   /** 表头行号（1 起），数据从下一行开始 */
   headerRow: number;
@@ -297,7 +333,8 @@ interface RowExpansionOptions {
  * 模板留的数据行不够时，按最后一行数据行的样式往下扩到够用。
  *
  * duplicateRow 会连单元格样式、行高一起复制，并把下面的合计行顺延；
- * 它同时把源行的值也复制过来，所以新行的值要清掉，只留下格式。
+ * 它同时把源行的值也复制过来，所以新行的值要清掉，只留下格式，
+ * 但公式要按行号改写后重新写回（相对引用跟着行走，合计区间自动顺延）。
  */
 function expandTemplateRows(
   worksheet: ExcelJS.Worksheet,
@@ -315,6 +352,23 @@ function expandTemplateRows(
   }
   if (dataRows >= needed) return;
 
+  const missing = needed - dataRows;
+  const originalMaxRow = worksheet.rowCount;
+
+  // 源行公式要往下复制（相对行跟着变），下方原有行的公式要按「插行」规则顺延。
+  const sourceFormulas: Array<{ column: number; formula: string }> = [];
+  worksheet.getRow(sourceRow).eachCell({ includeEmpty: false }, (cell, column) => {
+    const formula = formulaOf(cell);
+    if (formula) sourceFormulas.push({ column, formula });
+  });
+  const shiftedFormulas: Array<{ row: number; column: number; formula: string }> = [];
+  for (let rowNumber = sourceRow + 1; rowNumber <= originalMaxRow; rowNumber += 1) {
+    worksheet.getRow(rowNumber).eachCell({ includeEmpty: false }, (cell, column) => {
+      const formula = formulaOf(cell);
+      if (formula) shiftedFormulas.push({ row: rowNumber + missing, column, formula });
+    });
+  }
+
   // duplicateRow 不复制行内的横向合并，先记下来，新建的行再补一次。
   // exceljs 的类型把 merges 标成了对象，运行时实际是 'D2:E2' 这样的字符串数组。
   const mergeRanges = worksheet.model.merges as unknown as string[];
@@ -330,7 +384,6 @@ function expandTemplateRows(
     })
     .filter((item): item is { startColumn: number; endColumn: number } => item !== null);
 
-  const missing = needed - dataRows;
   worksheet.duplicateRow(sourceRow, missing, true);
   for (let rowNumber = sourceRow + 1; rowNumber <= sourceRow + missing; rowNumber += 1) {
     worksheet.getRow(rowNumber).eachCell({ includeEmpty: true }, (cell) => {
@@ -339,6 +392,25 @@ function expandTemplateRows(
     for (const { startColumn, endColumn } of rowMerges) {
       worksheet.mergeCells(rowNumber, startColumn, rowNumber, endColumn);
     }
+    // 公式不能跟着源行的值一起被清掉：按复制下来的相对行号改写。
+    for (const { column, formula } of sourceFormulas) {
+      worksheet.getRow(rowNumber).getCell(column).value = {
+        formula: rewriteFormulaRows(formula, (row) => row + (rowNumber - sourceRow)),
+        result: undefined,
+      };
+    }
+  }
+
+  // 原合计行等下方内容被挤到后面，公式里指向插入点之后的行也要顺延。
+  for (const { row, column, formula } of shiftedFormulas) {
+    worksheet.getRow(row).getCell(column).value = {
+      formula: rewriteFormulaRows(
+        formula,
+        (cellRow) => (cellRow >= sourceRow + 1 ? cellRow + missing : cellRow),
+        true,
+      ),
+      result: undefined,
+    };
   }
 }
 
