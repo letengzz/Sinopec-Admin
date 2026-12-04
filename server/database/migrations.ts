@@ -1633,6 +1633,36 @@ async function addBusinessHrMenus(pool: Pool): Promise<void> {
 }
 
 /**
+ * 把考勤工具条上的五个操作拆成独立权限节点。
+ *
+ * 之前它们是借别人的节点：导入挂 `add`、导出挂 `index`、批量修改与离职扣除挂
+ * `edit`、设置压根没有节点（纯前端抽屉）。结果就是「能改一天时长」等于「能批量
+ * 改、能给离职的人扣钱」，想只放开其中一项也无从下手。
+ *
+ * 升级必须保持行为不变，所以按**原来的锚点**回授，不按角色名猜：
+ *   · 有 `add`   → 补导入（原 import.post 要求 add）
+ *   · 有 `index` → 补导出、设置（原导出要求 index，设置无校验、能进页面就能开）
+ *   · 有 `edit`  → 补批量修改、离职扣除（原两个写接口都要求 edit），顺带补设置
+ *     （模板上传/删除原本也挂在 edit 下，免得升级后打开设置抽屉传不了模板）。
+ * 之后想收窄（比如「只让主管扣钱」）就在菜单管理里取消勾选。
+ */
+async function addAttendanceActionRuleNodes(pool: Pool): Promise<void> {
+  const nodes = await ensureRuleNodes(pool, 'business/attendance', [
+    { name: 'business/attendance/import', title: 'auth.action.import' },
+    { name: 'business/attendance/export', title: 'auth.action.export' },
+    { name: 'business/attendance/batch', title: 'auth.action.batch' },
+    { name: 'business/attendance/deduct', title: 'auth.action.deduct' },
+    { name: 'business/attendance/settings', title: 'auth.action.settings' },
+  ]);
+  const pick = (...names: string[]): number[] =>
+    names.map((name) => nodes.get(`business/attendance/${name}`) ?? 0).filter((id) => id > 0);
+
+  await grantRulesToRolesWith(pool, 'business/attendance/add', pick('import'));
+  await grantRulesToRolesWith(pool, 'business/attendance/index', pick('export', 'settings'));
+  await grantRulesToRolesWith(pool, 'business/attendance/edit', pick('batch', 'deduct', 'settings'));
+}
+
+/**
  * 账号 ↔ 项目 多对多映射。
  *
  * 界面把 department 称作「项目」，一个账号可以勾多个；user.department_id 仍是
@@ -1881,6 +1911,10 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-fix-toolbox-placeholder', run: fixToolboxPlaceholderEntries },
   // 上下班时间支持按月单独设置：补月份切换相关词条（纯新增，INSERT IGNORE 即可）。
   { name: '2026-12-04-sync-attendance-month-rules-entries', run: syncLanguageSeedEntries },
+  // 考勤工具条五个操作拆成独立权限节点（导入 / 导出 / 批量修改 / 离职扣除 / 设置）。
+  { name: '2026-12-04-add-attendance-action-nodes', run: addAttendanceActionRuleNodes },
+  // 上面五个节点的标题文案（导入钉钉考勤 / 导出考勤 / 批量修改 / 离职扣除 / 设置）。
+  { name: '2026-12-04-sync-attendance-action-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

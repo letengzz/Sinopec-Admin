@@ -13,7 +13,7 @@ import {
 } from '../../../utils/auth/attendance-service';
 
 export default defineAdminHandler(
-  { node: 'business/attendance/add', log: '导入钉钉考勤' },
+  { node: 'business/attendance/import', log: '导入钉钉考勤' },
   async (event) => {
     const parts = await readMultipartFormData(event);
     const file = parts?.find((item) => item.name === 'file' && item.filename);

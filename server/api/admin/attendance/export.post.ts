@@ -12,7 +12,7 @@ import { buildAttendanceExport } from '../../../utils/auth/attendance-template';
 
 export default defineAdminHandler(
   // 导出是实打实的数据外带：谁在什么时候导了哪几个月必须能查，响应体本身不重复入库。
-  { node: 'business/attendance/index', log: '导出考勤表', logResponse: false },
+  { node: 'business/attendance/export', log: '导出考勤表', logResponse: false },
   async (event) => {
     const body = (await readBody(event)) as
       | {

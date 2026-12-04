@@ -8,7 +8,7 @@ import { defineAdminHandler } from '../../../utils/auth/handler';
 import { ok } from '../../../utils/http';
 import { listAttendanceExportPeople } from '../../../utils/auth/attendance-template';
 
-export default defineAdminHandler('business/attendance/index', async (event) => {
+export default defineAdminHandler('business/attendance/export', async (event) => {
   const body = (await readBody(event)) as
     | {
         months?: unknown;

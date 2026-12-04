@@ -10,7 +10,7 @@ import { ok } from '../../../utils/http';
 import { saveAttendanceManualBatch } from '../../../utils/auth/attendance-service';
 
 export default defineAdminHandler(
-  { node: 'business/attendance/edit', log: '批量调整考勤时长' },
+  { node: 'business/attendance/batch', log: '批量调整考勤时长' },
   async (event) => {
     const body = (await readBody(event)) as
       | { userId?: unknown; items?: unknown }

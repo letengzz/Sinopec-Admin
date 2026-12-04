@@ -19,6 +19,7 @@ import {
   type RuleRow,
 } from '../server/utils/auth/rbac';
 import { isRuleSubset, isStrictSubset } from '../server/utils/auth/data-scope';
+import { SEED_ROLES, SEED_RULES } from '../shared/constants/seed-data';
 import { hashPassword, verifyPassword } from '../server/utils/auth/password';
 import { sanitizeForLog } from '../server/utils/auth/admin-log';
 
@@ -143,6 +144,57 @@ describe('authNode', () => {
     const map = buildAuthNode(CONTEXT_RULES);
     expect(map['system/role']).toEqual(['system/role/add', 'system/role/del']);
     expect(map.dashboard).toBeUndefined();
+  });
+});
+
+describe('考勤工具条的动作节点', () => {
+  const attendance = SEED_RULES.find((item) => item.name === 'business/attendance');
+  const actions = SEED_RULES.filter((item) => item.pid === attendance?.id);
+  const actionOf = (name: string) => name.replace('business/attendance/', '');
+
+  it('五个操作各有一个 button 节点（导入 / 导出 / 批量修改 / 离职扣除 / 设置）', () => {
+    const names = actions.map((item) => actionOf(item.name));
+    for (const action of ['import', 'export', 'batch', 'deduct', 'settings']) {
+      expect(names).toContain(action);
+    }
+    expect(actions.every((item) => item.type === 'button')).toBe(true);
+  });
+
+  it('节点名以父菜单名为前缀，换成 authNode 后正好是前端 auth() 的动作名', () => {
+    // 前缀不成立时 auth('import') 永远查不到 —— 服务端按「父节点名 + '/'」裁前缀。
+    const prefix = `${attendance?.name.toLowerCase()}/`;
+    expect(actions.every((item) => item.name.startsWith(prefix))).toBe(true);
+
+    const rows: RuleRow[] = [
+      rule({
+        id: attendance!.id,
+        pid: 0,
+        name: attendance!.name,
+        path: '/admin/attendance',
+        weigh: 100,
+      }),
+      ...actions.map((item) =>
+        rule({ id: item.id, pid: attendance!.id, name: item.name, type: 'button', path: '' }),
+      ),
+    ];
+    const map = buildAuthNode(rows)['business/attendance'] ?? [];
+    expect(map.map(actionOf)).toEqual(
+      expect.arrayContaining(['import', 'export', 'batch', 'deduct', 'settings']),
+    );
+  });
+
+  it('id 全局唯一，且五个新节点默认授给管理员（删除等旧节点不在此列）', () => {
+    const ids = SEED_RULES.map((item) => item.id);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    const admin = SEED_ROLES.find((role) => role.code === 'admin');
+    const granted = admin?.rules as number[];
+    expect(Array.isArray(granted)).toBe(true);
+    const added = actions.filter((item) =>
+      ['import', 'export', 'batch', 'deduct', 'settings'].includes(actionOf(item.name)),
+    );
+    expect(added).toHaveLength(5);
+    for (const item of added) expect(granted).toContain(item.id);
   });
 });
 

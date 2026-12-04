@@ -49,6 +49,14 @@ export const SEED_RULES: readonly RuleSeed[] = [
   { id: 72, pid: 70, type: 'button', name: 'business/attendance/add', path: '', title: 'auth.action.add' },
   { id: 73, pid: 70, type: 'button', name: 'business/attendance/edit', path: '', title: 'auth.action.edit' },
   { id: 74, pid: 70, type: 'button', name: 'business/attendance/del', path: '', title: 'auth.action.delete' },
+  // 工具条上的五个动作各占一个节点。以前它们是借来的：导入挂 `add`、导出挂 `index`、
+  // 批量修改与离职扣除挂 `edit` —— 「能改一天时长」就等于「能批量改、能把整月工资扣掉」，
+  // 粒度粗到没法只给其中一项。拆开之后在菜单管理里逐项勾选即可。
+  { id: 93, pid: 70, type: 'button', name: 'business/attendance/import', path: '', title: 'auth.action.import' },
+  { id: 94, pid: 70, type: 'button', name: 'business/attendance/export', path: '', title: 'auth.action.export' },
+  { id: 95, pid: 70, type: 'button', name: 'business/attendance/batch', path: '', title: 'auth.action.batch' },
+  { id: 96, pid: 70, type: 'button', name: 'business/attendance/deduct', path: '', title: 'auth.action.deduct' },
+  { id: 97, pid: 70, type: 'button', name: 'business/attendance/settings', path: '', title: 'auth.action.settings' },
   { id: 75, pid: 3, type: 'menu', name: 'business/salary', path: '/admin/salary', title: 'layout.menu.salary', icon: 'wallet' },
   { id: 76, pid: 75, type: 'button', name: 'business/salary/index', path: '', title: 'auth.action.view' },
   { id: 77, pid: 75, type: 'button', name: 'business/salary/add', path: '', title: 'auth.action.add' },
@@ -156,6 +164,7 @@ export const SEED_ROLES: readonly RoleSeed[] = [
     rules: [
       1, 2, 3, 9, 10, 11, 12, 14,
       70, 71, 72, 73, 75, 76, 77, 78,
+      93, 94, 95, 96, 97,
       4, 5, 6, 7, 8, 40, 41, 80, 81,
       42, 43, 44, 45, 46,
       82, 83, 84, 85, 86,

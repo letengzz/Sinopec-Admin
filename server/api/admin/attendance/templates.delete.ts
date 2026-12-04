@@ -4,7 +4,7 @@ import { ApiError, ok } from '../../../utils/http';
 import { deleteAttendanceTemplate } from '../../../utils/auth/attendance-template';
 
 export default defineAdminHandler(
-  { node: 'business/attendance/edit', log: '删除考勤导出模板' },
+  { node: 'business/attendance/settings', log: '删除考勤导出模板' },
   async (event) => {
     const query = getQuery(event);
     const id = Number(query.id ?? 0);

@@ -1053,7 +1053,12 @@
       "status": "Toggle status",
       "resetPwd": "Reset password",
       "assignRole": "Assign roles",
-      "assignDept": "Assign projects"
+      "assignDept": "Assign projects",
+      "import": "Import DingTalk attendance",
+      "export": "Export attendance",
+      "batch": "Batch edit",
+      "deduct": "Resignation deduction",
+      "settings": "Settings"
     },
     "common": {
       "yes": "Yes",

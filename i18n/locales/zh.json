@@ -1053,7 +1053,12 @@
       "status": "启用/停用",
       "resetPwd": "重置密码",
       "assignRole": "分配角色",
-      "assignDept": "分配项目"
+      "assignDept": "分配项目",
+      "import": "导入钉钉考勤",
+      "export": "导出考勤",
+      "batch": "批量修改",
+      "deduct": "离职扣除",
+      "settings": "设置"
     },
     "common": {
       "yes": "是",

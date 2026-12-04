@@ -9,7 +9,7 @@ import { ApiError, ok } from '../../../utils/http';
 import { saveAttendanceDeduction } from '../../../utils/auth/attendance-deduction';
 
 export default defineAdminHandler(
-  { node: 'business/attendance/edit', log: '保存离职扣除' },
+  { node: 'business/attendance/deduct', log: '保存离职扣除' },
   async (event, context) => {
     const body = (await readBody(event)) as { userId?: unknown; amount?: unknown } | undefined;
 

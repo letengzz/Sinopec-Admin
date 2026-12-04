@@ -12,7 +12,7 @@ import {
 } from '../../../utils/auth/attendance-template';
 
 export default defineAdminHandler(
-  { node: 'business/attendance/edit', log: '上传考勤导出模板' },
+  { node: 'business/attendance/settings', log: '上传考勤导出模板' },
   async (event, context) => {
     const parts = await readMultipartFormData(event);
     const file = parts?.find((item) => item.name === 'file' && item.filename);

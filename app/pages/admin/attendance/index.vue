@@ -19,6 +19,7 @@ import {
 import NomiIcon from '../../../components/layout/NomiIcon.vue';
 import NomiFieldTip from '../../../components/layout/NomiFieldTip.vue';
 import { useMobileLayout } from '../../../composables/useMobileLayout';
+import { usePermission } from '../../../composables/usePermission';
 import {
   deleteAttendanceTemplate,
   exportAttendance,
@@ -64,6 +65,13 @@ defineOptions({ name: 'NomiAdminAttendance' });
 const { t, locale } = useI18n();
 useHead({ title: computed(() => t('layout.menu.attendance')) });
 const { isMobile } = useMobileLayout();
+// 工具条上的五个操作各有自己的权限节点（菜单管理里逐项勾选），
+// 与后端 import/export/batch/deduct/settings 的校验一一对应。
+const { auth } = usePermission();
+/** 一个操作都没有时连按钮组都不占位：只剩筛选框，右边留一条空白更奇怪。 */
+const hasAnyAction = computed(
+  () => auth('import') || auth('export') || auth('batch') || auth('deduct') || auth('settings'),
+);
 
 // 设置的结构与默认值放在 utils/attendance-settings.ts：工资页要用同一份规则算工时，
 // 各存一份迟早会「日历 8 小时、工资表按 7.5 小时发」。
@@ -971,8 +979,10 @@ function openDeduction(): void {
     return;
   }
   if (!activeSettings.value.deductAmount) {
+    // 没打开扣除开关。顺手把设置抽屉带出来 —— 前提是他能进设置，
+    // 否则弹一个只会 403 的抽屉比不弹更让人困惑。
     ElMessage.warning(t('layout.attendance.deduct.disabled'));
-    openSettings();
+    if (auth('settings')) openSettings();
     return;
   }
   deductionForm.value = { amount: deductionInfo.value?.amount ?? null };
@@ -1197,7 +1207,8 @@ const exportScopeHint = computed(() => {
 function openExport(): void {
   if (templates.value.length === 0) {
     ElMessage.warning(t('layout.attendance.template.empty'));
-    openSettings();
+    // 模板在设置里上传；没有设置权限就只提示，别把人送进一个进不去的抽屉。
+    if (auth('settings')) openSettings();
     return;
   }
   exportMonths.value = [new Date(year.value, month.value, 1)];
@@ -1464,20 +1475,25 @@ watch(selectedProject, () => {
           </ElSelect>
         </label>
       </div>
-      <div class="attendance-actions">
-        <button type="button" class="nomi-btn" @click="openImport">
+      <div v-if="hasAnyAction" class="attendance-actions">
+        <button v-if="auth('import')" type="button" class="nomi-btn" @click="openImport">
           <NomiIcon name="upload" :size="15" />{{ t('layout.attendance.import.button') }}
         </button>
-        <button type="button" class="nomi-btn nomi-btn--primary" @click="openExport">
+        <button
+          v-if="auth('export')"
+          type="button"
+          class="nomi-btn nomi-btn--primary"
+          @click="openExport"
+        >
           <NomiIcon name="external" :size="15" />{{ t('layout.attendance.export') }}
         </button>
-        <button type="button" class="nomi-btn" @click="openBatch">
+        <button v-if="auth('batch')" type="button" class="nomi-btn" @click="openBatch">
           <NomiIcon name="sliders" :size="15" />{{ t('layout.attendance.batch.button') }}
         </button>
-        <button type="button" class="nomi-btn" @click="openDeduction">
+        <button v-if="auth('deduct')" type="button" class="nomi-btn" @click="openDeduction">
           <NomiIcon name="wallet" :size="15" />{{ t('layout.attendance.deduct.button') }}
         </button>
-        <button type="button" class="nomi-btn" @click="openSettings">
+        <button v-if="auth('settings')" type="button" class="nomi-btn" @click="openSettings">
           <NomiIcon name="settings" :size="15" />{{ t('layout.attendance.settings.button') }}
         </button>
       </div>

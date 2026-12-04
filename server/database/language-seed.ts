@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1338 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1343 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -22,11 +22,16 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'auth.action.assign', module: 'auth', zh: '分配权限', en: 'Assign' },
   { key: 'auth.action.assignDept', module: 'auth', zh: '分配项目', en: 'Assign projects' },
   { key: 'auth.action.assignRole', module: 'auth', zh: '分配角色', en: 'Assign roles' },
+  { key: 'auth.action.batch', module: 'auth', zh: '批量修改', en: 'Batch edit' },
+  { key: 'auth.action.deduct', module: 'auth', zh: '离职扣除', en: 'Resignation deduction' },
   { key: 'auth.action.delete', module: 'auth', zh: '删除', en: 'Delete' },
   { key: 'auth.action.edit', module: 'auth', zh: '编辑', en: 'Edit' },
+  { key: 'auth.action.export', module: 'auth', zh: '导出考勤', en: 'Export attendance' },
+  { key: 'auth.action.import', module: 'auth', zh: '导入钉钉考勤', en: 'Import DingTalk attendance' },
   { key: 'auth.action.reset', module: 'auth', zh: '重置', en: 'Reset' },
   { key: 'auth.action.resetPwd', module: 'auth', zh: '重置密码', en: 'Reset password' },
   { key: 'auth.action.search', module: 'auth', zh: '搜索', en: 'Search' },
+  { key: 'auth.action.settings', module: 'auth', zh: '设置', en: 'Settings' },
   { key: 'auth.action.sortable', module: 'auth', zh: '快速排序', en: 'Sort' },
   { key: 'auth.action.status', module: 'auth', zh: '启用/停用', en: 'Toggle status' },
   { key: 'auth.action.view', module: 'auth', zh: '查看', en: 'View' },
