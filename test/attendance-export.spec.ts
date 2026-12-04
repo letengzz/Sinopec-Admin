@@ -240,6 +240,20 @@ describe('分包考勤表模板渲染', () => {
     );
   });
 
+  it('多个月分母可以不一样：8 月按 9 小时、9 月按 8 小时折工日', async () => {
+    const workbook = await render([
+      { month: '2026-08', people: [makePerson(1, 31)], dayDivisor: 9 },
+      { month: '2026-09', people: [makePerson(2, 30)], dayDivisor: 8 },
+    ]);
+
+    expect(cellFormula(workbook.getWorksheet('2026年8月')!.getCell('AJ4'))).toBe(
+      'ROUND((AK4+AK5)/9,2)',
+    );
+    expect(cellFormula(workbook.getWorksheet('2026年9月')!.getCell('AJ4'))).toBe(
+      'ROUND((AK4+AK5)/8,2)',
+    );
+  });
+
   it('模板没有姓名/考勤表头时给人话，而不是生成一张空表', async () => {
     const workbook = new ExcelJS.Workbook();
     workbook.addWorksheet('随便').getCell('A1').value = '不是考勤表';

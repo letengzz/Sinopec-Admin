@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1329 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1338 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -604,6 +604,15 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.attendance.settings.imported', module: 'layout', zh: '已选择报表：{name}', en: 'Report selected: {name}' },
   { key: 'layout.attendance.settings.late', module: 'layout', zh: '允许迟到（分钟）', en: 'Late tolerance (min)' },
   { key: 'layout.attendance.settings.minute', module: 'layout', zh: '分钟', en: 'min' },
+  { key: 'layout.attendance.settings.monthDefault', module: 'layout', zh: '默认（未单独设置的月份）', en: 'Default (all other months)' },
+  { key: 'layout.attendance.settings.monthHintDefault', module: 'layout', zh: '这是默认时间：没有单独设置过的月份都用它。', en: 'Default times apply to every month without its own setting.' },
+  { key: 'layout.attendance.settings.monthHintMonth', module: 'layout', zh: '{month} 沿用默认时间，改动后只对这个月生效。', en: '{month} follows the default; changes apply to this month only.' },
+  { key: 'layout.attendance.settings.monthHintOverride', module: 'layout', zh: '{month} 已单独设置，改的是这个月自己的上下班时间。', en: '{month} has its own times; edits apply to this month only.' },
+  { key: 'layout.attendance.settings.monthLabel', module: 'layout', zh: '时间规则适用月份', en: 'Time rules for' },
+  { key: 'layout.attendance.settings.monthList', module: 'layout', zh: '已单独设置：{months}', en: 'Custom months: {months}' },
+  { key: 'layout.attendance.settings.monthReset', module: 'layout', zh: '恢复默认时间', en: 'Reset to default' },
+  { key: 'layout.attendance.settings.monthTagDefault', module: 'layout', zh: '跟随默认', en: 'Following default' },
+  { key: 'layout.attendance.settings.monthTagOverride', module: 'layout', zh: '本月单独设置', en: 'Custom for this month' },
   { key: 'layout.attendance.settings.morningEnd', module: 'layout', zh: '上午下班', en: 'Morning end' },
   { key: 'layout.attendance.settings.morningStart', module: 'layout', zh: '上午上班', en: 'Morning start' },
   { key: 'layout.attendance.settings.overtimeHint', module: 'layout', zh: '下班之后的时长按半小时记账：零头在「允许迟到」内抹掉，距下一个半点在「允许早退」内补满，只统计当天最后一次打卡。', en: 'Time after the off-work hour is counted in half-hour blocks: the remainder is dropped within the late tolerance and padded when it falls within the early tolerance of the next half hour. Only the last punch of the day counts.' },

@@ -34,6 +34,11 @@ export interface AttendanceExportSheet {
   /** YYYY-MM */
   month: string;
   people: readonly AttendanceExportPerson[];
+  /**
+   * 这张表的「工时合计」分母（小时）：上下班时间按月不同时，每个月折算工日的
+   * 除数也不一样（8 月一天 9 小时、9 月一天 8 小时）。
+   */
+  dayDivisor?: number;
 }
 
 /** 渲染选项：模板填数时用得上的、由调用方按当前设置算好的参数。 */
@@ -609,8 +614,12 @@ function fillSheet(
       for (const block of layout.blocks) clearBlock(worksheet, layout, block);
       continue;
     }
-    // 一天几个小时由调用方（设置里的上午段 + 下午段）给，没给才退回模板公式里的数字。
-    const dayDivisor = normalizeDayDivisor(options.dayDivisor) ?? prototype.divisor;
+    // 一天几个小时优先按月取（不同月份作息不同），其次用整次导出的统一值，
+    // 都没有才退回模板公式里的数字。
+    const dayDivisor =
+      normalizeDayDivisor(sheet.dayDivisor) ??
+      normalizeDayDivisor(options.dayDivisor) ??
+      prototype.divisor;
     for (const block of layout.blocks) {
       const person = people[index];
       index += 1;

@@ -58,13 +58,6 @@ import type {
   WageField,
 } from '../../../types/salary';
 import { saveBase64File } from '../../../utils/download';
-import {
-  ATTENDANCE_SETTINGS_KEY,
-  cloneSettings,
-  createDefaultSettings,
-  normalizeSettings,
-  type AttendanceSettings,
-} from '../../../utils/attendance-settings';
 
 definePageMeta({ layout: 'admin', keepalive: true, pageFill: true });
 defineOptions({ name: 'NomiAdminSalary' });
@@ -77,17 +70,25 @@ useHead({ title: computed(() => t('layout.menu.salary')) });
 /**
  * 判定规则和考勤页共用同一个存储键：两页各存一份，
  * 「日历上 8 小时、工资表按 7.5 小时发」这种事迟早会发生。
+ *
+ * 上下班时间可以按月单独设置，所以抽屉的草稿状态走同一个组合式函数 ——
+ * 在工资页改 9 月的时间，和去考勤页改的是同一件事。
  */
-const storedSettings = useStorage<AttendanceSettings>(
-  ATTENDANCE_SETTINGS_KEY,
-  createDefaultSettings(),
-);
-const activeSettings = computed(() => normalizeSettings(storedSettings.value));
+const {
+  settings: activeSettings,
+  visible: settingsVisible,
+  draft: draftSettings,
+  monthDate: settingsMonthDate,
+  rules: draftRules,
+  monthOverridden: settingsMonthOverridden,
+  monthHint: settingsMonthHint,
+  overriddenMonths: overriddenMonthLabels,
+  open: openSettingsDrawer,
+  save: saveSettingsDraft,
+  resetMonth: resetMonthRules,
+} = useAttendanceSettingsDraft();
 
 // --- 设置（判定规则 + 导出模板）-----------------------------------------------
-
-const settingsVisible = ref(false);
-const draftSettings = ref<AttendanceSettings>(normalizeSettings(storedSettings.value));
 
 const templates = ref<SalaryTemplateItem[]>([]);
 const templateLoading = ref(false);
@@ -117,16 +118,15 @@ async function loadTemplates(): Promise<void> {
 }
 
 function openSettings(): void {
-  draftSettings.value = normalizeSettings(storedSettings.value);
+  // 默认停在工资表正在看的那个月：改的通常就是「这个月几点上班」。
+  openSettingsDrawer(monthKey.value);
   draftTemplateId.value = selectedTemplateId.value;
-  settingsVisible.value = true;
   void loadTemplates();
 }
 
 function saveSettings(): void {
-  storedSettings.value = cloneSettings(draftSettings.value);
+  saveSettingsDraft();
   selectedTemplateId.value = draftTemplateId.value;
-  settingsVisible.value = false;
   ElMessage.success(t('layout.salary.settings.saved'));
   // 判定规则改了，工时和最终工资都得重算。
   void load();
@@ -677,13 +677,43 @@ onMounted(() => {
     >
       <div class="settings-section">
         <h3 class="settings-title">{{ t('layout.salary.settings.timeTitle') }}</h3>
+        <!-- 上下班时间按月区分：选空 = 编辑默认时间（没有单独设置的月份都用它）。 -->
+        <div class="settings-month">
+          <span class="settings-month-label">{{ t('layout.attendance.settings.monthLabel') }}</span>
+          <ElDatePicker
+            v-model="settingsMonthDate"
+            type="month"
+            class="settings-month-picker"
+            :clearable="true"
+            :placeholder="t('layout.attendance.settings.monthDefault')"
+          />
+          <span
+            v-if="settingsMonthDate"
+            class="settings-month-badge"
+            :class="{ 'is-override': settingsMonthOverridden }"
+          >
+            {{
+              settingsMonthOverridden
+                ? t('layout.attendance.settings.monthTagOverride')
+                : t('layout.attendance.settings.monthTagDefault')
+            }}
+          </span>
+          <button
+            v-if="settingsMonthDate && settingsMonthOverridden"
+            type="button"
+            class="settings-month-reset"
+            @click="resetMonthRules"
+          >
+            {{ t('layout.attendance.settings.monthReset') }}
+          </button>
+        </div>
         <div class="time-rule-head">
           <span />
           <span>{{ t('layout.salary.settings.time') }}</span>
           <span>{{ t('layout.salary.settings.late') }}</span>
           <span>{{ t('layout.salary.settings.early') }}</span>
         </div>
-        <div v-for="rule in draftSettings.rules" :key="rule.key" class="time-rule-row">
+        <div v-for="rule in draftRules" :key="rule.key" class="time-rule-row">
           <span class="time-rule-label">{{ t(`layout.attendance.settings.${rule.key}`) }}</span>
           <ElTimeSelect
             v-model="rule.time"
@@ -702,6 +732,10 @@ onMounted(() => {
             <span class="time-unit">{{ t('layout.salary.settings.minute') }}</span>
           </span>
         </div>
+        <p class="settings-hint">{{ settingsMonthHint }}</p>
+        <p v-if="overriddenMonthLabels.length" class="settings-hint">
+          {{ t('layout.attendance.settings.monthList', { months: overriddenMonthLabels.join('、') }) }}
+        </p>
         <p class="settings-hint">{{ t('layout.salary.settings.overtimeHint') }}</p>
       </div>
 
@@ -1085,6 +1119,51 @@ onMounted(() => {
   margin-bottom: 8px;
   color: var(--fg-muted);
   font-size: 12px;
+}
+
+/* 月份切换：标签 + 月份选择 + 状态标签 + 恢复默认，窄屏自动换行。 */
+.settings-month {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.settings-month-label {
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+
+.settings-month-picker {
+  width: 150px;
+}
+
+.settings-month-badge {
+  padding: 1px 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 18px;
+  background: var(--bg-subtle);
+  border-radius: 9px;
+}
+
+.settings-month-badge.is-override {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+
+.settings-month-reset {
+  padding: 0;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.settings-month-reset:hover {
+  text-decoration: underline;
 }
 
 .time-rule-row + .time-rule-row {

@@ -17,7 +17,11 @@ import type { RowDataPacket } from 'mysql2/promise';
 import * as XLSX from 'xlsx';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
-import { judgeAttendanceDay, resolveDayHours } from '../../../app/utils/attendance';
+import {
+  judgeAttendanceDay,
+  resolveDayHours,
+  settingsForMonth,
+} from '../../../app/utils/attendance';
 import type { AttendanceRuleSettings } from '../../../app/utils/attendance';
 import { parseAttendanceSettings, standardDayHoursOf } from './attendance-rule-settings';
 import { isMonthPaid } from './salary-payout';
@@ -261,10 +265,12 @@ async function querySalaryRows(
 
   const departmentNames = new Map(departments.map((dept) => [dept.id, dept.name]));
   const ids = rawRows.map((row) => Number(row.id));
-  const standardDayHours = standardDayHoursOf(query.settings);
+  // 上下班时间可以按月单独设置：这个月一天几个工时，按这个月那份规则算。
+  const monthSettings = settingsForMonth(query.settings, query.month);
+  const standardDayHours = standardDayHoursOf(monthSettings);
   const [projectMap, hoursMap, paid] = await Promise.all([
     loadUserDepartments(ids),
-    loadMonthHours(ids, { month: query.month, settings: query.settings }),
+    loadMonthHours(ids, { month: query.month, settings: monthSettings }),
     isMonthPaid(query.month),
   ]);
 

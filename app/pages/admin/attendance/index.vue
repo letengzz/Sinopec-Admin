@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { useStorage } from '@vueuse/core';
 import {
   ElButton,
   ElButtonGroup,
@@ -42,13 +41,6 @@ import {
 import { saveBase64File } from '../../../utils/download';
 import type { DepartmentItem } from '../../../types/permission';
 import {
-  ATTENDANCE_SETTINGS_KEY,
-  cloneSettings,
-  createDefaultSettings,
-  normalizeSettings,
-  type AttendanceSettings,
-} from '../../../utils/attendance-settings';
-import {
   deductionHoursOf,
   planAttendanceDeduction,
   standardWorkMinutes,
@@ -58,6 +50,7 @@ import {
   buildAttendanceBatchItems,
   judgeAttendanceDay,
   resolveDayHours,
+  settingsForMonth,
   type AttendanceBatchCandidate,
   type AttendanceDayStatus,
   type AttendanceDayVerdict,
@@ -75,28 +68,39 @@ const { isMobile } = useMobileLayout();
 // 设置的结构与默认值放在 utils/attendance-settings.ts：工资页要用同一份规则算工时，
 // 各存一份迟早会「日历 8 小时、工资表按 7.5 小时发」。
 
-// 设置是页面级偏好，刷新后仍保留；判定规则跟着设置走，改了立刻重算日历。
-const storedSettings = useStorage<AttendanceSettings>(
-  ATTENDANCE_SETTINGS_KEY,
-  createDefaultSettings(),
-);
-const activeSettings = computed(() => normalizeSettings(storedSettings.value));
-const settingsVisible = ref(false);
-const draftSettings = ref<AttendanceSettings>(normalizeSettings(storedSettings.value));
+// 设置是页面级偏好（存在 localStorage，工资页共用同一份）：抽屉的草稿与
+// 「按月单独设置上下班时间」都交给 useAttendanceSettingsDraft，两页行为一致。
+const {
+  settings: activeSettings,
+  visible: settingsVisible,
+  draft: draftSettings,
+  month: settingsMonth,
+  monthDate: settingsMonthDate,
+  rules: draftRules,
+  monthOverridden: settingsMonthOverridden,
+  monthHint: settingsMonthHint,
+  overriddenMonths: overriddenMonthLabels,
+  open: openSettingsDrawer,
+  save: saveSettingsDraft,
+  resetAll: resetSettingsDraft,
+  resetMonth: resetMonthRules,
+} = useAttendanceSettingsDraft();
+
+/** 当前查看月份生效的规则：判定日历、展示标准时间都用它，别拿默认时间去算整月。 */
+const monthSettings = computed(() => settingsForMonth(activeSettings.value, currentMonthKey()));
 
 function openSettings(): void {
-  draftSettings.value = normalizeSettings(storedSettings.value);
-  settingsVisible.value = true;
+  // 停在正在看的那个月：从日历翻到 9 月再点设置，改的就是 9 月的时间。
+  openSettingsDrawer(currentMonthKey());
 }
 
 function saveSettings(): void {
-  storedSettings.value = cloneSettings(draftSettings.value);
-  settingsVisible.value = false;
+  saveSettingsDraft();
   ElMessage.success(t('layout.attendance.settings.saved'));
 }
 
 function resetSettings(): void {
-  draftSettings.value = createDefaultSettings();
+  resetSettingsDraft();
 }
 
 // --- 项目 / 人员 -------------------------------------------------------------
@@ -268,9 +272,9 @@ interface CalendarDay {
   deductHours: number;
 }
 
-/** 判定一天的规则写在 utils/attendance.ts 里，页面只负责把设置传进去。 */
+/** 判定一天的规则写在 utils/attendance.ts 里，页面只负责把「当月那份设置」传进去。 */
 function evaluateDay(punches: readonly string[]): DayRecord {
-  return judgeAttendanceDay(punches, activeSettings.value);
+  return judgeAttendanceDay(punches, monthSettings.value);
 }
 
 const hasMonthData = computed(() => monthDays.value.size > 0);
@@ -570,11 +574,11 @@ async function restoreDetailHours(): Promise<void> {
   }
 }
 
-/** 标准时间两行：上午用规则 0/1，下午用规则 2/3。 */
+/** 标准时间两行：上午用规则 0/1，下午用规则 2/3；取的是当前查看月份那份。 */
 const standardLines = computed(() =>
   [0, 1].map((half) => {
-    const start = activeSettings.value.rules[half * 2]!;
-    const end = activeSettings.value.rules[half * 2 + 1]!;
+    const start = monthSettings.value.rules[half * 2]!;
+    const end = monthSettings.value.rules[half * 2 + 1]!;
     return {
       key: half === 0 ? 'morning' : 'afternoon',
       range: `${start.time} - ${end.time}`,
@@ -835,20 +839,37 @@ async function loadDeduction(): Promise<void> {
 
 watch(selectedPerson, () => void loadDeduction(), { immediate: true });
 
-/** 标准日工时（分钟）：设置里的上午段 + 下午段，金额就是按它折工时的。 */
-const standardMinutes = computed(() => standardWorkMinutes(activeSettings.value));
+/**
+ * 折算这笔扣除用哪个「标准日工时」：被扣人最后一次考勤所在月份的那套作息。
+ *
+ * 扣除是从最后一天往前吃的，钱也罚在那个月；用当前浏览月份去折会在跨月时算出
+ * 「8 月罚的钱按 9 月的班次折工时」。没有考勤记录时退回当前查看的月份。
+ */
+const deductionStandardMonth = computed(() => {
+  let last = '';
+  for (const day of deductionInfo.value?.days ?? []) {
+    if (day.workDate > last) last = day.workDate;
+  }
+  return last ? last.slice(0, 7) : currentMonthKey();
+});
+
+/** 标准日工时（分钟）：上面那个月的上午段 + 下午段，金额就是按它折工时的。 */
+const standardMinutes = computed(() =>
+  standardWorkMinutes(settingsForMonth(activeSettings.value, deductionStandardMonth.value)),
+);
 
 /**
  * 某人的每天可扣工时：正班 + 加班。
  *
  * 用的是「最终展示值」（人工改过的优先），否则日历上写着 4.0 小时、扣的时候却按
- * 打卡算出的 3.5 小时扣，两处对不上。
+ * 打卡算出的 3.5 小时扣，两处对不上。跨月时每天按**自己那个月**的作息判。
  */
 function deductionDaysOf(
   info: AttendanceDeductionSource,
 ): Array<{ workDate: string; hours: number }> {
   return info.days.map((day) => {
-    const verdict = judgeAttendanceDay(day.punches, activeSettings.value);
+    const monthSettingsForDay = settingsForMonth(activeSettings.value, day.workDate.slice(0, 7));
+    const verdict = judgeAttendanceDay(day.punches, monthSettingsForDay);
     const resolved = resolveDayHours(verdict, {
       hours: day.manualHours,
       overtime: day.manualOvertime,
@@ -1715,6 +1736,29 @@ watch(selectedProject, () => {
     >
       <div class="attendance-settings-section">
         <h3 class="settings-section-title">{{ t('layout.attendance.settings.timeTitle') }}</h3>
+        <!-- 上下班时间按月区分：8 月 07:30 上班、9 月 07:00 上班是很常见的事。
+             选空 = 编辑默认时间（所有没单独设置的月份都用它）。 -->
+        <div class="settings-month">
+          <span class="settings-month-label">{{ t('layout.attendance.settings.monthLabel') }}</span>
+          <ElDatePicker
+            v-model="settingsMonthDate"
+            type="month"
+            class="settings-month-picker"
+            :clearable="true"
+            :placeholder="t('layout.attendance.settings.monthDefault')"
+          />
+          <span v-if="settingsMonth" class="settings-month-badge" :class="{ 'is-override': settingsMonthOverridden }">
+            {{ settingsMonthOverridden ? t('layout.attendance.settings.monthTagOverride') : t('layout.attendance.settings.monthTagDefault') }}
+          </span>
+          <button
+            v-if="settingsMonth && settingsMonthOverridden"
+            type="button"
+            class="settings-month-reset"
+            @click="resetMonthRules"
+          >
+            {{ t('layout.attendance.settings.monthReset') }}
+          </button>
+        </div>
         <div class="time-rule-head">
           <span />
           <span>{{ t('layout.attendance.settings.time') }}</span>
@@ -1722,7 +1766,7 @@ watch(selectedProject, () => {
           <span>{{ t('layout.attendance.settings.late') }}</span>
           <span>{{ t('layout.attendance.settings.early') }}</span>
         </div>
-        <div v-for="rule in draftSettings.rules" :key="rule.key" class="time-rule-row">
+        <div v-for="rule in draftRules" :key="rule.key" class="time-rule-row">
           <span class="time-rule-label">{{ t(`layout.attendance.settings.${rule.key}`) }}</span>
           <ElTimeSelect
             v-model="rule.time"
@@ -1745,6 +1789,10 @@ watch(selectedProject, () => {
             <span class="time-unit">{{ t('layout.attendance.settings.minute') }}</span>
           </span>
         </div>
+        <p class="time-hint">{{ settingsMonthHint }}</p>
+        <p v-if="overriddenMonthLabels.length" class="time-hint">
+          {{ t('layout.attendance.settings.monthList', { months: overriddenMonthLabels.join('、') }) }}
+        </p>
         <p class="time-hint">{{ t('layout.attendance.settings.overtimeHint') }}</p>
       </div>
 
@@ -2948,6 +2996,52 @@ watch(selectedProject, () => {
   margin-bottom: 8px;
   color: var(--fg-muted);
   font-size: 12px;
+}
+
+/* 月份切换：一行放标签 + 月份选择 + 状态标签 + 恢复默认，窄屏自动换行。 */
+.settings-month {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.settings-month-label {
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+
+.settings-month-picker {
+  width: 150px;
+}
+
+/* 「已单独设置 / 跟随默认」的小标签：光看月份选中的是哪个月看不出来。 */
+.settings-month-badge {
+  padding: 1px 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 18px;
+  background: var(--bg-subtle);
+  border-radius: 9px;
+}
+
+.settings-month-badge.is-override {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+
+.settings-month-reset {
+  padding: 0;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.settings-month-reset:hover {
+  text-decoration: underline;
 }
 
 .time-rule-row + .time-rule-row {

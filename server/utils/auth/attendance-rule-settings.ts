@@ -24,6 +24,8 @@ export const DEFAULT_ATTENDANCE_RULES: AttendanceRuleSettings = {
   lateStayCounts: true,
   // 与页面默认值一致：默认不扣。勾选后导出考勤表才会把离职扣除的工时去掉。
   deductAmount: false,
+  // 没有按月单独设置的月份一律用上面这套时间。
+  monthRules: {},
 };
 
 function normalizeTime(value: unknown, fallback: string): string {
@@ -36,21 +38,57 @@ function normalizeMinutes(value: unknown): number {
   return Math.min(Math.round(num), 240);
 }
 
+/** 月份键：YYYY-MM，与 `attendance_day.work_date` 的前 7 位同一格式。 */
+const MONTH_KEY = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/**
+ * 按月的 4 条时间规则：键不是 YYYY-MM、条数不是 4 的一律丢掉。
+ *
+ * 丢而不是补默认：某个月少写了一条，补出来的半套规则会让那个月算出一堆半天，
+ * 不如退回默认时间 —— 至少那是用户自己配过的一份完整规则。
+ */
+function normalizeMonthRules(
+  input: unknown,
+  fallback: AttendanceRuleSettings['rules'],
+): Record<string, Array<{ time: string; late: number; early: number }>> {
+  const out: Record<string, Array<{ time: string; late: number; early: number }>> = {};
+  if (!input || typeof input !== 'object') return out;
+
+  for (const [month, value] of Object.entries(input as Record<string, unknown>)) {
+    if (!MONTH_KEY.test(month) || !Array.isArray(value) || value.length !== fallback.length) {
+      continue;
+    }
+    out[month] = fallback.map((base, index) => {
+      const rule = value[index] as
+        | Partial<{ time: unknown; late: unknown; early: unknown }>
+        | undefined;
+      return {
+        time: normalizeTime(rule?.time, base.time),
+        late: normalizeMinutes(rule?.late ?? base.late),
+        early: normalizeMinutes(rule?.early ?? base.early),
+      };
+    });
+  }
+  return out;
+}
+
 /** 设置来自浏览器 localStorage，不能直接信任：逐项校验，坏了就退回默认。 */
 export function normalizeAttendanceSettings(input: unknown): AttendanceRuleSettings {
   const raw = (input ?? {}) as Partial<AttendanceRuleSettings>;
   const rules = Array.isArray(raw.rules) ? raw.rules : [];
+  const normalizedRules = DEFAULT_ATTENDANCE_RULES.rules.map((fallback, index) => {
+    const rule = rules[index] as Partial<{ time: unknown; late: unknown; early: unknown }> | undefined;
+    return {
+      time: normalizeTime(rule?.time, fallback.time),
+      late: normalizeMinutes(rule?.late ?? fallback.late),
+      early: normalizeMinutes(rule?.early ?? fallback.early),
+    };
+  });
+
   return {
-    rules: DEFAULT_ATTENDANCE_RULES.rules.map((fallback, index) => {
-      const rule = rules[index] as
-        | Partial<{ time: unknown; late: unknown; early: unknown }>
-        | undefined;
-      return {
-        time: normalizeTime(rule?.time, fallback.time),
-        late: normalizeMinutes(rule?.late ?? fallback.late),
-        early: normalizeMinutes(rule?.early ?? fallback.early),
-      };
-    }),
+    rules: normalizedRules,
+    // 按月的规则以「归一后的默认时间」为兜底：单独设置里少写的项跟默认走。
+    monthRules: normalizeMonthRules(raw.monthRules, normalizedRules),
     singlePunchCounts: Boolean(raw.singlePunchCounts),
     missingMiddleCounts: Boolean(raw.missingMiddleCounts),
     middleOnlyCounts: Boolean(raw.middleOnlyCounts),

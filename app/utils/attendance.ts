@@ -62,6 +62,29 @@ export interface AttendanceRuleSettings {
    * 老版本前端不会传这个键，缺省按「不扣」处理，与页面默认值一致。
    */
   deductAmount?: boolean;
+  /**
+   * 按月单独设置的时间规则：`'2026-09'` → 4 条上下班时间。
+   *
+   * 工地上不同月份的作息会变（8 月 07:30 上班、9 月 07:00 上班），所以时间不能只有一套。
+   * 没有写进这里的月份一律用上面的 `rules`。判定某个月时先用 `settingsForMonth`
+   * 取当月那份，别直接拿 settings 去算 —— 那会用默认时间算错整月工时。
+   */
+  monthRules?: Record<string, readonly AttendanceTimeRule[]>;
+}
+
+/**
+ * 换成「某个月」的视角：时间规则换成该月单独设置的那份（没有就沿用默认）。
+ *
+ * 其余开关（判定规则、扣除开关）不随月份变，原样带过去 —— 调用方拿到的仍然是一个
+ * 可以直接喂给 `judgeAttendanceDay` 的完整设置。
+ */
+export function settingsForMonth<T extends AttendanceRuleSettings>(
+  settings: T,
+  month: string,
+): AttendanceRuleSettings {
+  const rules = settings.monthRules?.[month];
+  // 不足 4 条视为脏数据：宁可退回默认，也不要拿半套规则算出一堆半天。
+  return rules && rules.length === 4 ? { ...settings, rules } : settings;
 }
 
 /**

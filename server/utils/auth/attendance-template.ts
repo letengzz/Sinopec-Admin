@@ -12,7 +12,11 @@
 import type { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
-import { judgeAttendanceDay, resolveDayHours } from '../../../app/utils/attendance';
+import {
+  judgeAttendanceDay,
+  resolveDayHours,
+  settingsForMonth,
+} from '../../../app/utils/attendance';
 import {
   applyDeductionToMonth,
   deductionHoursOf,
@@ -387,17 +391,22 @@ async function loadDeductionEntries(
   const wageByUser = new Map<number, { amount: number | null; dailyWage: number | null }>();
   for (const row of rows) {
     const userId = Number(row.user_id);
+    const workDate = String(row.work_date);
     const punches = String(row.punches ?? '')
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean);
-    const resolved = resolveDayHours(judgeAttendanceDay(punches, settings), {
-      hours: toOverride(row.manual_hours),
-      overtime: toOverride(row.manual_overtime),
-    });
+    // 每天按它自己那个月的作息判：8 月和 9 月的上班时间可能不是同一个。
+    const resolved = resolveDayHours(
+      judgeAttendanceDay(punches, settingsForMonth(settings, workDate.slice(0, 7))),
+      {
+        hours: toOverride(row.manual_hours),
+        overtime: toOverride(row.manual_overtime),
+      },
+    );
     const days = daysByUser.get(userId) ?? [];
     // 可扣的是一天的「正班 + 加班」：离职那天干了 4 小时正班 + 2 小时加班，就有 6 小时可扣。
-    days.push({ workDate: String(row.work_date), hours: resolved.hours + resolved.overtime });
+    days.push({ workDate, hours: resolved.hours + resolved.overtime });
     daysByUser.set(userId, days);
     if (!wageByUser.has(userId)) {
       wageByUser.set(userId, {
@@ -407,9 +416,13 @@ async function loadDeductionEntries(
     }
   }
 
-  const standardMinutes = standardWorkMinutes(settings);
   for (const [userId, days] of daysByUser) {
     const wage = wageByUser.get(userId);
+    // 折算用「最后一次考勤所在月」的作息：钱罚在那个月，扣也从那一天往前吃。
+    const anchorMonth = days.reduce((last, day) => (day.workDate > last ? day.workDate : last), '');
+    const standardMinutes = standardWorkMinutes(
+      settingsForMonth(settings, anchorMonth.slice(0, 7)),
+    );
     const hours = deductionHoursOf(wage?.amount ?? null, wage?.dailyWage ?? null, standardMinutes);
     if (hours <= 0) continue;
     const plan = planAttendanceDeduction(hours, days);
@@ -477,7 +490,8 @@ export async function buildAttendanceExport(
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean);
-    const verdict = judgeAttendanceDay(punches, settings);
+    // 上下班时间按月可能不同：这一天按它所属月份的作息判，不能用默认时间一把算完。
+    const verdict = judgeAttendanceDay(punches, settingsForMonth(settings, month));
     const resolved = resolveDayHours(verdict, {
       hours: toOverride(row.manual_hours),
       overtime: toOverride(row.manual_overtime),
@@ -506,18 +520,17 @@ export async function buildAttendanceExport(
         overtime: person.overtime,
       };
     });
-    return { month, people };
+    // 折工日的分母也按月：8 月一天 9 小时、9 月一天 8 小时，各算各的。
+    return { month, people, dayDivisor: standardDayHoursOf(settingsForMonth(settings, month)) };
   });
 
   const empty = sheets.filter((sheet) => sheet.people.length === 0);
   if (empty.length === sheets.length) throw new ApiError('所选月份没有考勤记录可导出');
 
   const template = await loadTemplateContent(templateId);
-  // 「工时合计」= 两行小计之和 ÷ 一天几个工时。分母按当前设置现算（上午段 + 下午段），
-  // 不照抄模板里的那个数字：模板是上一家用 07:00-11:30 + 13:00-17:30 排的，改设置就过期。
-  const buffer = await renderAttendanceWorkbook(template, sheets, {
-    dayDivisor: standardDayHoursOf(settings),
-  });
+  // 「工时合计」= 两行小计之和 ÷ 一天几个工时。分母由每月那张表自己带（见上面的 dayDivisor），
+  // 不照抄模板里的数字：模板是上一家用 07:00-11:30 + 13:00-17:30 排的，改设置就过期。
+  const buffer = await renderAttendanceWorkbook(template, sheets);
 
   return {
     fileName: exportFileName(months),

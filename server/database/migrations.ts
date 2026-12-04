@@ -1879,6 +1879,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-sync-toolbox-entries', run: syncLanguageSeedEntries },
   // 自定义分隔符示例里的 `||` 触发 i18n 复数解析错误，改成不含竖线的写法。
   { name: '2026-12-04-fix-toolbox-placeholder', run: fixToolboxPlaceholderEntries },
+  // 上下班时间支持按月单独设置：补月份切换相关词条（纯新增，INSERT IGNORE 即可）。
+  { name: '2026-12-04-sync-attendance-month-rules-entries', run: syncLanguageSeedEntries },
 ];
 
 /**
