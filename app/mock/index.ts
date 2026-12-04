@@ -726,6 +726,9 @@ const routes: Route[] = [
         users = users.filter((user) => user.attendanceSalary === null && user.actualSalary === null);
       }
 
+      // 要显示「实际工资」列吗？按**筛选后的全量**判断，而不是这一页 —— 与后端一致。
+      const actualSalaryInUse = users.some((user) => user.actualSalary !== null);
+
       const { rows, page, limit } = paginate(users, num(query, 'page', 1), num(query, 'limit', 20));
       return ok({
         list: rows.map((user) => ({
@@ -746,6 +749,7 @@ const routes: Route[] = [
         total: users.length,
         page,
         limit,
+        actualSalaryInUse,
       });
     },
   },

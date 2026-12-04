@@ -232,7 +232,7 @@ async function querySalaryRows(
   query: SalaryListQuery,
   limit: number,
   offset: number,
-): Promise<{ rows: SalaryRow[]; total: number }> {
+): Promise<{ rows: SalaryRow[]; total: number; actualSalaryInUse: boolean }> {
   const { where, params, departments } = await buildUserListConditions(
     context,
     toUserListQuery(query),
@@ -249,8 +249,12 @@ async function querySalaryRows(
   const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
   const pool = getPool();
   const [[countRows], [rawRows]] = await Promise.all([
-    pool.query<Array<{ total: number } & RowDataPacket>>(
-      `SELECT COUNT(*) AS total FROM \`user\` ${clause}`,
+    // 顺带数一下「有几个人填了实际工资」：列表要不要留这一列由它决定。
+    // 放在同一条统计里而不是算当前页，翻到第二页时列才不会忽然消失。
+    pool.query<Array<{ total: number; actual: number | null } & RowDataPacket>>(
+      `SELECT COUNT(*) AS total,
+              SUM(\`actual_salary\` IS NOT NULL) AS actual
+         FROM \`user\` ${clause}`,
       params,
     ),
     pool.query<SalaryDbRow[]>(
@@ -276,6 +280,7 @@ async function querySalaryRows(
 
   return {
     total: Number(countRows[0]?.total ?? 0),
+    actualSalaryInUse: Number(countRows[0]?.actual ?? 0) > 0,
     rows: rawRows.map((row) => {
       const attendanceSalary = toSalaryAmount(row.attendance_salary);
       const monthHours = hoursMap.get(Number(row.id)) ?? 0;
@@ -435,13 +440,21 @@ export async function saveSalaryWages(
 export async function listSalaries(
   context: AdminContext,
   query: SalaryListQuery,
-): Promise<{ list: SalaryRow[]; total: number; page: number; limit: number }> {
-  const { rows, total } = await querySalaryRows(
+): Promise<{
+  list: SalaryRow[];
+  total: number;
+  page: number;
+  limit: number;
+  /** 当前筛选范围内是否有人填了实际工资：决定列表要不要显示那一列 */
+  actualSalaryInUse: boolean;
+}> {
+  const { rows, total, actualSalaryInUse } = await querySalaryRows(
     context,
-    query,    query.limit,
+    query,
+    query.limit,
     (query.page - 1) * query.limit,
   );
-  return { list: rows, total, page: query.page, limit: query.limit };
+  return { list: rows, total, page: query.page, limit: query.limit, actualSalaryInUse };
 }
 
 /**

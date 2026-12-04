@@ -193,6 +193,8 @@ async function removeTemplate(item: SalaryTemplateItem): Promise<void> {
 const state = reactive({
   list: [] as SalaryItem[],
   total: 0,
+  /** 当前筛选范围内有人填了实际工资 —— 决定「实际工资」列出不出来 */
+  actualSalaryInUse: false,
   page: 1,
   size: 20,
   loading: false,
@@ -234,6 +236,15 @@ function settled(raw: unknown): boolean {
 function rowIndex(index: number): number {
   return (state.page - 1) * state.size + index + 1;
 }
+
+/**
+ * 「实际工资」列按需出现：一个人都没填过就不占地方（常年空白的一列只是噪音），
+ * 有人设了值才插到「考勤工资」右边 —— 两笔钱挨着放，谁走哪套口径一眼能对上。
+ *
+ * 判断用的是服务端按**当前筛选的全量结果**算出来的标记，不是这一页的 20 行：
+ * 最后一页刚好没人填，列就忽然不见了，比一直挂着更让人以为数丢了。
+ */
+const hasActualSalary = computed(() => state.actualSalaryInUse);
 
 /**
  * 离职人员整行标红：这些人不应该再参与当月发薪，
@@ -453,6 +464,7 @@ async function load(): Promise<void> {
     });
     state.list = result.list;
     state.total = result.total;
+    state.actualSalaryInUse = result.actualSalaryInUse;
   } catch (error) {
     ElMessage.error((error as Error).message);
   } finally {
@@ -613,6 +625,15 @@ onMounted(() => {
           </ElTableColumn>
           <ElTableColumn :label="t('layout.salary.table.attendanceSalary')" width="130" align="right">
             <template #default="{ row }"><span class="mono">{{ salaryText(row.attendanceSalary) }}</span></template>
+          </ElTableColumn>
+          <!-- 有人设了实际工资才出现这一列（见 hasActualSalary）。 -->
+          <ElTableColumn
+            v-if="hasActualSalary"
+            :label="t('layout.salary.table.actualSalary')"
+            width="130"
+            align="right"
+          >
+            <template #default="{ row }"><span class="mono">{{ salaryText(row.actualSalary) }}</span></template>
           </ElTableColumn>
           <ElTableColumn :label="t('layout.salary.table.monthHours')" width="120" align="right">
             <template #default="{ row }">

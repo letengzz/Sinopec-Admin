@@ -26,6 +26,13 @@ export interface SalaryListResult {
   total: number;
   page: number;
   limit: number;
+  /**
+   * 当前筛选范围内是否有人填了实际工资。
+   *
+   * 列表据此决定要不要显示「实际工资」列：一个人都没填就整列不出现，
+   * 有人填了才插到「考勤工资」右边。由服务端按全量结果算，翻页不会忽隐忽现。
+   */
+  actualSalaryInUse: boolean;
 }
 
 /** 定薪状态：空 = 不限，set = 至少填了一个，unset = 两个都没填 */
