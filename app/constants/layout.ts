@@ -129,6 +129,18 @@ export const MENU_LIST: readonly NomiMenuItem[] = [
       { path: '/admin/monitor/logs', title: 'layout.menu.systemLogs', icon: 'file' },
     ],
   },
+  {
+    path: '#group-tools',
+    title: 'layout.menu.toolbox',
+    icon: 'toolbox',
+    children: [
+      {
+        path: '/admin/tools/content-compare',
+        title: 'layout.menu.contentCompare',
+        icon: 'compare',
+      },
+    ],
+  },
   // 个人中心**刻意不在菜单里**：它是「我是谁」的页面，入口只在右上角用户下拉框
   // （NomiUserMenu）。放进菜单会和「系统管理」并列成一个业务模块，但它不属于
   // 任何模块；详见下方的 HIDDEN_MENU_LIST。

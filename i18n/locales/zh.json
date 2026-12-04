@@ -156,7 +156,9 @@
       "monitor": "系统监控",
       "onlineUsers": "在线用户",
       "systemLogs": "系统日志",
-      "positions": "职位管理"
+      "positions": "职位管理",
+      "toolbox": "工具箱",
+      "contentCompare": "内容对比"
     },
     "header": {
       "menu": "主导航",
@@ -382,6 +384,28 @@
         "social": "社交媒体",
         "ads": "付费广告"
       }
+    },
+    "contentCompare": {
+      "delimiter": "分隔方式",
+      "comma": "逗号",
+      "newline": "回车换行",
+      "custom": "自定义",
+      "customPlaceholder": "输入分隔符，如 ; 或 ||",
+      "customRequired": "请先填写自定义分隔符",
+      "left": "左侧内容",
+      "right": "右侧内容",
+      "leftPlaceholder": "粘贴左侧内容，多个条目用所选分隔符隔开",
+      "rightPlaceholder": "粘贴右侧内容，多个条目用所选分隔符隔开",
+      "compare": "开始对比",
+      "clear": "清空",
+      "hint": "自动忽略空项与重复项，按原文顺序展示",
+      "result": "对比结果",
+      "commonLabel": "相同：",
+      "leftOnlyLabel": "仅左侧：",
+      "rightOnlyLabel": "仅右侧：",
+      "itemUnit": "项",
+      "noResult": "点击「开始对比」查看结果",
+      "emptyGroup": "无"
     },
     "orders": {
       "detailEntry": "订单详情示例",

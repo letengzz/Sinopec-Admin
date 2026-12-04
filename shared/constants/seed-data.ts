@@ -128,6 +128,11 @@ export const SEED_RULES: readonly RuleSeed[] = [
   { id: 37, pid: 0, type: 'menu', name: 'system/profile', path: '/admin/profile', title: 'layout.menu.profile', icon: 'user', weigh: 60 },
   { id: 38, pid: 37, type: 'button', name: 'system/profile/index', path: '', title: 'auth.action.view' },
   { id: 39, pid: 37, type: 'button', name: 'system/profile/edit', path: '', title: 'auth.action.edit' },
+
+  // 工具箱：与业务管理分开的纯本地工具，目前只有内容对比。
+  { id: 90, pid: 0, type: 'menu_dir', name: 'tools', path: '#group-tools', title: 'layout.menu.toolbox', icon: 'toolbox', weigh: 55 },
+  { id: 91, pid: 90, type: 'menu', name: 'tools/contentCompare', path: '/admin/tools/content-compare', title: 'layout.menu.contentCompare', icon: 'compare' },
+  { id: 92, pid: 91, type: 'button', name: 'tools/contentCompare/index', path: '', title: 'auth.action.view' },
 ];
 
 export interface RoleSeed {
@@ -161,6 +166,7 @@ export const SEED_ROLES: readonly RoleSeed[] = [
       35, 36, 47, 48, 49, 50, 51,
       60, 61, 62, 63,
       37, 38, 39,
+      90, 91, 92,
     ],
   },
   // 普通用户：只有仪表盘和个人中心。角色本身就是「最小权限」的表达，

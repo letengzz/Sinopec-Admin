@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1307 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1329 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -642,6 +642,26 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.attendance.weekdays.tue', module: 'layout', zh: '周二', en: 'Tue' },
   { key: 'layout.attendance.weekdays.wed', module: 'layout', zh: '周三', en: 'Wed' },
   { key: 'layout.breadcrumb.label', module: 'layout', zh: '面包屑导航', en: 'Breadcrumb' },
+  { key: 'layout.contentCompare.clear', module: 'layout', zh: '清空', en: 'Clear' },
+  { key: 'layout.contentCompare.comma', module: 'layout', zh: '逗号', en: 'Comma' },
+  { key: 'layout.contentCompare.commonLabel', module: 'layout', zh: '相同：', en: 'Common:' },
+  { key: 'layout.contentCompare.compare', module: 'layout', zh: '开始对比', en: 'Compare' },
+  { key: 'layout.contentCompare.custom', module: 'layout', zh: '自定义', en: 'Custom' },
+  { key: 'layout.contentCompare.customPlaceholder', module: 'layout', zh: '输入分隔符，如 ; 或 ||', en: 'Enter a delimiter, e.g. ; or ||' },
+  { key: 'layout.contentCompare.customRequired', module: 'layout', zh: '请先填写自定义分隔符', en: 'Enter a custom delimiter first' },
+  { key: 'layout.contentCompare.delimiter', module: 'layout', zh: '分隔方式', en: 'Delimiter' },
+  { key: 'layout.contentCompare.emptyGroup', module: 'layout', zh: '无', en: 'None' },
+  { key: 'layout.contentCompare.hint', module: 'layout', zh: '自动忽略空项与重复项，按原文顺序展示', en: 'Blank and duplicate entries are ignored; original order is kept' },
+  { key: 'layout.contentCompare.itemUnit', module: 'layout', zh: '项', en: 'items' },
+  { key: 'layout.contentCompare.left', module: 'layout', zh: '左侧内容', en: 'Left content' },
+  { key: 'layout.contentCompare.leftOnlyLabel', module: 'layout', zh: '仅左侧：', en: 'Left only:' },
+  { key: 'layout.contentCompare.leftPlaceholder', module: 'layout', zh: '粘贴左侧内容，多个条目用所选分隔符隔开', en: 'Paste left content; separate entries with the selected delimiter' },
+  { key: 'layout.contentCompare.newline', module: 'layout', zh: '回车换行', en: 'New line' },
+  { key: 'layout.contentCompare.noResult', module: 'layout', zh: '点击「开始对比」查看结果', en: 'Click Compare to see the results' },
+  { key: 'layout.contentCompare.result', module: 'layout', zh: '对比结果', en: 'Results' },
+  { key: 'layout.contentCompare.right', module: 'layout', zh: '右侧内容', en: 'Right content' },
+  { key: 'layout.contentCompare.rightOnlyLabel', module: 'layout', zh: '仅右侧：', en: 'Right only:' },
+  { key: 'layout.contentCompare.rightPlaceholder', module: 'layout', zh: '粘贴右侧内容，多个条目用所选分隔符隔开', en: 'Paste right content; separate entries with the selected delimiter' },
   { key: 'layout.dashboard.demo.a', module: 'layout', zh: '林知远', en: 'Alex Lin' },
   { key: 'layout.dashboard.demo.b', module: 'layout', zh: '周晓彤', en: 'Sophie Zhou' },
   { key: 'layout.dashboard.demo.c', module: 'layout', zh: '吴明轩', en: 'Michael Wu' },
@@ -708,6 +728,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.menu.analytics', module: 'layout', zh: '数据分析', en: 'Analytics' },
   { key: 'layout.menu.attendance', module: 'layout', zh: '考勤管理', en: 'Attendance' },
   { key: 'layout.menu.business', module: 'layout', zh: '业务管理', en: 'Business' },
+  { key: 'layout.menu.contentCompare', module: 'layout', zh: '内容对比', en: 'Content Compare' },
   { key: 'layout.menu.dashboard', module: 'layout', zh: '仪表盘', en: 'Dashboard' },
   { key: 'layout.menu.departments', module: 'layout', zh: '部门管理', en: 'Departments' },
   { key: 'layout.menu.languages', module: 'layout', zh: '语言管理', en: 'Languages' },
@@ -725,6 +746,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.menu.system', module: 'layout', zh: '系统管理', en: 'System' },
   { key: 'layout.menu.systemLogs', module: 'layout', zh: '系统日志', en: 'System Logs' },
   { key: 'layout.menu.systemSettings', module: 'layout', zh: '系统配置', en: 'System Config' },
+  { key: 'layout.menu.toolbox', module: 'layout', zh: '工具箱', en: 'Toolbox' },
   { key: 'layout.menu.users', module: 'layout', zh: '用户管理', en: 'Users' },
   { key: 'layout.notice.noMore', module: 'layout', zh: '没有更多通知了', en: 'No more notifications' },
   { key: 'layout.notice.orderText', module: 'layout', zh: '有 3 笔新订单等待确认，请及时处理。', en: '3 new orders are waiting for confirmation.' },

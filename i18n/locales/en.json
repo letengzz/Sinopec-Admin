@@ -156,7 +156,9 @@
       "monitor": "System Monitor",
       "onlineUsers": "Online Users",
       "systemLogs": "System Logs",
-      "positions": "Positions"
+      "positions": "Positions",
+      "toolbox": "Toolbox",
+      "contentCompare": "Content Compare"
     },
     "header": {
       "menu": "Main navigation",
@@ -382,6 +384,28 @@
         "social": "Social",
         "ads": "Paid ads"
       }
+    },
+    "contentCompare": {
+      "delimiter": "Delimiter",
+      "comma": "Comma",
+      "newline": "New line",
+      "custom": "Custom",
+      "customPlaceholder": "Enter a delimiter, e.g. ; or ||",
+      "customRequired": "Enter a custom delimiter first",
+      "left": "Left content",
+      "right": "Right content",
+      "leftPlaceholder": "Paste left content; separate entries with the selected delimiter",
+      "rightPlaceholder": "Paste right content; separate entries with the selected delimiter",
+      "compare": "Compare",
+      "clear": "Clear",
+      "hint": "Blank and duplicate entries are ignored; original order is kept",
+      "result": "Results",
+      "commonLabel": "Common:",
+      "leftOnlyLabel": "Left only:",
+      "rightOnlyLabel": "Right only:",
+      "itemUnit": "items",
+      "noResult": "Click Compare to see the results",
+      "emptyGroup": "None"
     },
     "orders": {
       "detailEntry": "Order detail demo",

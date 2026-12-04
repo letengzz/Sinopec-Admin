@@ -1846,7 +1846,52 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-03-sync-attendance-amount-only-entries', run: syncAttendanceAmountOnlyEntries },
   // 工资表去掉「账号」列，搜索框提示同步去掉「/ 账号」。
   { name: '2026-12-03-sync-salary-search-entry', run: syncSalarySearchEntry },
+  // 工具箱 → 内容对比：新增菜单目录 / 页面 / 查看按钮，按「能管账号」授权。
+  { name: '2026-12-04-add-toolbox-menu', run: addToolboxMenu },
+  // 工具箱页面的分隔方式、两侧输入与三项统计结果文案。
+  { name: '2026-12-04-sync-toolbox-entries', run: syncLanguageSeedEntries },
 ];
+
+/**
+ * 工具箱 → 内容对比：存量实例上补菜单目录、页面与查看按钮。
+ *
+ * 新库由 SEED_RULES 直接建好这四个节点，这里按节点名 upsert，避免已有安装的
+ * 角色授权指向不存在的 id。锚点沿用「能看用户列表」：普通用户本来就没有后台
+ * 管理入口，不该因为多了个本地小工具就被提权。
+ */
+async function addToolboxMenu(pool: Pool): Promise<void> {
+  const ts = Math.floor(Date.now() / 1000);
+
+  let dirId = await ruleIdByName(pool, 'tools');
+  if (!dirId) {
+    const [inserted] = await pool.query<ResultSetHeader>(
+      "INSERT INTO `permission_rule` (`pid`,`type`,`title`,`name`,`path`,`icon`,`weigh`,`status`,`create_time`,`update_time`) VALUES (0, 'menu_dir', 'layout.menu.toolbox', 'tools', '#group-tools', 'toolbox', 55, 1, ?, ?)",
+      [ts, ts],
+    );
+    dirId = inserted.insertId;
+  }
+  if (!dirId) return;
+
+  let menuId = await ruleIdByName(pool, 'tools/contentCompare');
+  if (!menuId) {
+    const [inserted] = await pool.query<ResultSetHeader>(
+      "INSERT INTO `permission_rule` (`pid`,`type`,`title`,`name`,`path`,`icon`,`weigh`,`status`,`create_time`,`update_time`) VALUES (?, 'menu', 'layout.menu.contentCompare', 'tools/contentCompare', '/admin/tools/content-compare', 'compare', 0, 1, ?, ?)",
+      [dirId, ts, ts],
+    );
+    menuId = inserted.insertId;
+  }
+  if (!menuId) return;
+
+  const actions = await ensureRuleNodes(pool, 'tools/contentCompare', [
+    { name: 'tools/contentCompare/index', title: 'auth.action.view' },
+  ]);
+  // 目录节点也要授权：少了它 buildMenuTree 会把内容对比提升成一级菜单。
+  await grantRulesToRolesWith(pool, 'system/user/index', [
+    dirId,
+    menuId,
+    ...actions.values(),
+  ]);
+}
 
 /**
  * 邮件/存储配置补成真实表单：同步新词条，并清掉不再使用的占位文案。
