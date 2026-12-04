@@ -6,7 +6,8 @@
  * 按表头找到该填的列，把数字填进去**，其余一个字节都不动。
  *
  * 表头是靠列名认的（不写死列序），所以列顺序不同、多几列说明列都能直接用：
- *   姓名 / 项目 / 职位 / 考勤工资（日薪）/ 考勤工时 / 最终工资 / 是否发薪
+ *   姓名 / 项目 / 职位 / 考勤工资（日薪）/ 考勤工时（天）/ 考勤最终工资 /
+ *   实际工资 / 实际最终工资 / 差价 / 是否发薪
  * 找到「姓名」所在行即为表头行，其下一行开始填人；遇到「合计 / 签字」这类行就停，
  * 不会把人名盖到合计行上。
  */
@@ -22,10 +23,16 @@ export interface SalarySheetRow {
   position: string;
   /** 考勤工资（元/日），未定薪 = null（留空） */
   attendanceSalary: number | null;
-  /** 当月考勤工时（小时，含加班） */
-  monthHours: number;
-  /** 最终工资（元），未定薪 = null（留空） */
+  /** 实际工资（元/日），没填 = null（留空） */
+  actualSalary?: number | null;
+  /** 当月考勤工时（天）：小时已按当月标准日工时折过，与列表同一列同口径 */
+  monthDays: number;
+  /** 考勤最终工资（元），未定薪 = null（留空） */
   finalSalary: number | null;
+  /** 实际最终工资（元）= 工时（天）× 实际日工资；没填实际工资 = null（留空） */
+  actualFinalSalary?: number | null;
+  /** 差价（元）=（实际日薪 − 考勤日薪）× 工时（天）；缺一个日薪 = null（留空） */
+  diff?: number | null;
   /** 是否发薪；未来用不到时留 undefined，对应列就不填 */
   paid?: boolean;
 }
@@ -35,8 +42,11 @@ interface ColumnRoles {
   project?: number;
   position?: number;
   dailyWage?: number;
-  hours?: number;
+  days?: number;
   finalSalary?: number;
+  actualWage?: number;
+  actualFinal?: number;
+  diff?: number;
   paid?: number;
 }
 
@@ -76,7 +86,11 @@ function matchRole(raw: string): keyof ColumnRoles | null {
   if (raw.includes('项目') || raw.includes('部门')) return 'project';
   if (raw.includes('职位') || raw.includes('岗位') || raw.includes('工种')) return 'position';
   if (raw.includes('发薪') || raw.includes('发放')) return 'paid';
-  if (raw.includes('工时')) return 'hours';
+  // 「实际」相关必须排在笼统的「工资」前面，否则「实际最终工资」会被当成最终工资。
+  if (raw.includes('差价') || raw.includes('差额')) return 'diff';
+  if (raw.includes('实际') && raw.includes('最终')) return 'actualFinal';
+  if (raw.includes('实际') && raw.includes('工资')) return 'actualWage';
+  if (raw.includes('工时')) return 'days';
   if (raw.includes('考勤工资') || raw.includes('日工资') || raw.includes('日薪')) return 'dailyWage';
   if (raw.includes('实发') || raw.includes('应发') || raw.includes('最终工资')) return 'finalSalary';
   // 只写「工资」的列按最终工资处理：这是工资表，合计的自然是实发数。
@@ -94,12 +108,20 @@ function findHeader(worksheet: ExcelJS.Worksheet): { row: number; columns: Colum
       // 同名表头只认第一列：合并单元格里的重复文字不该覆盖真正的数据列。
       if (role && columns[role] === undefined) columns[role] = columnNumber;
     });
-    if (columns.name && (columns.hours ?? columns.finalSalary ?? columns.dailyWage)) {
+    // 有姓名 + 任意一列能填的数就算表头行：模板只写「姓名 + 实际最终工资」也该能用。
+    const hasValue =
+      columns.days ??
+      columns.finalSalary ??
+      columns.dailyWage ??
+      columns.actualFinal ??
+      columns.actualWage ??
+      columns.diff;
+    if (columns.name && hasValue !== undefined) {
       return { row: rowNumber, columns: columns as ColumnRoles };
     }
   }
   throw new ApiError(
-    '模板里没找到「姓名 + 工资/工时」表头行，请确认表头写的是「姓名」「考勤工资」「考勤工时」「最终工资」这类列名',
+    '模板里没找到「姓名 + 工资/工时」表头行，请确认表头写的是「姓名」「考勤工资」「考勤工时」「考勤最终工资」这类列名',
   );
 }
 
@@ -123,8 +145,11 @@ function writeRow(
   put(columns.project, item.project);
   put(columns.position, item.position);
   put(columns.dailyWage, item.attendanceSalary);
-  put(columns.hours, item.monthHours);
+  put(columns.actualWage, item.actualSalary);
+  put(columns.days, item.monthDays);
   put(columns.finalSalary, item.finalSalary);
+  put(columns.actualFinal, item.actualFinalSalary);
+  put(columns.diff, item.diff);
   if (columns.paid !== undefined && item.paid !== undefined) {
     put(columns.paid, item.paid ? '已发放' : '未发放');
   }

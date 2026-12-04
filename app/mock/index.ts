@@ -741,7 +741,10 @@ const routes: Route[] = [
           // 演示站没有打卡明细（工时来自真实库的 attendance_day），
           // 工时给 0、最终工资留空，页面上显示「—」而不是编一个数字。
           monthHours: 0,
+          monthDays: 0,
           finalSalary: null,
+          actualFinalSalary: null,
+          diff: null,
           paid: false,
           resignDate: user.resignDate ?? '',
           status: user.status,
@@ -752,6 +755,13 @@ const routes: Route[] = [
         actualSalaryInUse,
       });
     },
+  },
+  {
+    // 最终差价：演示站没有打卡与离职数据，给一张空表即可，
+    // 空态文案会说明「没有需要补差价的离职员工」。
+    method: 'GET',
+    path: '/api/admin/salary/diff',
+    handler: () => ok({ rows: [], months: [], totalDiff: 0, totalDays: 0 }),
   },
   {
     method: 'GET',

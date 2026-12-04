@@ -11,6 +11,8 @@ import * as XLSX from 'xlsx';
 import {
   buildSalaryExportFile,
   computeFinalSalary,
+  computeMonthDays,
+  computeWageDiff,
   normalizeSalaryQuery,
   normalizeWageField,
   saveSalaryWages,
@@ -26,9 +28,12 @@ function row(overrides: Partial<SalaryRow> = {}): SalaryRow {
     departmentName: '技术中心',
     position: '工程师',
     attendanceSalary: 300,
-    actualSalary: 290,
+    actualSalary: null,
     monthHours: 176,
+    monthDays: 22,
     finalSalary: 6600,
+    actualFinalSalary: null,
+    diff: null,
     paid: false,
     resignDate: '',
     status: 'enable',
@@ -89,27 +94,68 @@ describe('normalizeSalaryQuery', () => {
   });
 });
 
-describe('computeFinalSalary', () => {
-  it('工时按标准日工时折成工日再乘日工资：176h / 8h × 300 = 6600', () => {
-    expect(computeFinalSalary(176, 300, 8)).toBe(6600);
+describe('computeMonthDays', () => {
+  it('工时折成工日：176h ÷ 8h = 22 天', () => {
+    expect(computeMonthDays(176, 8)).toBe(22);
   });
 
-  it('半天就是半天：4h / 8h × 300 = 150', () => {
-    expect(computeFinalSalary(4, 300, 8)).toBe(150);
+  it('半天就是 0.5 天：4h ÷ 8h = 0.5', () => {
+    expect(computeMonthDays(4, 8)).toBe(0.5);
+  });
+
+  it('除不尽保留两位：7h ÷ 8h = 0.88', () => {
+    expect(computeMonthDays(7, 8)).toBe(0.88);
+  });
+
+  it('设置被改坏（0 / 负数）时给 0，不算出 Infinity', () => {
+    expect(computeMonthDays(176, 0)).toBe(0);
+    expect(computeMonthDays(176, -1)).toBe(0);
+    expect(computeMonthDays(0, 8)).toBe(0);
+  });
+});
+
+describe('computeFinalSalary', () => {
+  it('考勤工时（天）× 考勤日工资：22 × 300 = 6600', () => {
+    expect(computeFinalSalary(22, 300)).toBe(6600);
+  });
+
+  it('半天就是半天：0.5 × 300 = 150', () => {
+    expect(computeFinalSalary(0.5, 300)).toBe(150);
   });
 
   it('没定薪返回 null（不是 0）：0 元和「还没谈」是两件事', () => {
-    expect(computeFinalSalary(176, null, 8)).toBeNull();
+    expect(computeFinalSalary(22, null)).toBeNull();
   });
 
   it('没有工时就是 0 元，小数保留两位', () => {
-    expect(computeFinalSalary(0, 300, 8)).toBe(0);
-    expect(computeFinalSalary(7, 300, 8)).toBe(262.5);
+    expect(computeFinalSalary(0, 300)).toBe(0);
+    expect(computeFinalSalary(0.88, 300)).toBe(264);
+  });
+});
+
+describe('computeWageDiff', () => {
+  it('差价 =（实际日薪 − 考勤日薪）× 工时（天）：22 × (290 − 300) = -220', () => {
+    expect(computeWageDiff(22, 290, 300)).toBe(-220);
+    expect(computeWageDiff(22, 320, 300)).toBe(440);
+  });
+
+  it('两种工资一样就是 0：不是 null，正好说明「不用补」', () => {
+    expect(computeWageDiff(22, 300, 300)).toBe(0);
+  });
+
+  it('缺一个日薪返回 null：只有一个数不叫差价，别拿 0 冒充一样多', () => {
+    expect(computeWageDiff(22, null, 300)).toBeNull();
+    expect(computeWageDiff(22, 290, null)).toBeNull();
+  });
+
+  it('没有工时就是 0 差价，不会算出 NaN', () => {
+    expect(computeWageDiff(0, 290, 300)).toBe(0);
+    expect(computeWageDiff(Number.NaN, 290, 300)).toBe(0);
   });
 });
 
 describe('buildSalaryExportFile', () => {
-  it('表头齐全，且不含账号、实际工资、银行卡、身份证这类字段', () => {
+  it('表头齐全，且不含账号、银行卡、身份证这类字段', () => {
     const rows = readSheet(buildSalaryExportFile([row()], { operator: 'a', exportedAt: 'now', traceId: 't', month: '2026-11' }));
     expect(rows[0]).toEqual([
       '月份',
@@ -117,8 +163,8 @@ describe('buildSalaryExportFile', () => {
       '项目',
       '职位',
       '考勤工资',
-      '考勤工时',
-      '最终工资',
+      '考勤工时（天）',
+      '考勤最终工资',
       '是否发薪',
       '定薪状态',
       '账号状态',
@@ -127,6 +173,34 @@ describe('buildSalaryExportFile', () => {
     for (const forbidden of ['账号', '实际工资', '银行', '身份证', '卡号']) {
       expect(columns).not.toContain(forbidden);
     }
+  });
+
+  it('有人填了实际工资才多「实际最终工资 / 差价」两列，整表没人填就不出现', () => {
+    const plain = readSheet(buildSalaryExportFile([row()]))[0] as string[];
+    expect(plain).not.toContain('实际最终工资');
+    expect(plain).not.toContain('差价');
+
+    const withActual = readSheet(
+      buildSalaryExportFile([
+        row({ actualSalary: 290, actualFinalSalary: 6380, diff: -220 }),
+      ]),
+    );
+    expect(withActual[0]).toEqual([
+      '月份',
+      '姓名',
+      '项目',
+      '职位',
+      '考勤工资',
+      '考勤工时（天）',
+      '考勤最终工资',
+      '实际最终工资',
+      '差价',
+      '是否发薪',
+      '定薪状态',
+      '账号状态',
+    ]);
+    // 金额是数字，且差价保留负号 —— 财务要拿它去减。
+    expect(withActual[1]?.slice(7, 9)).toEqual([6380, -220]);
   });
 
   it('金额写成数字：导出的人直接求和，不用先「转为数值」', () => {
@@ -139,7 +213,7 @@ describe('buildSalaryExportFile', () => {
       '技术中心',
       '工程师',
       300,
-      176,
+      22,
       6600,
       '未发放',
       '已定薪',
@@ -162,8 +236,9 @@ describe('buildSalaryExportFile', () => {
   });
 
   it('只填了其中一个也算已定薪', () => {
-    const rows = readSheet(buildSalaryExportFile([row({ actualSalary: null })]));
-    expect(rows[1]?.[8]).toBe('已定薪');
+    const rows = readSheet(buildSalaryExportFile([row({ attendanceSalary: null, actualSalary: 300 })]));
+    // 有实际工资时多两列，定薪状态被挤到第 10 列（下标 10）。
+    expect(rows[1]?.at(-2)).toBe('已定薪');
   });
 
   it('停用账号在表里写明「停用」，不要只剩一个 status 码', () => {

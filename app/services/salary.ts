@@ -7,6 +7,7 @@
 import { apiFetch } from '../utils/request';
 import type { DepartmentItem, SpreadsheetFile } from '../types/permission';
 import type {
+  SalaryDiffResult,
   SalaryListQuery,
   SalaryListResult,
   SalaryPayoutMonth,
@@ -65,6 +66,15 @@ export function setSalaryPayout(
     method: 'POST',
     body: { months, paid },
   });
+}
+
+/**
+ * 最终差价：未发薪的离职员工，各未发月份的差价与总计。
+ *
+ * 与列表同一套筛选（月份 + 规则），所以弹窗里的数字和列表最后一列对得上。
+ */
+export function fetchSalaryDiffs(query: SalaryListQuery = {}): Promise<SalaryDiffResult> {
+  return apiFetch<SalaryDiffResult>('/api/admin/salary/diff', { query: { ...query } });
 }
 
 /** 工资导出模板：服务端只回元信息，原件在导出时按 id 取用。 */

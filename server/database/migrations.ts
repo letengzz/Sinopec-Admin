@@ -1915,6 +1915,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-add-attendance-action-nodes', run: addAttendanceActionRuleNodes },
   // 上面五个节点的标题文案（导入钉钉考勤 / 导出考勤 / 批量修改 / 离职扣除 / 设置）。
   { name: '2026-12-04-sync-attendance-action-entries', run: syncLanguageSeedEntries },
+  // 工资表新增「实际最终工资 / 差价 / 最终差价」相关文案（纯新增，INSERT IGNORE 即可）。
+  { name: '2026-12-04-sync-salary-diff-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

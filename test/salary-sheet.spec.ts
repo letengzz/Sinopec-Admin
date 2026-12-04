@@ -40,7 +40,7 @@ function person(overrides: Partial<SalarySheetRow> = {}): SalarySheetRow {
     project: '石家庄炼化',
     position: '普工',
     attendanceSalary: 300,
-    monthHours: 176,
+    monthDays: 22,
     finalSalary: 6600,
     ...overrides,
   };
@@ -51,11 +51,11 @@ describe('renderSalaryWorkbook', () => {
     const template = await buildTemplate(['职位', '姓名', '最终工资', '考勤工时', '考勤工资'], 2);
     const buffer = await renderSalaryWorkbook(template, [
       person(),
-      person({ name: '李四', attendanceSalary: null, finalSalary: null, monthHours: 0 }),
+      person({ name: '李四', attendanceSalary: null, finalSalary: null, monthDays: 0 }),
     ]);
     const rows = await readBack(buffer);
 
-    expect(rows[2]).toEqual(['普工', '张三', '6600', '176', '300']);
+    expect(rows[2]).toEqual(['普工', '张三', '6600', '22', '300']);
     // 空值写进去是空字符串，不是 0
     expect(rows[3]).toEqual(['普工', '李四', '', '0', '']);
   });
@@ -71,11 +71,32 @@ describe('renderSalaryWorkbook', () => {
     expect(rows[3]).toEqual(['李四', '未发放', '']);
   });
 
+  it('实际工资 / 实际最终工资 / 差价各自落到对的列，不会互相抢', async () => {
+    // 注意「实际工资」里也有「工资」、「实际最终工资」里也有「最终工资」：
+    // 匹配顺序写反的话，这三列会全被当成最终工资。
+    const template = await buildTemplate(
+      ['姓名', '差价', '实际最终工资', '最终工资', '实际工资', '考勤工资'],
+      1,
+    );
+    const buffer = await renderSalaryWorkbook(template, [
+      person({ actualSalary: 290, actualFinalSalary: 6380, diff: -220 }),
+    ]);
+    const rows = await readBack(buffer);
+    expect(rows[2]).toEqual(['张三', '-220', '6380', '6600', '290', '300']);
+  });
+
+  it('没填实际工资时，模板里那三列留空（不是 0）', async () => {
+    const template = await buildTemplate(['姓名', '实际工资', '实际最终工资', '差价'], 1);
+    const buffer = await renderSalaryWorkbook(template, [person()]);
+    const rows = await readBack(buffer);
+    expect(rows[2]).toEqual(['张三', '', '', '']);
+  });
+
   it('表头带空格或换行也能认出来', async () => {
     const template = await buildTemplate(['姓 名', '考 勤 工 时', '实发工资'], 1);
     const buffer = await renderSalaryWorkbook(template, [person()]);
     const rows = await readBack(buffer);
-    expect(rows[2]).toEqual(['张三', '176', '6600']);
+    expect(rows[2]).toEqual(['张三', '22', '6600']);
   });
 
   it('模板只留了一行却要填两个人：报错而不是盖到「合计」上', async () => {

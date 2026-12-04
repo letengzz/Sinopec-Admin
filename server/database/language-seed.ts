@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1344 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1361 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -878,6 +878,21 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.profile.wechatTitle', module: 'layout', zh: '绑定微信', en: 'Link WeChat' },
   { key: 'layout.salary.accountStatus.disable', module: 'layout', zh: '停用', en: 'Disabled' },
   { key: 'layout.salary.accountStatus.enable', module: 'layout', zh: '启用', en: 'Active' },
+  { key: 'layout.salary.diff.amount', module: 'layout', zh: '差价', en: 'Difference' },
+  { key: 'layout.salary.diff.button', module: 'layout', zh: '最终差价', en: 'Final difference' },
+  { key: 'layout.salary.diff.dayUnit', module: 'layout', zh: '天', en: 'd' },
+  { key: 'layout.salary.diff.days', module: 'layout', zh: '工时（天）', en: 'Days' },
+  { key: 'layout.salary.diff.empty', module: 'layout', zh: '没有需要补差价的离职员工', en: 'No resigned employee needs a wage adjustment' },
+  { key: 'layout.salary.diff.hint', module: 'layout', zh: '只统计「已离职 + 填了实际工资」的人：差价 =（实际工资 − 考勤工资）× 当月考勤工时（天），按未发月份累加；已发薪的月份不计入。', en: 'Resigned employees with an actual wage only: difference = (actual wage − attendance wage) × attendance days of that month, summed over unpaid months. Paid months are excluded.' },
+  { key: 'layout.salary.diff.loadFailed', module: 'layout', zh: '差价算不出来', en: 'Unable to calculate the difference' },
+  { key: 'layout.salary.diff.monthCount', module: 'layout', zh: '{count} 个月', en: '{count} months' },
+  { key: 'layout.salary.diff.months', module: 'layout', zh: '未发月份：{months}', en: 'Unpaid months: {months}' },
+  { key: 'layout.salary.diff.people', module: 'layout', zh: '共 {count} 人', en: '{count} people' },
+  { key: 'layout.salary.diff.person', module: 'layout', zh: '姓名', en: 'Name' },
+  { key: 'layout.salary.diff.project', module: 'layout', zh: '项目', en: 'Project' },
+  { key: 'layout.salary.diff.title', module: 'layout', zh: '最终差价', en: 'Final difference' },
+  { key: 'layout.salary.diff.total', module: 'layout', zh: '总差价', en: 'Total difference' },
+  { key: 'layout.salary.diff.unpaidMonths', module: 'layout', zh: '未发月份', en: 'Unpaid months' },
   { key: 'layout.salary.empty', module: 'layout', zh: '没有符合条件的工资数据', en: 'No payroll records match the current filters' },
   { key: 'layout.salary.export', module: 'layout', zh: '导出工资表', en: 'Export payroll' },
   { key: 'layout.salary.exportTruncated', module: 'layout', zh: '数据超过导出上限，只导出了前 {total} 条', en: 'Too many rows — only the first {total} were exported' },
@@ -931,10 +946,12 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.stateUnset', module: 'layout', zh: '未定薪', en: 'Not set' },
   { key: 'layout.salary.table.account', module: 'layout', zh: '账号', en: 'Account' },
   { key: 'layout.salary.table.accountStatus', module: 'layout', zh: '账号状态', en: 'Account status' },
+  { key: 'layout.salary.table.actualFinalSalary', module: 'layout', zh: '实际最终工资', en: 'Actual final pay' },
   { key: 'layout.salary.table.actualSalary', module: 'layout', zh: '实际工资', en: 'Actual salary' },
   { key: 'layout.salary.table.attendanceSalary', module: 'layout', zh: '考勤工资', en: 'Attendance salary' },
-  { key: 'layout.salary.table.finalSalary', module: 'layout', zh: '最终工资', en: 'Final salary' },
-  { key: 'layout.salary.table.monthHours', module: 'layout', zh: '考勤工时', en: 'Attendance hours' },
+  { key: 'layout.salary.table.diff', module: 'layout', zh: '差价', en: 'Difference' },
+  { key: 'layout.salary.table.finalSalary', module: 'layout', zh: '考勤最终工资', en: 'Attendance final pay' },
+  { key: 'layout.salary.table.monthHours', module: 'layout', zh: '考勤工时（天）', en: 'Attendance days' },
   { key: 'layout.salary.table.name', module: 'layout', zh: '姓名', en: 'Name' },
   { key: 'layout.salary.table.paid', module: 'layout', zh: '是否发薪', en: 'Paid' },
   { key: 'layout.salary.table.project', module: 'layout', zh: '项目', en: 'Project' },

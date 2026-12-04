@@ -5,9 +5,9 @@
  * 「工资设置」里维护，导入账号时也能带进来）；**工时来自 `attendance_day`**，
  * 按当前判定规则实时折算，所以工资表里的工时和考勤日历永远是同一个数。
  *
- * 最终工资 = 当月考勤工时 ÷ 标准日工时 × 考勤日工资。
- * 考勤工资是**日**薪（见 schema 注释），直接用「工时 × 日工资」会放大 8 倍，
- * 必须先按标准日工时折成工日。
+ * 考勤工时 = 当月工时 ÷ 当月的标准日工时（上午段 + 下午段），也就是「工日」；
+ * 考勤最终工资 = 考勤工时 × 考勤日工资。
+ * 考勤工资是**日**薪（见 schema 注释），所以先折成工日再乘，不能拿小时直接乘。
  *
  * 数据范围直接复用账号列表那套判据（`buildUserListConditions`）：
  * 非超管只能看到自己管辖项目里的人，前端传的部门筛选只能在这个范围内再收窄。
@@ -100,10 +100,19 @@ export interface SalaryRow {
   attendanceSalary: number | null;
   /** 实际工资（元/日），未定薪 = null（列表不展示，工资设置弹窗用） */
   actualSalary: number | null;
-  /** 当月考勤工时（小时，含加班）；没有考勤记录 = 0 */
+  /** 当月考勤工时（小时，含加班）；没有考勤记录 = 0。列表不展示，金额按它算 */
   monthHours: number;
-  /** 当月最终工资（元）；考勤工资没填 = null */
+  /** 当月考勤工时（天）= 小时 ÷ 当月标准日工时；列表与导出展示这一列 */
+  monthDays: number;
+  /** 当月考勤最终工资（元）= 考勤工时（天）× 考勤日工资；考勤工资没填 = null */
   finalSalary: number | null;
+  /** 当月实际最终工资（元）= 考勤工时（天）× 实际日工资；实际工资没填 = null */
+  actualFinalSalary: number | null;
+  /**
+   * 差价（元）= (实际日工资 − 考勤日工资) × 考勤工时（天）；
+   * 两个日薪缺一个就是 null —— 算出来的「差价」没有意义。
+   */
+  diff: number | null;
   /** 当月工资是否已发放：按 `salary_payout` 里这个月有没有记录判断 */
   paid: boolean;
   /** 离职日期 YYYY-MM-DD；空串 = 在职。列表据此把整行标红 */
@@ -125,7 +134,7 @@ interface SalaryDbRow extends RowDataPacket {
 }
 
 /** 工资表的筛选面比账号列表窄，其余维度一律「不限」交给公共构造器。 */
-function toUserListQuery(query: SalaryListQuery): UserListQuery {
+export function toUserListQuery(query: SalaryListQuery): UserListQuery {
   return {
     page: query.page,
     limit: query.limit,
@@ -140,7 +149,7 @@ function toUserListQuery(query: SalaryListQuery): UserListQuery {
 }
 
 /** 项目的展示名：主项目在前，额外归属接在后面，去重后用顿号连起来。 */
-function joinDepartmentNames(
+export function joinDepartmentNames(
   primaryId: number,
   extraIds: number[],
   names: Map<number, string>,
@@ -161,19 +170,48 @@ function round2(value: number): number {
 }
 
 /**
- * 最终工资 = 工时 ÷ 标准日工时 × 日工资。
+ * 考勤工时（天）= 小时 ÷ 当月标准日工时（上午段 + 下午段）。
+ *
+ * 先折成天再算钱，是因为工资是日薪：7 小时 55 分除以 9 小时出的不是整数，
+ * 但「这个月上了几天班」本身就该按天看。设置被改坏（0 / 负数）时退回 0，
+ * 不能除出 Infinity 让整列变成天文数字。
+ */
+export function computeMonthDays(hours: number, standardDayHours: number): number {
+  if (!Number.isFinite(hours) || hours <= 0) return 0;
+  if (!Number.isFinite(standardDayHours) || standardDayHours <= 0) return 0;
+  return round2(hours / standardDayHours);
+}
+
+/**
+ * 考勤最终工资 = 考勤工时（天）× 考勤日工资。
  *
  * 日工资没填时返回 null（不是 0）：没定薪和「这个月挣了 0 元」是两件事，
  * 页面上一个显示「—」、一个显示「¥0.00」。
  */
-export function computeFinalSalary(
-  hours: number,
-  dailyWage: number | null,
-  standardDayHours: number,
-): number | null {
+export function computeFinalSalary(days: number, dailyWage: number | null): number | null {
   if (dailyWage === null || dailyWage === undefined) return null;
-  if (!Number.isFinite(hours) || hours <= 0 || standardDayHours <= 0) return 0;
-  return round2((hours / standardDayHours) * dailyWage);
+  if (!Number.isFinite(days) || days <= 0) return 0;
+  return round2(days * dailyWage);
+}
+
+/**
+ * 差价 =（实际日工资 − 考勤日工资）× 考勤工时（天）。
+ *
+ * 等价于「实际最终工资 − 考勤最终工资」，但按日薪差额乘天数算，
+ * 两边各四舍五入一次不会把尾差算进差价里。
+ * 缺任一方的日薪就返回 null：只有一个数时不叫差价，别用 0 冒充「一样多」。
+ */
+export function computeWageDiff(
+  days: number,
+  actualWage: number | null,
+  attendanceWage: number | null,
+): number | null {
+  if (actualWage === null || actualWage === undefined) return null;
+  if (attendanceWage === null || attendanceWage === undefined) return null;
+  const base = Number.isFinite(days) && days > 0 ? days : 0;
+  const value = round2((actualWage - attendanceWage) * base);
+  // -0 会一路带到页面上显示成「-¥0.00」，归一成 0。
+  return value === 0 ? 0 : value;
 }
 
 /**
@@ -283,7 +321,9 @@ async function querySalaryRows(
     actualSalaryInUse: Number(countRows[0]?.actual ?? 0) > 0,
     rows: rawRows.map((row) => {
       const attendanceSalary = toSalaryAmount(row.attendance_salary);
+      const actualSalary = toSalaryAmount(row.actual_salary);
       const monthHours = hoursMap.get(Number(row.id)) ?? 0;
+      const monthDays = computeMonthDays(monthHours, standardDayHours);
       return {
         id: row.id,
         nickname: row.nickname,
@@ -294,9 +334,12 @@ async function querySalaryRows(
         ),
         position: row.position ?? '',
         attendanceSalary,
-        actualSalary: toSalaryAmount(row.actual_salary),
+        actualSalary,
         monthHours,
-        finalSalary: computeFinalSalary(monthHours, attendanceSalary, standardDayHours),
+        monthDays,
+        finalSalary: computeFinalSalary(monthDays, attendanceSalary),
+        actualFinalSalary: computeFinalSalary(monthDays, actualSalary),
+        diff: computeWageDiff(monthDays, actualSalary, attendanceSalary),
         paid,
         resignDate: String(row.resign_date ?? ''),
         status: row.status,
@@ -489,14 +532,18 @@ export function buildSalaryExportFile(
   rows: readonly SalaryRow[],
   meta?: SalaryExportMeta,
 ): Buffer {
+  // 「实际最终工资 / 差价」是跟着实际工资走的：整张表没人填实际工资时不要这两列，
+  // 免得交上去一张全是空格的表还得解释半天。
+  const withActual = rows.some((row) => row.actualSalary !== null);
   const header = [
     '月份',
     '姓名',
     '项目',
     '职位',
     '考勤工资',
-    '考勤工时',
-    '最终工资',
+    '考勤工时（天）',
+    '考勤最终工资',
+    ...(withActual ? ['实际最终工资', '差价'] : []),
     '是否发薪',
     '定薪状态',
     '账号状态',
@@ -507,8 +554,9 @@ export function buildSalaryExportFile(
     row.departmentName,
     row.position,
     row.attendanceSalary ?? '',
-    row.monthHours,
+    row.monthDays,
     row.finalSalary ?? '',
+    ...(withActual ? [row.actualFinalSalary ?? '', row.diff ?? ''] : []),
     row.paid ? '已发放' : '未发放',
     row.attendanceSalary === null && row.actualSalary === null ? '未定薪' : '已定薪',
     row.status === 'disable' ? '停用' : '启用',
@@ -529,6 +577,7 @@ export function buildSalaryExportFile(
     { wch: 12 },
     { wch: 12 },
     { wch: 12 },
+    ...(withActual ? [{ wch: 14 }, { wch: 12 }] : []),
     { wch: 10 },
     { wch: 10 },
     { wch: 10 },

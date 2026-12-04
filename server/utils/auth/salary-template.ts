@@ -158,8 +158,11 @@ export async function buildSalaryTemplateExport(
     project: row.departmentName,
     position: row.position,
     attendanceSalary: row.attendanceSalary,
-    monthHours: row.monthHours,
+    actualSalary: row.actualSalary,
+    monthDays: row.monthDays,
     finalSalary: row.finalSalary,
+    actualFinalSalary: row.actualFinalSalary,
+    diff: row.diff,
     paid: row.paid,
   }));
 

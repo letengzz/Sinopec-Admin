@@ -738,11 +738,13 @@
         "project": "项目",
         "attendanceSalary": "考勤工资",
         "actualSalary": "实际工资",
-        "monthHours": "考勤工时",
-        "finalSalary": "最终工资",
+        "monthHours": "考勤工时（天）",
+        "finalSalary": "考勤最终工资",
         "state": "定薪状态",
         "paid": "是否发薪",
-        "accountStatus": "账号状态"
+        "accountStatus": "账号状态",
+        "actualFinalSalary": "实际最终工资",
+        "diff": "差价"
       },
       "accountStatus": {
         "enable": "启用",
@@ -758,6 +760,23 @@
         "unmarked": "已标记 {month} 为未发放",
         "markedBy": "{operator} 于 {time} 标记",
         "empty": "暂无可标记的月份"
+      },
+      "diff": {
+        "button": "最终差价",
+        "title": "最终差价",
+        "hint": "只统计「已离职 + 填了实际工资」的人：差价 =（实际工资 − 考勤工资）× 当月考勤工时（天），按未发月份累加；已发薪的月份不计入。",
+        "people": "共 {count} 人",
+        "months": "未发月份：{months}",
+        "total": "总差价",
+        "person": "姓名",
+        "project": "项目",
+        "unpaidMonths": "未发月份",
+        "monthCount": "{count} 个月",
+        "days": "工时（天）",
+        "amount": "差价",
+        "dayUnit": "天",
+        "empty": "没有需要补差价的离职员工",
+        "loadFailed": "差价算不出来"
       },
       "wage": {
         "attendanceTitle": "考勤工资设置",

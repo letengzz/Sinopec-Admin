@@ -738,11 +738,13 @@
         "project": "Project",
         "attendanceSalary": "Attendance salary",
         "actualSalary": "Actual salary",
-        "monthHours": "Attendance hours",
-        "finalSalary": "Final salary",
+        "monthHours": "Attendance days",
+        "finalSalary": "Attendance final pay",
         "state": "Pay status",
         "paid": "Paid",
-        "accountStatus": "Account status"
+        "accountStatus": "Account status",
+        "actualFinalSalary": "Actual final pay",
+        "diff": "Difference"
       },
       "accountStatus": {
         "enable": "Active",
@@ -758,6 +760,23 @@
         "unmarked": "{month} marked as unpaid",
         "markedBy": "Marked by {operator} on {time}",
         "empty": "No months to mark"
+      },
+      "diff": {
+        "button": "Final difference",
+        "title": "Final difference",
+        "hint": "Resigned employees with an actual wage only: difference = (actual wage − attendance wage) × attendance days of that month, summed over unpaid months. Paid months are excluded.",
+        "people": "{count} people",
+        "months": "Unpaid months: {months}",
+        "total": "Total difference",
+        "person": "Name",
+        "project": "Project",
+        "unpaidMonths": "Unpaid months",
+        "monthCount": "{count} months",
+        "days": "Days",
+        "amount": "Difference",
+        "dayUnit": "d",
+        "empty": "No resigned employee needs a wage adjustment",
+        "loadFailed": "Unable to calculate the difference"
       },
       "wage": {
         "attendanceTitle": "Attendance wage settings",

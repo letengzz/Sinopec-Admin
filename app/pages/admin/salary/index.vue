@@ -3,8 +3,9 @@
  * 工资管理：一行一个账号、一个月一张表。
  *
  * 金额来自用户管理里的「考勤工资 / 实际工资」，工时来自考勤打卡记录：
- * 选定月份后，服务端按考勤页同一份判定规则算出当月工时，
- * 最终工资 = 工时 ÷ 标准日工时 × 考勤日工资（考勤工资是日薪）。
+ * 选定月份后，服务端按考勤页同一份判定规则算出当月工时，再折成工日 ——
+ * 考勤工时（天）= 小时 ÷ 当月（上午段 + 下午段）；
+ * 考勤最终工资 = 考勤工时（天）× 考勤日工资。
  *
  * 版式与系统日志的列表保持一致：工具条（筛选 + 查询/重置）→ 表体 → 分页，
  * 右侧固定「导出工资表 / 设置」。滚轮留在表体里，翻页时工具条和分页不跟着动。
@@ -36,6 +37,7 @@ import { useMobileLayout } from '../../../composables/useMobileLayout';
 import {
   deleteSalaryTemplate,
   exportSalaries,
+  fetchSalaryDiffs,
   fetchSalaryPayouts,
   fetchSalaryProjects,
   fetchSalaryTemplates,
@@ -48,6 +50,8 @@ import {
 } from '../../../services/salary';
 import type { DepartmentItem } from '../../../types/permission';
 import type {
+  SalaryDiffItem,
+  SalaryDiffResult,
   SalaryItem,
   SalaryPayoutMonth,
   SalaryState,
@@ -201,9 +205,9 @@ function salaryText(value: number | null): string {
   return `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-/** 工时统一保留一位小数：半天的活不该显示成 4.999999。 */
-function hoursText(value: number): string {
-  return `${value.toFixed(1)} h`;
+/** 工时按天显示，两位小数：半个工日就是 0.5，别显示成一长串。 */
+function daysText(value: number): string {
+  return value.toFixed(2);
 }
 
 /** 表格插槽给的是 DefaultRow，这里收窄一次：调用方不必在模板里到处写 as。 */
@@ -428,6 +432,78 @@ async function togglePayout(row: SalaryPayoutMonth, paid: boolean): Promise<void
   }
 }
 
+// --- 最终差价 ----------------------------------------------------------------
+
+/**
+ * 「最终差价」只看**离职且未发完工资**的人：
+ * 差价 =（实际日工资 − 考勤日工资）× 当月考勤工时（天），按未发月份累加。
+ *
+ * 已发薪的月份不计入 —— 那张表就是用来回答「还欠谁多少」的，
+ * 发过的钱再混进来只会把数字越加越大。
+ */
+const diffVisible = ref(false);
+const diffLoading = ref(false);
+const diffRows = ref<SalaryDiffItem[]>([]);
+const diffMonths = ref<string[]>([]);
+const diffTotal = ref(0);
+const diffTotalDays = ref(0);
+
+async function loadDiffs(): Promise<void> {
+  diffLoading.value = true;
+  try {
+    // 跟列表同样的项目范围与规则，但不受搜索框 / 定薪状态影响：
+    // 这是「还有多少没结」，不该因为筛了个关键字就少算几个人。
+    const result: SalaryDiffResult = await fetchSalaryDiffs({
+      departmentId: state.departmentId,
+      month: monthKey.value,
+      settings: JSON.stringify(activeSettings.value),
+    });
+    diffRows.value = result.rows;
+    diffMonths.value = result.months;
+    diffTotal.value = result.totalDiff;
+    diffTotalDays.value = result.totalDays;
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    diffLoading.value = false;
+  }
+}
+
+function openDiff(): void {
+  diffVisible.value = true;
+  void loadDiffs();
+}
+
+/** 差价带符号显示：补钱是正数，往回扣是负数，前面加个 + 号才看得懂方向。 */
+function diffText(value: number): string {
+  if (!value) return '¥0.00';
+  const sign = value > 0 ? '+' : '-';
+  const amount = Math.abs(value).toLocaleString('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `${sign}¥${amount}`;
+}
+
+/** 表格里的差价：没填实际工资的人是「—」，不是 0 元。 */
+function diffTextOrDash(value: number | null): string {
+  if (value === null || value === undefined) return '—';
+  return diffText(value);
+}
+
+/** 正数是「还要补给这个人」，负数是「要往回扣」；两种情况都得能一眼分开。 */
+function diffClass(value: number | null): string {
+  if (value === null || value === undefined || value === 0) return '';
+  return value > 0 ? 'diff-positive' : 'diff-negative';
+}
+
+/** 未发月份压成一行：人多时一列里堆十几个「2026年09月」会看不清重点。 */
+function diffMonthsText(raw: unknown): string {
+  // 表格插槽给的是 DefaultRow，这里收窄一次（同 settled()）。
+  const item = raw as SalaryDiffItem;
+  return item.months.map((month) => month.month).join('、');
+}
+
 async function load(): Promise<void> {
   if (state.loading) return;
   state.loading = true;
@@ -566,6 +642,9 @@ onMounted(() => {
           <button type="button" class="nomi-btn" @click="openPayout">
             <NomiIcon name="check" :size="15" />{{ t('layout.salary.payout.button') }}
           </button>
+          <button type="button" class="nomi-btn" @click="openDiff">
+            <NomiIcon name="wallet" :size="15" />{{ t('layout.salary.diff.button') }}
+          </button>
           <button type="button" class="nomi-btn nomi-btn--primary" :disabled="exporting" @click="onExport">
             <NomiIcon name="external" :size="15" />{{ t('layout.salary.export') }}
           </button>
@@ -616,12 +695,23 @@ onMounted(() => {
           </ElTableColumn>
           <ElTableColumn :label="t('layout.salary.table.monthHours')" width="120" align="right">
             <template #default="{ row }">
-              <span class="mono">{{ hoursText(row.monthHours) }}</span>
+              <span class="mono">{{ daysText(row.monthDays) }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('layout.salary.table.finalSalary')" width="150" align="right">
             <template #default="{ row }">
               <span class="mono salary-strong">{{ salaryText(row.finalSalary) }}</span>
+            </template>
+          </ElTableColumn>
+          <!-- 实际工资那一列出现时，它的最终工资也跟着出现：两个数并排才能对上差价。 -->
+          <ElTableColumn
+            v-if="hasActualSalary"
+            :label="t('layout.salary.table.actualFinalSalary')"
+            width="150"
+            align="right"
+          >
+            <template #default="{ row }">
+              <span class="mono">{{ salaryText(row.actualFinalSalary) }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('layout.salary.table.paid')" width="110">
@@ -644,6 +734,17 @@ onMounted(() => {
           <ElTableColumn :label="t('layout.salary.table.accountStatus')" width="100">
             <template #default="{ row }">
               {{ row.status === 'disable' ? t('layout.salary.accountStatus.disable') : t('layout.salary.accountStatus.enable') }}
+            </template>
+          </ElTableColumn>
+          <!-- 差价放最后：它是「实际工资 − 考勤工资」的结果，看完前面两列才轮到它。 -->
+          <ElTableColumn
+            v-if="hasActualSalary"
+            :label="t('layout.salary.table.diff')"
+            width="130"
+            align="right"
+          >
+            <template #default="{ row }">
+              <span class="mono" :class="diffClass(row.diff)">{{ diffTextOrDash(row.diff) }}</span>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -875,6 +976,87 @@ onMounted(() => {
         <ElButton @click="payoutVisible = false">{{ t('auth.common.close') }}</ElButton>
       </template>
     </ElDialog>
+
+    <!--
+      最终差价：还欠离职员工多少钱 = 各未发月份的（实际日薪 − 考勤日薪）× 当月工时（天）累加。
+      只列「已离职 + 两种工资都填了」的人；发过的月份不进这张表，所以点完发放这里会自己变少。
+    -->
+    <ElDialog
+      v-model="diffVisible"
+      class="nomi-salary-diff"
+      :title="t('layout.salary.diff.title')"
+      :width="isMobile ? '94%' : '780px'"
+      append-to-body
+      align-center
+      destroy-on-close
+    >
+      <p class="settings-hint diff-hint">{{ t('layout.salary.diff.hint') }}</p>
+
+      <div class="diff-summary">
+        <span>{{ t('layout.salary.diff.people', { count: diffRows.length }) }}</span>
+        <span v-if="diffMonths.length" class="diff-summary-months">
+          {{ t('layout.salary.diff.months', { months: diffMonths.join('、') }) }}
+        </span>
+        <span class="diff-summary-total">
+          {{ t('layout.salary.diff.total') }}
+          <em :class="diffClass(diffTotal)">{{ diffText(diffTotal) }}</em>
+        </span>
+      </div>
+
+      <div v-loading="diffLoading" class="diff-table">
+        <ElTable :data="diffRows" height="380" border :empty-text="t('layout.salary.diff.empty')">
+          <!-- 展开看月份明细：平时只用几个数字回答「谁、欠多少」。 -->
+          <ElTableColumn type="expand">
+            <template #default="{ row }">
+              <div class="diff-months">
+                <div v-for="item in row.months" :key="item.month" class="diff-month">
+                  <span class="diff-month-key">{{ item.month }}</span>
+                  <span class="mono">
+                    {{ daysText(item.days) }} {{ t('layout.salary.diff.dayUnit') }}
+                  </span>
+                  <span class="mono" :class="diffClass(item.diff)">{{ diffText(item.diff) }}</span>
+                </div>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('layout.salary.diff.person')" width="130" fixed="left">
+            <template #default="{ row }">
+              <span>{{ row.nickname || '—' }}</span>
+              <span v-if="row.resignDate" class="muted-cell">{{ row.resignDate }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            :label="t('layout.salary.diff.project')"
+            min-width="150"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">{{ row.departmentName || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('layout.salary.diff.unpaidMonths')" min-width="220">
+            <template #default="{ row }">
+              <span class="diff-month-text" :title="diffMonthsText(row)">{{ diffMonthsText(row) }}</span>
+              <em class="diff-month-count">
+                {{ t('layout.salary.diff.monthCount', { count: row.monthCount }) }}
+              </em>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('layout.salary.diff.days')" width="110" align="right">
+            <template #default="{ row }">
+              <span class="mono">{{ daysText(row.days) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('layout.salary.diff.amount')" width="140" align="right">
+            <template #default="{ row }">
+              <span class="mono" :class="diffClass(row.diff)">{{ diffText(row.diff) }}</span>
+            </template>
+          </ElTableColumn>
+        </ElTable>
+      </div>
+
+      <template #footer>
+        <ElButton @click="diffVisible = false">{{ t('auth.common.close') }}</ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -914,6 +1096,16 @@ onMounted(() => {
   font-weight: 600;
 }
 
+/* 差价：正数（要补给员工）用红、负数（要往回扣）用绿，和涨跌同一套直觉。 */
+.diff-positive {
+  color: var(--el-color-danger);
+  font-weight: 600;
+}
+
+.diff-negative {
+  color: var(--el-color-success);
+}
+
 .muted-cell {
   display: block;
   color: var(--fg-muted);
@@ -922,6 +1114,69 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.diff-hint {
+  margin-bottom: 10px;
+}
+
+.diff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: baseline;
+  margin-bottom: 10px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.diff-summary-total {
+  margin-left: auto;
+  color: var(--fg);
+}
+
+.diff-summary-total em {
+  margin-left: 6px;
+  font-size: 15px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.diff-table {
+  min-height: 160px;
+}
+
+.diff-months {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 12px 6px 48px;
+}
+
+.diff-month {
+  display: grid;
+  grid-template-columns: 110px 120px 1fr;
+  gap: 12px;
+  align-items: baseline;
+  font-size: 12px;
+}
+
+.diff-month-key {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.diff-month-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-month-count {
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-style: normal;
 }
 
 /*

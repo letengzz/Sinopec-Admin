@@ -9,10 +9,16 @@ export interface SalaryItem {
   attendanceSalary: number | null;
   /** 实际工资（元/日）；列表不展示，工资设置弹窗里维护 */
   actualSalary: number | null;
-  /** 当月考勤工时（小时，含加班）：按考勤判定规则实时折算 */
+  /** 当月考勤工时（小时，含加班）：按考勤判定规则实时折算，接口返回但不展示 */
   monthHours: number;
-  /** 当月最终工资 = 工时 ÷ 标准日工时 × 考勤日工资；未定薪 = null */
+  /** 当月考勤工时（天）= 小时 ÷ 当月标准日工时（上午段 + 下午段），列表展示这一列 */
+  monthDays: number;
+  /** 当月考勤最终工资 = 考勤工时（天）× 考勤日工资；未定薪 = null */
   finalSalary: number | null;
+  /** 当月实际最终工资 = 考勤工时（天）× 实际日工资；没填实际工资 = null */
+  actualFinalSalary: number | null;
+  /** 差价 =（实际日工资 − 考勤日工资）× 考勤工时（天）；两个日薪缺一个 = null */
+  diff: number | null;
   /** 当月工资是否已发放 */
   paid: boolean;
   /** 离职日期 YYYY-MM-DD；空串 = 在职。列表据此把整行标红 */
@@ -82,4 +88,40 @@ export interface SalaryPayoutMonth {
   /** 标记发放的时间（秒），未发放 = 0 */
   paidTime: number;
   operatorName: string;
+}
+
+/** 最终差价弹窗里，一个人某个月的未发差价。 */
+export interface SalaryDiffMonth {
+  /** YYYY-MM */
+  month: string;
+  /** 那个月的考勤工时（天） */
+  days: number;
+  /** 那个月的差价（元）；负数 = 实际工资低于考勤工资 */
+  diff: number;
+}
+
+/** 最终差价弹窗里的一行：一个未发完工资的离职员工。 */
+export interface SalaryDiffItem {
+  id: number;
+  nickname: string;
+  departmentName: string;
+  /** 离职日期 YYYY-MM-DD */
+  resignDate: string;
+  /** 未发月份明细，按月份正序 */
+  months: SalaryDiffMonth[];
+  monthCount: number;
+  /** 未发月份的工时合计（天） */
+  days: number;
+  /** 未发月份的差价合计（元） */
+  diff: number;
+}
+
+export interface SalaryDiffResult {
+  rows: SalaryDiffItem[];
+  /** 涉及到的未发月份，倒序 */
+  months: string[];
+  /** 总差价（元） */
+  totalDiff: number;
+  /** 未发月份的工时合计（天） */
+  totalDays: number;
 }
