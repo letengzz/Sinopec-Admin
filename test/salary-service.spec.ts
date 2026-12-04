@@ -14,6 +14,7 @@ import {
   computeGrossFinalSalary,
   computeMonthDays,
   computeWageDiff,
+  filterExportableSalaryRows,
   MAX_PAGE_LIMIT,
   NO_PAGINATION_LIMIT,
   normalizeSalaryQuery,
@@ -197,6 +198,18 @@ describe('computeWageDiff', () => {
   it('没有工时就是 0 差价，不会算出 NaN', () => {
     expect(computeWageDiff(0, 290, 300)).toBe(0);
     expect(computeWageDiff(Number.NaN, 290, 300)).toBe(0);
+  });
+});
+
+describe('filterExportableSalaryRows', () => {
+  it('考勤工时为 0 的人不参与导出，列表数据本身不受影响', () => {
+    const rows = [
+      row({ id: 1, nickname: '出勤', monthDays: 22 }),
+      row({ id: 2, nickname: '没出勤', monthDays: 0 }),
+      row({ id: 3, nickname: '半天', monthDays: 0.5 }),
+    ];
+    expect(filterExportableSalaryRows(rows).map((item) => item.nickname)).toEqual(['出勤', '半天']);
+    expect(rows).toHaveLength(3);
   });
 });
 

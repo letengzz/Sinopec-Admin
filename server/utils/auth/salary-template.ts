@@ -300,6 +300,7 @@ export async function buildSalaryTemplateExport(
 
   const buffer = await renderSalaryWorkbook(template.content, sheetRows, {
     mapping: template.mapping,
+    month: query.month,
   });
 
   return {

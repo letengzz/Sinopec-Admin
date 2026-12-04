@@ -9,10 +9,14 @@ import { describe, expect, it } from 'vitest';
 import ExcelJS from 'exceljs';
 import { renderSalaryWorkbook, type SalarySheetRow } from '../server/utils/salary-sheet';
 
-async function buildTemplate(header: string[], capacity: number): Promise<Buffer> {
+async function buildTemplate(
+  header: string[],
+  capacity: number,
+  title = '某项目 2026 年 11 月工资表',
+): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('工资表');
-  sheet.addRow(['某项目 2026 年 11 月工资表']);
+  sheet.addRow([title]);
   sheet.addRow(header);
   for (let index = 0; index < capacity; index += 1) sheet.addRow([]);
   sheet.addRow(['合计']);
@@ -125,6 +129,18 @@ describe('renderSalaryWorkbook', () => {
       ['李四', '7200'],
     ]);
     expect(rows[4]).toEqual(['合计']);
+  });
+
+  it('导出时表头年月自动跟随筛选月份，数字日期的日按目标月份收口', async () => {
+    const template = await buildTemplate(
+      ['姓名', '考勤工资'],
+      1,
+      '某项目 2026 年 11 月工资表（截至 2026-11-31） / 11 月',
+    );
+    const buffer = await renderSalaryWorkbook(template, [person()], { month: '2026-12' });
+    const rows = await readBack(buffer);
+
+    expect(rows[0]?.[0]).toBe('某项目 2026年12月工资表（截至 2026-12-31） / 12月');
   });
 
   it('没有可识别的表头时直接报错，提示该写哪些列名', async () => {

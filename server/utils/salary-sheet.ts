@@ -414,6 +414,69 @@ function expandTemplateRows(
   }
 }
 
+/**
+ * 把表头（含标题行）里的年月改成当前筛选月份。
+ *
+ * 模板是单位自己的版式，标题常写成「2026 年 11 月工资表」或「2026-11-30」；
+ * 每个月导出时手工改模板不现实，所以在填数前统一替换。只动表头以上的行，
+ * 数据行里万一有日期也不会被误改。
+ */
+function replaceMonthInHeader(
+  worksheet: ExcelJS.Worksheet,
+  headerRow: number,
+  month: string,
+): void {
+  const parsed = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!parsed) return;
+  const year = parsed[1]!;
+  const number = Number(parsed[2]);
+  if (!Number.isInteger(number) || number < 1 || number > 12) return;
+
+  const mm = String(number);
+  // 原模板写的是 1 月 31 日、换到 2 月时按该月最后一天收口。
+  const lastDay = String(new Date(Number(year), number, 0).getDate());
+  const rewrite = (text: string): string => {
+    let next = text.replace(
+      /(\d{4})\s*年\s*(\d{1,2})(?!\d)\s*月(?:\s*(\d{1,2})(?!\d)\s*日)?/gu,
+      (_all: string, _oldYear: string, _oldMonth: string, day?: string) =>
+        `${year}年${mm}月${day ? `${String(Math.min(Number(day), Number(lastDay)))}日` : ''}`,
+    );
+    // 2026-11-30 / 2026/11/30 / 2026.11.30
+    next = next.replace(
+      /(\d{4})\s*([-/.])\s*(\d{1,2})(?!\d)\s*\2\s*(\d{1,2})(?!\d)/gu,
+      (_all: string, _oldYear: string, separator: string, _oldMonth: string, day: string) =>
+        `${year}${separator}${mm}${separator}${String(Math.min(Number(day), Number(lastDay)))}`,
+    );
+    // 2026-11 / 2026/11 / 2026.11（后面不跟日）
+    next = next.replace(
+      /(\d{4})\s*([-/.])\s*(\d{1,2})(?!\d)(?!\s*\2\s*\d)/gu,
+      (_all: string, _oldYear: string, separator: string) => `${year}${separator}${mm}`,
+    );
+    // 只写了月份的标题，如「11 月工资表」。
+    return next.replace(
+      /(^|[^\d])(\d{1,2})(?!\d)\s*月(?!\s*\d)/gu,
+      (_all: string, prefix: string) => `${prefix}${mm}月`,
+    );
+  };
+
+  for (let rowNumber = 1; rowNumber <= headerRow; rowNumber += 1) {
+    worksheet.getRow(rowNumber).eachCell({ includeEmpty: false }, (cell) => {
+      const value = cell.value;
+      if (typeof value === 'string') {
+        const next = rewrite(value);
+        if (next !== value) cell.value = next;
+        return;
+      }
+      if (value && typeof value === 'object' && 'richText' in value) {
+        const rich = value as { richText?: Array<{ text?: string }> };
+        rich.richText?.forEach((part) => {
+          if (typeof part.text === 'string') part.text = rewrite(part.text);
+        });
+      }
+    });
+  }
+}
+
 function writeRow(
   worksheet: ExcelJS.Worksheet,
   rowNumber: number,
@@ -579,12 +642,16 @@ function renderByHeader(worksheet: ExcelJS.Worksheet, rows: readonly SalarySheet
 export async function renderSalaryWorkbook(
   template: Buffer,
   rows: readonly SalarySheetRow[],
-  options: { mapping?: TemplateColumnMapping | null } = {},
+  options: { mapping?: TemplateColumnMapping | null; month?: string } = {},
 ): Promise<Buffer> {
   const workbook = await loadWorkbook(template);
   const worksheet = firstWorksheet(workbook);
 
   const mapping = normalizeTemplateMapping(options.mapping);
+  if (options.month) {
+    const headerRow = mapping ? mapping.headerRow : findHeader(worksheet).row;
+    replaceMonthInHeader(worksheet, headerRow, options.month);
+  }
   if (mapping) renderByMapping(worksheet, rows, mapping);
   else renderByHeader(worksheet, rows);
 

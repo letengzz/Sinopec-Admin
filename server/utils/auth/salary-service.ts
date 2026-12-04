@@ -634,13 +634,23 @@ export async function loadSalaryExtras(
  * 导出用：不分页，一次取到上限 +1 条，多出来的那条只用来判断「被截断了」。
  * 与列表共用同一套 where，所以屏幕上看到什么，导出的就是什么。
  */
+/** 没出勤的人不交工资表：列表仍照常显示，只有导出时剔除。 */
+export function filterExportableSalaryRows(rows: readonly SalaryRow[]): SalaryRow[] {
+  return rows.filter((row) => row.monthDays > 0);
+}
+
 export async function listSalariesForExport(
   context: AdminContext,
   query: SalaryListQuery,
 ): Promise<{ rows: SalaryRow[]; total: number; truncated: boolean }> {
-  const { rows, total } = await querySalaryRows(context, query, MAX_EXPORT_ROWS + 1, 0);
-  const truncated = rows.length > MAX_EXPORT_ROWS;
-  return { rows: truncated ? rows.slice(0, MAX_EXPORT_ROWS) : rows, total, truncated };
+  const { rows } = await querySalaryRows(context, query, MAX_EXPORT_ROWS + 1, 0);
+  const exportable = filterExportableSalaryRows(rows);
+  const truncated = exportable.length > MAX_EXPORT_ROWS;
+  return {
+    rows: truncated ? exportable.slice(0, MAX_EXPORT_ROWS) : exportable,
+    total: exportable.length,
+    truncated,
+  };
 }
 
 export interface SalaryExportMeta {
