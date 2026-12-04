@@ -27,6 +27,13 @@ async function buildTemplate(header: string[], capacity: number, title?: string)
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
+async function buildTemplateFromRows(rows: string[][]): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('工资表');
+  rows.forEach((cells) => sheet.addRow(cells));
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
 async function readBack(buffer: Buffer): Promise<string[][]> {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as Parameters<ExcelJS.Xlsx['load']>[0]);
@@ -73,6 +80,29 @@ describe('extractTemplateHeader', () => {
       '工资银行账号',
       '银行行号',
     ]);
+  });
+
+  it('说明行里关键词再多也不抢表头，认首个独立的「序号」行', async () => {
+    const template = await buildTemplateFromRows([
+      ['序号 姓名 工资 项目 部门 银行'],
+      HEADER,
+    ]);
+    const header = await extractTemplateHeader(template);
+
+    expect(header.headerRow).toBe(2);
+    expect(header.columns.map((item) => item.label)).toEqual(HEADER.map((s) => s.replace(/\s+/g, '')));
+  });
+
+  it('模板里有多个「序号」行时取第一个', async () => {
+    const template = await buildTemplateFromRows([
+      ['某项目 8 月工资表'],
+      ['序 号', '姓名'],
+      ['序号', '身份证号码'],
+    ]);
+    const header = await extractTemplateHeader(template);
+
+    expect(header.headerRow).toBe(2);
+    expect(header.columns.map((item) => item.label)).toEqual(['序号', '姓名']);
   });
 
   it('只有一行标题、没有列名时报错，而不是把标题切成列', async () => {

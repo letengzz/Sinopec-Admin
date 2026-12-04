@@ -145,13 +145,22 @@ function firstWorksheet(workbook: ExcelJS.Workbook): ExcelJS.Worksheet {
 }
 
 /**
- * 找表头行：前 30 行里「命中表头关键词最多的那一行」。
+ * 找表头行：优先认「首个独立的『序号』单元格」所在的行。
  *
- * 并列时取更靠上的一行 —— 表头上方通常只有一行大标题（「某项目 2026 年 8 月工资表」），
- * 它只命中「工资」一处，赢不过真正的表头。
+ * 工资模板的第一列几乎都是序号，比按关键词数量打分可靠：大标题或说明行里
+ * 也可能出现「姓名 / 工资 / 项目」好几个词，抢走表头后左侧列就全错了。
+ * 模板没写序号时才退回打分逻辑（至少命中两处关键词）。
  */
 function detectHeaderRow(worksheet: ExcelJS.Worksheet): number {
   const scanRows = Math.min(worksheet.rowCount, 30);
+  for (let rowNumber = 1; rowNumber <= scanRows; rowNumber += 1) {
+    let hasSerial = false;
+    worksheet.getRow(rowNumber).eachCell({ includeEmpty: false }, (cell) => {
+      if (label(cell) === '序号') hasSerial = true;
+    });
+    if (hasSerial) return rowNumber;
+  }
+
   let best = { row: 0, hits: 0 };
   for (let rowNumber = 1; rowNumber <= scanRows; rowNumber += 1) {
     let hits = 0;
