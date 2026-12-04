@@ -36,6 +36,17 @@ export interface AttendanceExportSheet {
   people: readonly AttendanceExportPerson[];
 }
 
+/** 渲染选项：模板填数时用得上的、由调用方按当前设置算好的参数。 */
+export interface AttendanceRenderOptions {
+  /**
+   * 「工时合计」列的分母（小时）= 上午段 + 下午段。
+   *
+   * 模板里写着 9 是上一家用 07:00-11:30 + 13:00-17:30 排出来的，设置一改就过期。
+   * 不传则沿用模板公式里的数字（保持老调用方的行为）。
+   */
+  dayDivisor?: number;
+}
+
 interface ColumnRoles {
   serial?: number;
   name?: number;
@@ -63,7 +74,10 @@ interface SheetLayout {
   endRow: number;
 }
 
-/** 合计公式里的除数（模板是 9：一天 9 小时折 1 个工日）。 */
+/**
+ * 合计公式里的兜底除数：模板公式里读不出数、调用方也没给标准日工时的时候用它。
+ * 正常导出会传设置算出来的「上午段 + 下午段」，一天几个小时就除以几。
+ */
 const DEFAULT_DAY_DIVISOR = 9;
 /** 人数远超模板容量时的兜底：克隆页面上限，避免死循环。 */
 const MAX_CLONED_PAGES = 20;
@@ -245,6 +259,17 @@ function shiftFormula(formula: string, delta: number): string {
   });
 }
 
+/**
+ * 把合计公式里的「折工日除数」换掉：`ROUND((AJ4+AJ5)/9,2)` → `.../8,2`。
+ *
+ * 只换第一个除法：这类合计总是「两行小计相加 ÷ 一天几个小时」，除号前面是加和。
+ * 模板里的 9 是上一家用 07:00-11:30 + 13:00-17:30 排出来的，设置改了就过期了，
+ * 所以除数必须按当前设置现算，不能照着模板抄。
+ */
+function withDayDivisor(formula: string, divisor: number): string {
+  return formula.replace(/\/(\d+(?:\.\d+)?)/, `/${divisor}`);
+}
+
 function formulaText(cell: ExcelJS.Cell): string | null {
   const value = cell.value;
   if (value === null || typeof value !== 'object') return null;
@@ -415,6 +440,7 @@ function writeBlock(
   block: PersonBlock,
   person: AttendanceExportPerson | undefined,
   serial: number,
+  dayDivisor: number,
 ): void {
   clearBlock(worksheet, layout, block);
   if (!person) return;
@@ -475,9 +501,10 @@ function writeBlock(
     }
   }
   if (columns.total && prototype.total) {
-    const totalResult = round2((hoursTotal + overtimeTotal) / prototype.divisor);
+    // 分母是「一天几个小时」，由设置现算后传进来；模板里那个数字只是上一家的排版习惯。
+    const totalResult = round2((hoursTotal + overtimeTotal) / dayDivisor);
     worksheet.getCell(block.outRow, columns.total).value = {
-      formula: shiftFormula(prototype.total, delta),
+      formula: withDayDivisor(shiftFormula(prototype.total, delta), dayDivisor),
       result: totalResult,
     };
     // 备注行的合计引用的是同一个块的两行小计，值与出勤行一样；
@@ -485,7 +512,7 @@ function writeBlock(
     const remarkTotalCell = worksheet.getCell(block.remarkRow, columns.total);
     if (prototype.remarkTotal && !isMergedSlave(remarkTotalCell)) {
       remarkTotalCell.value = {
-        formula: shiftFormula(prototype.remarkTotal, delta),
+        formula: withDayDivisor(shiftFormula(prototype.remarkTotal, delta), dayDivisor),
         result: totalResult,
       };
     }
@@ -540,7 +567,11 @@ function sheetNameOf(month: string): string {
   return `${year}年${Number(monthPart)}月`;
 }
 
-function fillSheet(worksheet: ExcelJS.Worksheet, sheet: AttendanceExportSheet): void {
+function fillSheet(
+  worksheet: ExcelJS.Worksheet,
+  sheet: AttendanceExportSheet,
+  options: AttendanceRenderOptions,
+): void {
   const [yearText = '', monthText = ''] = sheet.month.split('-');
   const year = Number(yearText);
   const month = Number(monthText);
@@ -578,12 +609,27 @@ function fillSheet(worksheet: ExcelJS.Worksheet, sheet: AttendanceExportSheet): 
       for (const block of layout.blocks) clearBlock(worksheet, layout, block);
       continue;
     }
+    // 一天几个小时由调用方（设置里的上午段 + 下午段）给，没给才退回模板公式里的数字。
+    const dayDivisor = normalizeDayDivisor(options.dayDivisor) ?? prototype.divisor;
     for (const block of layout.blocks) {
       const person = people[index];
       index += 1;
-      writeBlock(worksheet, layout, prototype, block, person, index);
+      writeBlock(worksheet, layout, prototype, block, person, index, dayDivisor);
     }
   }
+}
+
+/**
+ * 折工日的分母：上午段 + 下午段的小时数。
+ *
+ * 只接受正数：设置被改坏（0 或负数）时返回 null，让调用方退回模板里的除数，
+ * 而不是把整列合计算成 Infinity。
+ */
+function normalizeDayDivisor(value: unknown): number | null {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  // 9.5 小时这种半点班次也要留得住，但不要 9.333333。
+  return Math.round(num * 100) / 100;
 }
 
 /**
@@ -594,6 +640,7 @@ function fillSheet(worksheet: ExcelJS.Worksheet, sheet: AttendanceExportSheet): 
 export async function renderAttendanceWorkbook(
   template: Buffer,
   sheets: readonly AttendanceExportSheet[],
+  options: AttendanceRenderOptions = {},
 ): Promise<Buffer> {
   if (sheets.length === 0) throw new ApiError('请选择要导出的月份');
 
@@ -618,7 +665,7 @@ export async function renderAttendanceWorkbook(
 
   for (const sheet of sheets) {
     const worksheet = cloneWorksheet(output, master, sheetNameOf(sheet.month));
-    fillSheet(worksheet, sheet);
+    fillSheet(worksheet, sheet, options);
   }
 
   const buffer = await output.xlsx.writeBuffer();

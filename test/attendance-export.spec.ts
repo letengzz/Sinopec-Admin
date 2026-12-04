@@ -84,8 +84,11 @@ function makePerson(index: number, monthDays: number): RenderPerson {
   };
 }
 
-async function render(sheets: Parameters<typeof renderAttendanceWorkbook>[1]) {
-  const buffer = await renderAttendanceWorkbook(await buildTemplate(), sheets);
+async function render(
+  sheets: Parameters<typeof renderAttendanceWorkbook>[1],
+  options?: Parameters<typeof renderAttendanceWorkbook>[2],
+) {
+  const buffer = await renderAttendanceWorkbook(await buildTemplate(), sheets, options);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   return workbook;
@@ -199,6 +202,42 @@ describe('分包考勤表模板渲染', () => {
     ]);
     expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual(['2026年9月', '2026年10月']);
     expect(workbook.getWorksheet('2026年10月')!.getCell('C4').value).toBe('工人2');
+  });
+
+  it('工时合计的分母按设置现算：传 8 小时就除以 8，不照抄模板里的 9', async () => {
+    const workbook = await render([{ month: '2026-09', people: [makePerson(1, 30)] }], {
+      dayDivisor: 8,
+    });
+    const sheet = workbook.getWorksheet('2026年9月')!;
+
+    // 29 天 × 9 小时 + 2 小时加班 = 263，263 ÷ 8 = 32.875 → 32.88
+    expect(cellFormula(sheet.getCell('AJ4'))).toBe('ROUND((AK4+AK5)/8,2)');
+    expect(sheet.getCell('AJ4').value).toMatchObject({ result: 32.88 });
+    // 备注行若有合计公式，分母也要一起换。
+    expect(cellFormula(sheet.getCell('AJ5'))).toBe('ROUND((AK4+AK5)/8,2)');
+  });
+
+  it('半点班次（9.5 小时）也写得进去', async () => {
+    const workbook = await render([{ month: '2026-09', people: [makePerson(1, 30)] }], {
+      dayDivisor: 9.5,
+    });
+    expect(cellFormula(workbook.getWorksheet('2026年9月')!.getCell('AJ4'))).toBe(
+      'ROUND((AK4+AK5)/9.5,2)',
+    );
+  });
+
+  it('没给分母 / 给了非法值时沿用模板里的数字', async () => {
+    const noOption = await render([{ month: '2026-09', people: [makePerson(1, 30)] }]);
+    expect(cellFormula(noOption.getWorksheet('2026年9月')!.getCell('AJ4'))).toBe(
+      'ROUND((AK4+AK5)/9,2)',
+    );
+
+    const zero = await render([{ month: '2026-09', people: [makePerson(1, 30)] }], {
+      dayDivisor: 0,
+    });
+    expect(cellFormula(zero.getWorksheet('2026年9月')!.getCell('AJ4'))).toBe(
+      'ROUND((AK4+AK5)/9,2)',
+    );
   });
 
   it('模板没有姓名/考勤表头时给人话，而不是生成一张空表', async () => {

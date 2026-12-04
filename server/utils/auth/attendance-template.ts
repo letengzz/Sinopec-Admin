@@ -20,7 +20,10 @@ import {
   standardWorkMinutes,
   type AttendanceDeductionEntry,
 } from '../../../app/utils/attendance-deduction';
-import { normalizeAttendanceSettings } from './attendance-rule-settings';
+import {
+  normalizeAttendanceSettings,
+  standardDayHoursOf,
+} from './attendance-rule-settings';
 import { renderAttendanceWorkbook, type AttendanceExportPerson } from '../attendance-sheet';
 import { collectDepartmentIds } from './department-scope';
 import { decryptSecretSafe } from '../security/secret-crypto';
@@ -510,7 +513,11 @@ export async function buildAttendanceExport(
   if (empty.length === sheets.length) throw new ApiError('所选月份没有考勤记录可导出');
 
   const template = await loadTemplateContent(templateId);
-  const buffer = await renderAttendanceWorkbook(template, sheets);
+  // 「工时合计」= 两行小计之和 ÷ 一天几个工时。分母按当前设置现算（上午段 + 下午段），
+  // 不照抄模板里的那个数字：模板是上一家用 07:00-11:30 + 13:00-17:30 排的，改设置就过期。
+  const buffer = await renderAttendanceWorkbook(template, sheets, {
+    dayDivisor: standardDayHoursOf(settings),
+  });
 
   return {
     fileName: exportFileName(months),
