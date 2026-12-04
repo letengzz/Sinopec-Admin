@@ -697,6 +697,7 @@
       "export": "Export payroll",
       "settings": {
         "title": "Payroll settings",
+        "button": "Settings",
         "saved": "Payroll settings saved",
         "reset": "Restore defaults",
         "timeTitle": "Work hours and tolerance",

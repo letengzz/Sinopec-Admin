@@ -13,7 +13,6 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useStorage } from '@vueuse/core';
 import {
   ElButton,
-  ElCheckbox,
   ElDatePicker,
   ElDialog,
   ElDrawer,
@@ -28,12 +27,10 @@ import {
   ElTable,
   ElTableColumn,
   ElTag,
-  ElTimeSelect,
   ElUpload,
   type UploadFile,
 } from 'element-plus';
 import NomiIcon from '../../../components/layout/NomiIcon.vue';
-import NomiFieldTip from '../../../components/layout/NomiFieldTip.vue';
 import { useFillTable } from '../../../composables/useFillTable';
 import { useMobileLayout } from '../../../composables/useMobileLayout';
 import {
@@ -71,24 +68,14 @@ useHead({ title: computed(() => t('layout.menu.salary')) });
  * 判定规则和考勤页共用同一个存储键：两页各存一份，
  * 「日历上 8 小时、工资表按 7.5 小时发」这种事迟早会发生。
  *
- * 上下班时间可以按月单独设置，所以抽屉的草稿状态走同一个组合式函数 ——
- * 在工资页改 9 月的时间，和去考勤页改的是同一件事。
+ * 这里只读不写：时间规则与判定开关都在考勤页的「设置」里维护，
+ * 工资页的设置只留导出模板，避免同一个开关有两处入口、改完不知道哪份生效。
  */
-const {
-  settings: activeSettings,
-  visible: settingsVisible,
-  draft: draftSettings,
-  monthDate: settingsMonthDate,
-  rules: draftRules,
-  monthOverridden: settingsMonthOverridden,
-  monthHint: settingsMonthHint,
-  overriddenMonths: overriddenMonthLabels,
-  open: openSettingsDrawer,
-  save: saveSettingsDraft,
-  resetMonth: resetMonthRules,
-} = useAttendanceSettingsDraft();
+const { settings: activeSettings } = useAttendanceSettingsDraft();
 
-// --- 设置（判定规则 + 导出模板）-----------------------------------------------
+// --- 设置（导出模板）----------------------------------------------------------
+
+const settingsVisible = ref(false);
 
 const templates = ref<SalaryTemplateItem[]>([]);
 const templateLoading = ref(false);
@@ -118,23 +105,15 @@ async function loadTemplates(): Promise<void> {
 }
 
 function openSettings(): void {
-  // 默认停在工资表正在看的那个月：改的通常就是「这个月几点上班」。
-  openSettingsDrawer(monthKey.value);
   draftTemplateId.value = selectedTemplateId.value;
+  settingsVisible.value = true;
   void loadTemplates();
 }
 
 function saveSettings(): void {
-  saveSettingsDraft();
   selectedTemplateId.value = draftTemplateId.value;
+  settingsVisible.value = false;
   ElMessage.success(t('layout.salary.settings.saved'));
-  // 判定规则改了，工时和最终工资都得重算。
-  void load();
-}
-
-function resetSettings(): void {
-  draftSettings.value = createDefaultSettings();
-  draftTemplateId.value = 0;
 }
 
 function formatSize(size: number): string {
@@ -591,7 +570,7 @@ onMounted(() => {
             <NomiIcon name="external" :size="15" />{{ t('layout.salary.export') }}
           </button>
           <button type="button" class="nomi-btn" @click="openSettings">
-            <NomiIcon name="settings" :size="15" />{{ t('layout.salary.settings') }}
+            <NomiIcon name="settings" :size="15" />{{ t('layout.salary.settings.button') }}
           </button>
         </div>
       </div>
@@ -685,117 +664,17 @@ onMounted(() => {
     </section>
 
     <!--
-      工资设置：与考勤页的设置同一个路数（时间规则 / 判定规则 / 导出模板），
-      规则直接读写考勤页的那份本地偏好，保证两页工时一致。
+      工资设置：只留导出模板。时间规则与判定开关都在考勤页维护 ——
+      两处都能改同一份偏好时，出了「工时对不上」根本分不清是哪边生效。
     -->
     <ElDrawer
       v-model="settingsVisible"
       class="nomi-salary-settings"
       :title="t('layout.salary.settings.title')"
-      :size="isMobile ? '94%' : '600px'"
+      :size="isMobile ? '94%' : '560px'"
       append-to-body
       destroy-on-close
     >
-      <div class="settings-section">
-        <h3 class="settings-title">{{ t('layout.salary.settings.timeTitle') }}</h3>
-        <!-- 上下班时间按月区分：选空 = 编辑默认时间（没有单独设置的月份都用它）。 -->
-        <div class="settings-month">
-          <span class="settings-month-label">{{ t('layout.attendance.settings.monthLabel') }}</span>
-          <ElDatePicker
-            v-model="settingsMonthDate"
-            type="month"
-            class="settings-month-picker"
-            :clearable="true"
-            :placeholder="t('layout.attendance.settings.monthDefault')"
-          />
-          <span
-            v-if="settingsMonthDate"
-            class="settings-month-badge"
-            :class="{ 'is-override': settingsMonthOverridden }"
-          >
-            {{
-              settingsMonthOverridden
-                ? t('layout.attendance.settings.monthTagOverride')
-                : t('layout.attendance.settings.monthTagDefault')
-            }}
-          </span>
-          <button
-            v-if="settingsMonthDate && settingsMonthOverridden"
-            type="button"
-            class="settings-month-reset"
-            @click="resetMonthRules"
-          >
-            {{ t('layout.attendance.settings.monthReset') }}
-          </button>
-        </div>
-        <div class="time-rule-head">
-          <span />
-          <span>{{ t('layout.salary.settings.time') }}</span>
-          <span>{{ t('layout.salary.settings.late') }}</span>
-          <span>{{ t('layout.salary.settings.early') }}</span>
-        </div>
-        <div v-for="rule in draftRules" :key="rule.key" class="time-rule-row">
-          <span class="time-rule-label">{{ t(`layout.attendance.settings.${rule.key}`) }}</span>
-          <ElTimeSelect
-            v-model="rule.time"
-            class="time-picker"
-            start="00:00"
-            step="00:15"
-            end="23:45"
-            placeholder="HH:mm"
-          />
-          <span class="time-number">
-            <ElInputNumber v-model="rule.late" :min="0" :max="240" controls-position="right" />
-            <span class="time-unit">{{ t('layout.salary.settings.minute') }}</span>
-          </span>
-          <span class="time-number">
-            <ElInputNumber v-model="rule.early" :min="0" :max="240" controls-position="right" />
-            <span class="time-unit">{{ t('layout.salary.settings.minute') }}</span>
-          </span>
-        </div>
-        <p class="settings-hint">{{ settingsMonthHint }}</p>
-        <p v-if="overriddenMonthLabels.length" class="settings-hint">
-          {{ t('layout.attendance.settings.monthList', { months: overriddenMonthLabels.join('、') }) }}
-        </p>
-        <p class="settings-hint">{{ t('layout.salary.settings.overtimeHint') }}</p>
-      </div>
-
-      <div class="settings-section">
-        <h3 class="settings-title">{{ t('layout.salary.settings.rulesTitle') }}</h3>
-        <div class="rule-item">
-          <ElCheckbox v-model="draftSettings.singlePunchCounts">
-            {{ t('layout.salary.settings.single') }}
-            <span class="rule-tip" @click.stop.prevent>
-              <NomiFieldTip :content="t('layout.salary.settings.singleHint')" />
-            </span>
-          </ElCheckbox>
-        </div>
-        <div class="rule-item">
-          <ElCheckbox v-model="draftSettings.missingMiddleCounts">
-            {{ t('layout.salary.settings.missingMiddle') }}
-            <span class="rule-tip" @click.stop.prevent>
-              <NomiFieldTip :content="t('layout.salary.settings.missingMiddleHint')" />
-            </span>
-          </ElCheckbox>
-        </div>
-        <div class="rule-item">
-          <ElCheckbox v-model="draftSettings.middleOnlyCounts">
-            {{ t('layout.salary.settings.middleOnly') }}
-            <span class="rule-tip" @click.stop.prevent>
-              <NomiFieldTip :content="t('layout.salary.settings.middleOnlyHint')" />
-            </span>
-          </ElCheckbox>
-        </div>
-        <div class="rule-item">
-          <ElCheckbox v-model="draftSettings.lateStayCounts">
-            {{ t('layout.salary.settings.lateStay') }}
-            <span class="rule-tip" @click.stop.prevent>
-              <NomiFieldTip :content="t('layout.salary.settings.lateStayHint')" />
-            </span>
-          </ElCheckbox>
-        </div>
-      </div>
-
       <div class="settings-section">
         <h3 class="settings-title">{{ t('layout.salary.settings.templateTitle') }}</h3>
         <p class="settings-hint">{{ t('layout.salary.settings.templateHint') }}</p>
@@ -839,7 +718,6 @@ onMounted(() => {
       </div>
 
       <template #footer>
-        <ElButton @click="resetSettings">{{ t('layout.salary.settings.reset') }}</ElButton>
         <ElButton @click="settingsVisible = false">{{ t('auth.common.cancel') }}</ElButton>
         <ElButton type="primary" @click="saveSettings">{{ t('auth.common.save') }}</ElButton>
       </template>
@@ -1108,12 +986,6 @@ onMounted(() => {
   border-top: 1px solid var(--nomi-border);
 }
 
-.settings-section + .settings-section {
-  margin-top: 24px;
-  padding-top: 20px;
-  border-top: 1px solid var(--nomi-border);
-}
-
 .settings-title {
   margin: 0 0 12px;
   font-size: 14px;
@@ -1125,107 +997,6 @@ onMounted(() => {
   color: var(--fg-muted);
   font-size: 12px;
   line-height: 1.5;
-}
-
-.time-rule-head,
-.time-rule-row {
-  display: grid;
-  grid-template-columns: 80px 116px minmax(0, 1fr) minmax(0, 1fr);
-  align-items: center;
-  column-gap: 10px;
-  row-gap: 10px;
-}
-
-.time-rule-head {
-  margin-bottom: 8px;
-  color: var(--fg-muted);
-  font-size: 12px;
-}
-
-/* 月份切换：标签 + 月份选择 + 状态标签 + 恢复默认，窄屏自动换行。 */
-.settings-month {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.settings-month-label {
-  color: var(--fg-muted);
-  font-size: 13px;
-}
-
-.settings-month-picker {
-  width: 150px;
-}
-
-.settings-month-badge {
-  padding: 1px 8px;
-  color: var(--fg-muted);
-  font-size: 12px;
-  line-height: 18px;
-  background: var(--bg-subtle);
-  border-radius: 9px;
-}
-
-.settings-month-badge.is-override {
-  color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-}
-
-.settings-month-reset {
-  padding: 0;
-  color: var(--el-color-primary);
-  font-size: 12px;
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-
-.settings-month-reset:hover {
-  text-decoration: underline;
-}
-
-.time-rule-row + .time-rule-row {
-  margin-top: 10px;
-}
-
-.time-rule-label {
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.time-picker {
-  width: 100%;
-}
-
-.time-number {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.time-number :deep(.el-input-number) {
-  width: 100%;
-}
-
-.time-unit {
-  color: var(--fg-muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.rule-item + .rule-item {
-  margin-top: 12px;
-}
-
-/* 勾选框后面的说明图标：点击断在图标上，避免顺手把勾选框点反。 */
-.rule-tip {
-  display: inline-flex;
-  margin-left: 4px;
-  vertical-align: middle;
 }
 
 .template-upload {
@@ -1288,21 +1059,6 @@ onMounted(() => {
 
 .template-remove {
   flex: none;
-}
-
-@media (max-width: 640px) {
-  /* 窄屏放不下四列：表头收起，每行竖着排，标签在数字上面。 */
-  .time-rule-head {
-    display: none;
-  }
-
-  .time-rule-row {
-    grid-template-columns: 1fr;
-  }
-
-  .time-rule-label {
-    font-weight: 500;
-  }
 }
 
 /* --- 工资设置弹窗 ----------------------------------------------------------- */

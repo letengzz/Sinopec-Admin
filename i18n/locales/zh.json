@@ -697,6 +697,7 @@
       "export": "导出工资表",
       "settings": {
         "title": "工资设置",
+        "button": "设置",
         "saved": "工资设置已保存",
         "reset": "恢复默认",
         "timeTitle": "上下班时间与容错",

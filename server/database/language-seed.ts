@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1343 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1344 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -896,6 +896,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.query', module: 'layout', zh: '查询', en: 'Search' },
   { key: 'layout.salary.reset', module: 'layout', zh: '重置', en: 'Reset' },
   { key: 'layout.salary.searchPlaceholder', module: 'layout', zh: '搜索姓名', en: 'Search name' },
+  { key: 'layout.salary.settings.button', module: 'layout', zh: '设置', en: 'Settings' },
   { key: 'layout.salary.settings.deleteTitle', module: 'layout', zh: '删除模板「{name}」？', en: 'Delete template "{name}"?' },
   { key: 'layout.salary.settings.deleted', module: 'layout', zh: '模板已删除', en: 'Template deleted' },
   { key: 'layout.salary.settings.early', module: 'layout', zh: '允许早退（分钟）', en: 'Early tolerance (min)' },
