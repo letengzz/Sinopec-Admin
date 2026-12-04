@@ -127,10 +127,18 @@ describe('suggestTemplateField', () => {
     expect(suggestTemplateField('扣款')).toBe('deductionSalary');
   });
 
-  it('序号、备注这类列不乱猜，留给人工选', () => {
-    expect(suggestTemplateField('序号')).toBeNull();
+  it('序号类列名建议成自增编号，备注这类列仍留给人工选', () => {
+    expect(suggestTemplateField('序号')).toBe('serialNumber');
+    expect(suggestTemplateField('自增编号')).toBe('serialNumber');
+    expect(suggestTemplateField('序 号')).toBe('serialNumber');
     expect(suggestTemplateField('备注')).toBeNull();
     expect(suggestTemplateField('')).toBeNull();
+  });
+
+  it('最终工资认成考勤最终工资，实际工资不猜', () => {
+    expect(suggestTemplateField('考勤最终工资')).toBe('finalSalary');
+    expect(suggestTemplateField('实发工资')).toBe('finalSalary');
+    expect(suggestTemplateField('实际最终工资')).toBeNull();
   });
 });
 
@@ -138,9 +146,21 @@ describe('normalizeTemplateMapping', () => {
   it('只留下合法列号与白名单字段', () => {
     const mapping = normalizeTemplateMapping({
       headerRow: 2,
-      columns: { 2: 'idCard', 3: 'name', abc: 'name', 0: 'name', 4: 'unknown', 5: 42 },
+      columns: {
+        1: 'serialNumber',
+        2: 'idCard',
+        3: 'name',
+        abc: 'name',
+        0: 'name',
+        4: 'unknown',
+        5: 42,
+        6: 'finalSalary',
+      },
     });
-    expect(mapping).toEqual({ headerRow: 2, columns: { 2: 'idCard', 3: 'name' } });
+    expect(mapping).toEqual({
+      headerRow: 2,
+      columns: { 1: 'serialNumber', 2: 'idCard', 3: 'name', 6: 'finalSalary' },
+    });
   });
 
   it('表头行不合法 / 一列都没配时返回 null', () => {
@@ -176,6 +196,24 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     expect(rows[2]).toEqual(['130102199001011234', '张三', '13800001111', '6222021234', '21.5']);
     // 没填身份证 / 手机的人写空串，不是 undefined 或 0
     expect(rows[3]).toEqual(['', '李四', '', '', '0']);
+  });
+
+  it('自增编号按导出顺序从 1 递增，考勤最终工资按列填数', async () => {
+    const template = await buildTemplate(['序号', '姓名', '最终工资'], 2, '工资表');
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [person(), person({ name: '李四', finalSalary: 0 })],
+      {
+        mapping: {
+          headerRow: 2,
+          columns: { 1: 'serialNumber', 2: 'name', 3: 'finalSalary' },
+        },
+      },
+    );
+    const rows = await readBack(buffer);
+
+    expect(rows[2]).toEqual(['1', '张三', '6600']);
+    expect(rows[3]).toEqual(['2', '李四', '0']);
   });
 
   it('模板行数不够时报错，提示还剩几行', async () => {

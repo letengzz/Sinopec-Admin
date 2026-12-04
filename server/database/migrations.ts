@@ -2054,6 +2054,8 @@ const MIGRATIONS: readonly Migration[] = [
   // 工资设置新增「扣除工资」：账号表加 deduction_salary 列，并同步相关文案。
   { name: '2026-12-04-add-user-deduction-salary', run: addUserDeductionSalary },
   { name: '2026-12-04-sync-salary-deduction-entries', run: syncLanguageSeedEntries },
+  // 对应关系新增「自增编号 / 考勤最终工资」字段：同步下拉文案（纯新增，INSERT IGNORE 即可）。
+  { name: '2026-12-04-sync-salary-mapping-extra-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

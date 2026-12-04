@@ -257,8 +257,9 @@ async function removeTemplate(item: SalaryTemplateItem): Promise<void> {
 // 靠关键字猜总有猜错的时候。所以给人一个显式配置的地方：左边把表头文字原样列出来，
 // 右边选这一列该填什么，导出时严格按这个配置填。
 
-/** 下拉里的字段顺序：先身份信息，再职位与工时工资，和纸质工资表的列序一致。 */
+/** 下拉里的字段顺序：自增编号 → 身份信息 → 职位与工时工资，和纸质工资表的列序一致。 */
 const MAPPING_FIELD_ORDER: readonly SalaryTemplateField[] = [
+  'serialNumber',
   'idCard',
   'name',
   'mobile',
@@ -269,10 +270,12 @@ const MAPPING_FIELD_ORDER: readonly SalaryTemplateField[] = [
   'monthDays',
   'attendanceSalary',
   'deductionSalary',
+  'finalSalary',
 ];
 
 /** 字段名复用现有文案：用户管理里怎么叫，这里就怎么叫。 */
 const MAPPING_FIELD_LABELS: Record<SalaryTemplateField, string> = {
+  serialNumber: 'layout.salary.settings.mappingSerial',
   idCard: 'auth.user.idCard',
   name: 'layout.salary.table.name',
   mobile: 'auth.user.mobile',
@@ -283,6 +286,7 @@ const MAPPING_FIELD_LABELS: Record<SalaryTemplateField, string> = {
   monthDays: 'layout.salary.settings.mappingDays',
   attendanceSalary: 'layout.salary.table.attendanceSalary',
   deductionSalary: 'layout.salary.table.deductionSalary',
+  finalSalary: 'layout.salary.table.finalSalary',
 };
 
 const mappingFieldOptions = computed(() =>

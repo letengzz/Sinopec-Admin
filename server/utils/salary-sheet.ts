@@ -48,10 +48,12 @@ export interface SalarySheetRow {
 /**
  * 「对应关系」里可选的系统字段。
  *
- * 顺序就是下拉里的顺序（身份证号 → 姓名 → 手机号 → 开户行 → 账号 → 行号 → 职位 →
- * 考勤工日 → 考勤工资）：模板里最左边通常放身份信息，靠右才放工资。
+ * 顺序就是下拉里的顺序（自增编号 → 身份证号 → 姓名 → 手机号 → 开户行 → 账号 →
+ * 行号 → 职位 → 考勤工日 → 考勤工资 → 扣除工资 → 考勤最终工资）：
+ * 模板里最左边通常是序号，身份信息居中，靠右才放工资。
  */
 export const SALARY_TEMPLATE_FIELDS = [
+  'serialNumber',
   'idCard',
   'name',
   'mobile',
@@ -62,6 +64,7 @@ export const SALARY_TEMPLATE_FIELDS = [
   'monthDays',
   'attendanceSalary',
   'deductionSalary',
+  'finalSalary',
 ] as const;
 
 export type SalaryTemplateField = (typeof SALARY_TEMPLATE_FIELDS)[number];
@@ -200,6 +203,9 @@ export async function extractTemplateHeader(template: Buffer): Promise<TemplateH
 export function suggestTemplateField(raw: string): SalaryTemplateField | null {
   const value = raw.replace(/\s+/g, '');
   if (!value) return null;
+  if (value === '序号' || value.includes('自增编号') || value.includes('自动编号')) {
+    return 'serialNumber';
+  }
   if (value.includes('身份证')) return 'idCard';
   if (value.includes('手机') || value.includes('电话') || value.includes('联系方式')) return 'mobile';
   if (value.includes('开户')) return 'bankName';
@@ -212,6 +218,11 @@ export function suggestTemplateField(raw: string): SalaryTemplateField | null {
   if (value.includes('扣除工资') || value.includes('扣款')) return 'deductionSalary';
   if (value.includes('考勤工资') || value.includes('日工资') || value.includes('日薪')) {
     return 'attendanceSalary';
+  }
+  // 实际工资 / 实际最终工资不在对应关系白名单里，别猜成考勤最终工资。
+  if (value.includes('实际')) return null;
+  if (value.includes('最终工资') || value.includes('实发') || value.includes('应发')) {
+    return 'finalSalary';
   }
   return null;
 }
@@ -325,9 +336,18 @@ export function normalizeTemplateMapping(raw: unknown): TemplateColumnMapping | 
   return Object.keys(columns).length > 0 ? { headerRow, columns } : null;
 }
 
-/** 字段 → 这一格该写什么。字符串字段缺值写空串（保留单元格格式），金额缺值也留空。 */
-function mappedValue(item: SalarySheetRow, field: SalaryTemplateField): string | number | null {
+/**
+ * 字段 → 这一格该写什么。字符串字段缺值写空串（保留单元格格式），金额缺值也留空。
+ * `index` 是本次导出的第几个人（0 起），自增编号按它 +1 生成。
+ */
+function mappedValue(
+  item: SalarySheetRow,
+  field: SalaryTemplateField,
+  index: number,
+): string | number | null {
   switch (field) {
+    case 'serialNumber':
+      return index + 1;
     case 'idCard':
       return item.idCard ?? '';
     case 'name':
@@ -348,6 +368,8 @@ function mappedValue(item: SalarySheetRow, field: SalaryTemplateField): string |
       return item.attendanceSalary;
     case 'deductionSalary':
       return item.deductionSalary ?? null;
+    case 'finalSalary':
+      return item.finalSalary;
   }
 }
 
@@ -365,7 +387,8 @@ function renderByMapping(
     .sort((left, right) => left.column - right.column);
 
   let rowNumber = mapping.headerRow + 1;
-  for (const item of rows) {
+  for (let index = 0; index < rows.length; index += 1) {
+    const item = rows[index]!;
     const row = worksheet.getRow(rowNumber);
     // 合计 / 签字行：再往下写就会把人名盖到合计上。
     const hitSummary = columns.some(({ column }) => SUMMARY_PATTERN.test(label(row.getCell(column))));
@@ -375,7 +398,7 @@ function renderByMapping(
       );
     }
     for (const { column, field } of columns) {
-      const value = mappedValue(item, field);
+      const value = mappedValue(item, field, index);
       row.getCell(column).value = value === null || value === undefined ? '' : value;
     }
     rowNumber += 1;

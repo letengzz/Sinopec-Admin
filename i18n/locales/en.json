@@ -732,6 +732,7 @@
         "mappingRequired": "Map at least one column",
         "mappingSaved": "Column mapping saved",
         "mappingDays": "Attendance days",
+        "mappingSerial": "Auto number",
         "templateTitle": "Export template",
         "templateHint": "After uploading a payroll template, exports fill rows under the headers (name / project / position / daily wage / hours / final salary) and keep your own layout. Without a template the built-in format is used.",
         "templateUse": "Export with",

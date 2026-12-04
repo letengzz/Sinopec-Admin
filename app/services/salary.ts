@@ -102,6 +102,7 @@ export interface SalaryTemplateItem {
 
 /** 「对应关系」里可选的系统字段：顺序与下拉一致。 */
 export type SalaryTemplateField =
+  | 'serialNumber'
   | 'idCard'
   | 'name'
   | 'mobile'
@@ -111,7 +112,8 @@ export type SalaryTemplateField =
   | 'position'
   | 'monthDays'
   | 'attendanceSalary'
-  | 'deductionSalary';
+  | 'deductionSalary'
+  | 'finalSalary';
 
 /** 模板表头的一列：左侧显示的列号与文字，右侧当前配的字段。 */
 export interface SalaryTemplateMappingColumn {
