@@ -1917,6 +1917,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-sync-attendance-action-entries', run: syncLanguageSeedEntries },
   // 工资表新增「实际最终工资 / 差价 / 最终差价」相关文案（纯新增，INSERT IGNORE 即可）。
   { name: '2026-12-04-sync-salary-diff-entries', run: syncLanguageSeedEntries },
+  // 工资列表新增「每页条数 / 每页小计」规则：设置里的说明与小计行文案（纯新增，INSERT IGNORE 即可）。
+  { name: '2026-12-04-sync-salary-paging-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

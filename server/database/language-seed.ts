@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1361 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1372 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -925,11 +925,20 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.settings.missingMiddle', module: 'layout', zh: '缺「上午下班」或「下午上班」也算一天', en: 'Missing a middle punch still counts as a full day' },
   { key: 'layout.salary.settings.missingMiddleHint', module: 'layout', zh: '只要求上午上班、下午下班都有打卡：缺上午下班、缺下午上班、两段都缺都按一天计算，工时按整天补足。不勾选时按半天计算。', en: 'As long as the first clock-in and last clock-out exist, a missing middle punch counts as a full day with full hours. Unchecked counts as a half day.' },
   { key: 'layout.salary.settings.overtimeHint', module: 'layout', zh: '下班之后的时长按半小时记账：零头在「允许迟到」内抹掉，距下一个半点在「允许早退」内补满，只统计当天最后一次打卡。', en: 'Time after clock-out is counted in 30-minute steps: the remainder is dropped within the late tolerance and rounded up within the early tolerance; only the last punch of the day counts.' },
+  { key: 'layout.salary.settings.pageSize', module: 'layout', zh: '每页条数', en: 'Rows per page' },
+  { key: 'layout.salary.settings.pageSizeHint', module: 'layout', zh: '按每页条数分页：例如共 21 条、每页 20 条时分为 2 页（第一页 20 条，第二页 1 条）。', en: 'Pages are split by this size: with 21 rows and 20 rows per page you get 2 pages (20 + 1).' },
+  { key: 'layout.salary.settings.pageSizeUnit', module: 'layout', zh: '条 / 页', en: 'rows' },
+  { key: 'layout.salary.settings.pagingTitle', module: 'layout', zh: '分页与小计', en: 'Paging and subtotal' },
   { key: 'layout.salary.settings.reset', module: 'layout', zh: '恢复默认', en: 'Restore defaults' },
   { key: 'layout.salary.settings.rulesTitle', module: 'layout', zh: '判定规则', en: 'Rules' },
   { key: 'layout.salary.settings.saved', module: 'layout', zh: '工资设置已保存', en: 'Payroll settings saved' },
   { key: 'layout.salary.settings.single', module: 'layout', zh: '只有一次打卡也算有效打卡', en: 'A single punch still counts' },
   { key: 'layout.salary.settings.singleHint', module: 'layout', zh: '勾选后按半天计算；不勾选视为无效打卡（缺卡）。', en: 'Counts as a half day; uncheck to treat it as a missing punch.' },
+  { key: 'layout.salary.settings.summary', module: 'layout', zh: '每页小计', en: 'Subtotal each page' },
+  { key: 'layout.salary.settings.summaryNone', module: 'layout', zh: '还没有选择小计列，合计行只会显示「小计 / 本页条数」。', en: 'No columns picked yet; the subtotal row shows only the label and row count.' },
+  { key: 'layout.salary.settings.summaryPick', module: 'layout', zh: '选择字段', en: 'Pick columns' },
+  { key: 'layout.salary.settings.summaryPickHint', module: 'layout', zh: '勾选要参与小计的列，只统计当前页的数据。', en: 'Pick the numeric columns to total; only the current page is summed.' },
+  { key: 'layout.salary.settings.summaryPicked', module: 'layout', zh: '小计列：{fields}', en: 'Subtotal columns: {fields}' },
   { key: 'layout.salary.settings.templateEmpty', module: 'layout', zh: '还没有上传模板，导出时使用系统默认格式', en: 'No template uploaded yet; exports use the built-in format' },
   { key: 'layout.salary.settings.templateHint', module: 'layout', zh: '上传工资表模板后，导出会按模板表头（姓名 / 项目 / 职位 / 考勤工资 / 考勤工时 / 最终工资）填数，保留单位原有版式；不选模板时使用系统默认格式。', en: 'After uploading a payroll template, exports fill rows under the headers (name / project / position / daily wage / hours / final salary) and keep your own layout. Without a template the built-in format is used.' },
   { key: 'layout.salary.settings.templateSystem', module: 'layout', zh: '系统默认格式', en: 'Built-in format' },
@@ -944,6 +953,8 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.stateAll', module: 'layout', zh: '全部状态', en: 'All statuses' },
   { key: 'layout.salary.stateSet', module: 'layout', zh: '已定薪', en: 'Set' },
   { key: 'layout.salary.stateUnset', module: 'layout', zh: '未定薪', en: 'Not set' },
+  { key: 'layout.salary.summary.count', module: 'layout', zh: '本页 {count} 条', en: '{count} rows' },
+  { key: 'layout.salary.summary.label', module: 'layout', zh: '小计', en: 'Subtotal' },
   { key: 'layout.salary.table.account', module: 'layout', zh: '账号', en: 'Account' },
   { key: 'layout.salary.table.accountStatus', module: 'layout', zh: '账号状态', en: 'Account status' },
   { key: 'layout.salary.table.actualFinalSalary', module: 'layout', zh: '实际最终工资', en: 'Actual final pay' },

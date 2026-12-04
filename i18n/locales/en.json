@@ -715,6 +715,15 @@
         "middleOnlyHint": "Counts as a half day; uncheck to treat it as a missing punch.",
         "lateStay": "Staying late counts as a full day",
         "lateStayHint": "If the last punch is 30 minutes or more after the standard clock-out, the day counts as full even with a missing middle punch; the late part is still overtime.",
+        "pagingTitle": "Paging and subtotal",
+        "pageSize": "Rows per page",
+        "pageSizeUnit": "rows",
+        "pageSizeHint": "Pages are split by this size: with 21 rows and 20 rows per page you get 2 pages (20 + 1).",
+        "summary": "Subtotal each page",
+        "summaryPick": "Pick columns",
+        "summaryPickHint": "Pick the numeric columns to total; only the current page is summed.",
+        "summaryPicked": "Subtotal columns: {fields}",
+        "summaryNone": "No columns picked yet; the subtotal row shows only the label and row count.",
         "templateTitle": "Export template",
         "templateHint": "After uploading a payroll template, exports fill rows under the headers (name / project / position / daily wage / hours / final salary) and keep your own layout. Without a template the built-in format is used.",
         "templateUse": "Export with",
@@ -777,6 +786,10 @@
         "dayUnit": "d",
         "empty": "No resigned employee needs a wage adjustment",
         "loadFailed": "Unable to calculate the difference"
+      },
+      "summary": {
+        "label": "Subtotal",
+        "count": "{count} rows"
       },
       "wage": {
         "attendanceTitle": "Attendance wage settings",

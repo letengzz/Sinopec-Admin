@@ -14,6 +14,8 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useStorage } from '@vueuse/core';
 import {
   ElButton,
+  ElCheckbox,
+  ElCheckboxGroup,
   ElDatePicker,
   ElDialog,
   ElDrawer,
@@ -23,12 +25,14 @@ import {
   ElMessageBox,
   ElOption,
   ElPagination,
+  ElPopover,
   ElSelect,
   ElSwitch,
   ElTable,
   ElTableColumn,
   ElTag,
   ElUpload,
+  type TableColumnCtx,
   type UploadFile,
 } from 'element-plus';
 import NomiIcon from '../../../components/layout/NomiIcon.vue';
@@ -59,6 +63,17 @@ import type {
   WageField,
 } from '../../../types/salary';
 import { saveBase64File } from '../../../utils/download';
+import {
+  DEFAULT_PAGE_SIZE,
+  DEFAULT_SALARY_SUMMARY_FIELDS,
+  MAX_PAGE_SIZE,
+  MIN_PAGE_SIZE,
+  normalizePageSize,
+  normalizeSummaryFields,
+  SALARY_SUMMARY_FIELDS,
+  summarizeSalaryRows,
+  type SalarySummaryField,
+} from '../../../utils/salary-summary';
 
 definePageMeta({ layout: 'admin', keepalive: true, pageFill: true });
 defineOptions({ name: 'NomiAdminSalary' });
@@ -88,6 +103,47 @@ const templateUploading = ref(false);
 const selectedTemplateId = useStorage<number>('nomi-salary-template', 0);
 const draftTemplateId = ref(0);
 
+// --- 列表规则（每页条数 / 每页小计）-------------------------------------------
+//
+// 这两条决定「列表怎么排」，和导出模板一样存在本地：不同岗位看表习惯不一样，
+// 有人按 20 条翻、有人一口气看 50 条，没必要统一下发到服务端。
+
+/** 每页条数：分页器不再提供 sizes 下拉，条数只由这条规则决定。 */
+const pageSize = useStorage<number>('nomi-salary-page-size', DEFAULT_PAGE_SIZE);
+const summaryEnabled = useStorage<boolean>('nomi-salary-summary-enabled', false);
+const summaryFields = useStorage<SalarySummaryField[]>('nomi-salary-summary-fields', [
+  ...DEFAULT_SALARY_SUMMARY_FIELDS,
+]);
+
+/** 小计字段的显示名复用表头文案：改表头时不会出现两套叫法。 */
+const SUMMARY_FIELD_LABELS: Record<SalarySummaryField, string> = {
+  attendanceSalary: 'layout.salary.table.attendanceSalary',
+  actualSalary: 'layout.salary.table.actualSalary',
+  monthDays: 'layout.salary.table.monthHours',
+  finalSalary: 'layout.salary.table.finalSalary',
+  actualFinalSalary: 'layout.salary.table.actualFinalSalary',
+  diff: 'layout.salary.table.diff',
+};
+
+const draftPageSize = ref(DEFAULT_PAGE_SIZE);
+const draftSummaryEnabled = ref(false);
+const draftSummaryFields = ref<SalarySummaryField[]>([]);
+
+const summaryFieldOptions = computed(() =>
+  SALARY_SUMMARY_FIELDS.map((field) => ({ field, label: t(SUMMARY_FIELD_LABELS[field]) })),
+);
+
+const pickedSummaryText = computed(() =>
+  summaryFieldOptions.value
+    .filter((item) => draftSummaryFields.value.includes(item.field))
+    .map((item) => item.label)
+    .join('、'),
+);
+
+/** 本地值可能被手改过：读出来先归一，别让 0 条/9999 条把列表弄坏。 */
+const activePageSize = computed(() => normalizePageSize(pageSize.value));
+const activeSummaryFields = computed(() => normalizeSummaryFields(summaryFields.value));
+
 async function loadTemplates(): Promise<void> {
   templateLoading.value = true;
   try {
@@ -110,14 +166,29 @@ async function loadTemplates(): Promise<void> {
 
 function openSettings(): void {
   draftTemplateId.value = selectedTemplateId.value;
+  draftPageSize.value = activePageSize.value;
+  draftSummaryEnabled.value = summaryEnabled.value === true;
+  draftSummaryFields.value = [...activeSummaryFields.value];
   settingsVisible.value = true;
   void loadTemplates();
 }
 
 function saveSettings(): void {
+  const size = normalizePageSize(draftPageSize.value);
+
   selectedTemplateId.value = draftTemplateId.value;
+  pageSize.value = size;
+  summaryEnabled.value = draftSummaryEnabled.value;
+  summaryFields.value = [...draftSummaryFields.value];
+
+  // 条数变了就回到第一页重取：停在原来的第 3 页，多半会落到一个空页上。
+  const pageChanged = state.size !== size;
+  state.size = size;
+  if (pageChanged) state.page = 1;
+
   settingsVisible.value = false;
   ElMessage.success(t('layout.salary.settings.saved'));
+  void load();
 }
 
 function formatSize(size: number): string {
@@ -179,7 +250,8 @@ const state = reactive({
   /** 当前筛选范围内有人填了实际工资 —— 决定「实际工资」列出不出来 */
   actualSalaryInUse: false,
   page: 1,
-  size: 20,
+  /** 每页条数来自「设置 → 每页条数」，分页器只读不改 */
+  size: activePageSize.value,
   loading: false,
   keyword: '',
   departmentId: 0,
@@ -228,6 +300,40 @@ function rowIndex(index: number): number {
  * 最后一页刚好没人填，列就忽然不见了，比一直挂着更让人以为数丢了。
  */
 const hasActualSalary = computed(() => state.actualSalaryInUse);
+
+/**
+ * 当前页有小计才渲染合计行：空表时一行「小计」比空态更让人困惑。
+ */
+const summaryVisible = computed(() => summaryEnabled.value === true && state.list.length > 0);
+
+/**
+ * 合计行：ElTable 把它排在当前页最后一条之后，翻页就跟着换一批数 ——
+ * 这正是「每页最后一条的下一条是小计」。
+ *
+ * 只对传入的 data（当前页）求和，不是整表合计；未勾选的列返回空串，
+ * 避免一列列「¥0.00」把真正勾选的数字淹掉。
+ */
+function summaryMethod({
+  columns,
+  data,
+}: {
+  columns: TableColumnCtx<SalaryItem>[];
+  data: SalaryItem[];
+}): string[] {
+  const fields = activeSummaryFields.value;
+  const totals = summarizeSalaryRows(data, fields);
+
+  return columns.map((column, index) => {
+    // 第一列是序号列、第二列是姓名列：小计行没有序号，改成「小计 + 本页条数」。
+    if (index === 0) return t('layout.salary.summary.label');
+    if (index === 1) return t('layout.salary.summary.count', { count: data.length });
+
+    const key = column.columnKey as SalarySummaryField | undefined;
+    if (!key || !fields.includes(key)) return '';
+
+    return key === 'monthDays' ? daysText(totals[key]) : salaryText(totals[key]);
+  });
+}
 
 /**
  * 离职人员整行标红：这些人不应该再参与当月发薪，
@@ -664,6 +770,8 @@ onMounted(() => {
           border
           stripe
           :empty-text="t('layout.salary.empty')"
+          :show-summary="summaryVisible"
+          :summary-method="summaryMethod"
         >
           <ElTableColumn :label="t('layout.salary.table.seq')" width="62" fixed="left">
             <template #default="{ $index }">{{ rowIndex($index) }}</template>
@@ -681,7 +789,12 @@ onMounted(() => {
           >
             <template #default="{ row }">{{ row.departmentName || '—' }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('layout.salary.table.attendanceSalary')" width="130" align="right">
+          <ElTableColumn
+            :label="t('layout.salary.table.attendanceSalary')"
+            width="130"
+            align="right"
+            column-key="attendanceSalary"
+          >
             <template #default="{ row }"><span class="mono">{{ salaryText(row.attendanceSalary) }}</span></template>
           </ElTableColumn>
           <!-- 有人设了实际工资才出现这一列（见 hasActualSalary）。 -->
@@ -690,15 +803,26 @@ onMounted(() => {
             :label="t('layout.salary.table.actualSalary')"
             width="130"
             align="right"
+            column-key="actualSalary"
           >
             <template #default="{ row }"><span class="mono">{{ salaryText(row.actualSalary) }}</span></template>
           </ElTableColumn>
-          <ElTableColumn :label="t('layout.salary.table.monthHours')" width="120" align="right">
+          <ElTableColumn
+            :label="t('layout.salary.table.monthHours')"
+            width="120"
+            align="right"
+            column-key="monthDays"
+          >
             <template #default="{ row }">
               <span class="mono">{{ daysText(row.monthDays) }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="t('layout.salary.table.finalSalary')" width="150" align="right">
+          <ElTableColumn
+            :label="t('layout.salary.table.finalSalary')"
+            width="150"
+            align="right"
+            column-key="finalSalary"
+          >
             <template #default="{ row }">
               <span class="mono salary-strong">{{ salaryText(row.finalSalary) }}</span>
             </template>
@@ -709,6 +833,7 @@ onMounted(() => {
             :label="t('layout.salary.table.actualFinalSalary')"
             width="150"
             align="right"
+            column-key="actualFinalSalary"
           >
             <template #default="{ row }">
               <span class="mono">{{ salaryText(row.actualFinalSalary) }}</span>
@@ -742,6 +867,7 @@ onMounted(() => {
             :label="t('layout.salary.table.diff')"
             width="130"
             align="right"
+            column-key="diff"
           >
             <template #default="{ row }">
               <span class="mono" :class="diffClass(row.diff)">{{ diffTextOrDash(row.diff) }}</span>
@@ -750,15 +876,17 @@ onMounted(() => {
         </ElTable>
       </div>
 
+      <!--
+        每页条数由「设置 → 每页条数」决定，这里不再给 sizes 下拉：
+        规则放在设置里，页脚就不会出现一个「临时改一下」的入口。
+      -->
       <div class="pager">
         <ElPagination
           v-model:current-page="state.page"
-          v-model:page-size="state.size"
+          :page-size="state.size"
           :total="state.total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
+          layout="total, prev, pager, next"
           background
-          @size-change="search"
           @current-change="load"
         />
       </div>
@@ -776,6 +904,54 @@ onMounted(() => {
       append-to-body
       destroy-on-close
     >
+      <div class="settings-section">
+        <h3 class="settings-title">{{ t('layout.salary.settings.pagingTitle') }}</h3>
+
+        <div class="setting-row">
+          <span class="setting-label">{{ t('layout.salary.settings.pageSize') }}</span>
+          <ElInputNumber
+            v-model="draftPageSize"
+            class="setting-number"
+            :min="MIN_PAGE_SIZE"
+            :max="MAX_PAGE_SIZE"
+            :controls="false"
+          />
+          <span class="setting-unit">{{ t('layout.salary.settings.pageSizeUnit') }}</span>
+        </div>
+        <p class="settings-hint">{{ t('layout.salary.settings.pageSizeHint') }}</p>
+
+        <div class="setting-row">
+          <span class="setting-label">{{ t('layout.salary.settings.summary') }}</span>
+          <ElSwitch v-model="draftSummaryEnabled" />
+          <!--
+            小计字段的入口收在一个图标按钮里：勾选项不多，但常驻展开会把
+            这块撑得比导出模板还高。按钮上的数字 = 已勾选几列。
+          -->
+          <ElPopover trigger="click" placement="bottom-end" :width="230">
+            <template #reference>
+              <button type="button" class="nomi-btn summary-pick" :disabled="!draftSummaryEnabled">
+                <NomiIcon name="sliders" :size="15" />
+                <span>{{ t('layout.salary.settings.summaryPick') }}</span>
+                <em v-if="draftSummaryFields.length">{{ draftSummaryFields.length }}</em>
+              </button>
+            </template>
+            <p class="summary-pop-hint">{{ t('layout.salary.settings.summaryPickHint') }}</p>
+            <ElCheckboxGroup v-model="draftSummaryFields" class="summary-fields">
+              <ElCheckbox v-for="item in summaryFieldOptions" :key="item.field" :value="item.field">
+                {{ item.label }}
+              </ElCheckbox>
+            </ElCheckboxGroup>
+          </ElPopover>
+        </div>
+        <p class="settings-hint">
+          {{
+            draftSummaryFields.length
+              ? t('layout.salary.settings.summaryPicked', { fields: pickedSummaryText })
+              : t('layout.salary.settings.summaryNone')
+          }}
+        </p>
+      </div>
+
       <div class="settings-section">
         <h3 class="settings-title">{{ t('layout.salary.settings.templateTitle') }}</h3>
         <p class="settings-hint">{{ t('layout.salary.settings.templateHint') }}</p>
@@ -1106,6 +1282,16 @@ onMounted(() => {
   color: var(--el-color-success);
 }
 
+/*
+ * 小计行：每页数据最后一条下面那一行，翻页就跟着换一批数。
+ * 背景比资料行深一档、字加粗，扫一眼就能和上面的员工行分开。
+ */
+.nomi-table-fill :deep(.el-table__footer-wrapper td.el-table__cell) {
+  background-color: var(--el-fill-color-light);
+  color: var(--fg);
+  font-weight: 600;
+}
+
 .muted-cell {
   display: block;
   color: var(--fg-muted);
@@ -1245,6 +1431,75 @@ onMounted(() => {
   margin: 0 0 12px;
   font-size: 14px;
   font-weight: 600;
+}
+
+/* 两个区块之间加一条分隔线：规则区和模板区是两件事，贴在一起会读成一块。 */
+.settings-section + .settings-section {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--nomi-border);
+}
+
+.setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.setting-label {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.setting-number {
+  width: 110px;
+}
+
+.setting-unit {
+  color: var(--fg-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.summary-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.summary-pick:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 已勾选的小计列数：贴在图标按钮尾部，不点开也知道选了几列。 */
+.summary-pick em {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 16px;
+}
+
+.summary-pop-hint {
+  margin: 0 0 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.summary-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.summary-fields .el-checkbox {
+  margin-right: 0;
 }
 
 .settings-hint {
