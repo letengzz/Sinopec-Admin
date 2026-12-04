@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1376 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1384 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -923,6 +923,14 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.settings.late', module: 'layout', zh: '允许迟到（分钟）', en: 'Late tolerance (min)' },
   { key: 'layout.salary.settings.lateStay', module: 'layout', zh: '加班晚走也算一天', en: 'Staying late counts as a full day' },
   { key: 'layout.salary.settings.lateStayHint', module: 'layout', zh: '最后一次打卡比「下午下班」晚 30 分钟以上时，即使中间缺一段卡，也按一天计算，工时按整天补足，晚出部分照常计入加班。', en: 'If the last punch is 30 minutes or more after the standard clock-out, the day counts as full even with a missing middle punch; the late part is still overtime.' },
+  { key: 'layout.salary.settings.mapping', module: 'layout', zh: '对应关系', en: 'Column mapping' },
+  { key: 'layout.salary.settings.mappingDays', module: 'layout', zh: '考勤工日', en: 'Attendance days' },
+  { key: 'layout.salary.settings.mappingEmpty', module: 'layout', zh: '模板里没读到表头文字', en: 'No header text found in this template' },
+  { key: 'layout.salary.settings.mappingHint', module: 'layout', zh: '左侧是「{name}」的表头文字，右侧选择这一列要填写的内容；选「不填写」的列导出时保持原样。', en: 'The left side lists the header text read from “{name}”. Pick what each column should contain; columns left as “Leave blank” stay untouched on export.' },
+  { key: 'layout.salary.settings.mappingNone', module: 'layout', zh: '不填写', en: 'Leave blank' },
+  { key: 'layout.salary.settings.mappingRequired', module: 'layout', zh: '至少要给一列选择填写内容', en: 'Map at least one column' },
+  { key: 'layout.salary.settings.mappingSaved', module: 'layout', zh: '对应关系已保存', en: 'Column mapping saved' },
+  { key: 'layout.salary.settings.mappingTitle', module: 'layout', zh: '模板列对应关系', en: 'Template column mapping' },
   { key: 'layout.salary.settings.middleOnly', module: 'layout', zh: '只有「上午下班 + 下午上班」也算打卡', en: 'Only the two middle punches still count' },
   { key: 'layout.salary.settings.middleOnlyHint', module: 'layout', zh: '勾选后按半天计算；不勾选视为无效打卡（缺卡）。', en: 'Counts as a half day; uncheck to treat it as a missing punch.' },
   { key: 'layout.salary.settings.minute', module: 'layout', zh: '分钟', en: 'min' },

@@ -35,7 +35,52 @@ export interface SalarySheetRow {
   diff?: number | null;
   /** 是否发薪；未来用不到时留 undefined，对应列就不填 */
   paid?: boolean;
+  /** 以下字段只在「对应关系」里勾了才去查：都涉密，平时不进列表 */
+  idCard?: string;
+  mobile?: string;
+  bankName?: string;
+  bankAccount?: string;
+  bankCode?: string;
 }
+
+/**
+ * 「对应关系」里可选的系统字段。
+ *
+ * 顺序就是下拉里的顺序（身份证号 → 姓名 → 手机号 → 开户行 → 账号 → 行号 → 职位 →
+ * 考勤工日 → 考勤工资）：模板里最左边通常放身份信息，靠右才放工资。
+ */
+export const SALARY_TEMPLATE_FIELDS = [
+  'idCard',
+  'name',
+  'mobile',
+  'bankName',
+  'bankAccount',
+  'bankCode',
+  'position',
+  'monthDays',
+  'attendanceSalary',
+] as const;
+
+export type SalaryTemplateField = (typeof SALARY_TEMPLATE_FIELDS)[number];
+
+/** 模板表头的一列：列号（1 起）+ 表头文字。 */
+export interface TemplateColumn {
+  column: number;
+  label: string;
+}
+
+export interface TemplateHeader {
+  /** 表头在第几行 */
+  headerRow: number;
+  columns: TemplateColumn[];
+}
+
+/** 人工配置的列对应关系：列号 → 系统字段（没配的列导出时保持原样）。 */
+export interface TemplateColumnMapping {
+  headerRow: number;
+  columns: Partial<Record<number, SalaryTemplateField>>;
+}
+
 
 interface ColumnRoles {
   name: number;
@@ -72,6 +117,88 @@ function text(cell: ExcelJS.Cell): string {
 /** 去掉空白再比对表头：模板里「姓 名」「考 勤 工 资」都可能带空格或换行。 */
 function label(cell: ExcelJS.Cell): string {
   return text(cell).replace(/\s+/g, '');
+}
+
+/**
+ * 表头行长什么样的线索：出现两处以上就认为是表头。
+ *
+ * 不用「姓名 + 工资」这种硬条件，是因为人工配对应关系的模板可能只填
+ * 身份证号、银行卡号，根本没有「工资」二字。
+ */
+const HEADER_HINTS =
+  /(序号|编号|姓名|名字|身份证|手机|电话|开户|银行|账号|账户|卡号|行号|职位|岗位|工种|工日|工时|工资|项目|部门|出勤|天数|备注)/u;
+
+function loadWorkbook(template: Buffer): Promise<ExcelJS.Workbook> {
+  const workbook = new ExcelJS.Workbook();
+  // exceljs 自带的 @types/node 与项目的 Buffer 泛型定义不是同一份，按它的签名对齐。
+  return workbook.xlsx.load(template as unknown as ExcelLoadInput).then(() => workbook);
+}
+
+function firstWorksheet(workbook: ExcelJS.Workbook): ExcelJS.Worksheet {
+  const worksheet = workbook.worksheets[0];
+  if (!worksheet) throw new ApiError('模板里没有工作表');
+  return worksheet;
+}
+
+/**
+ * 找表头行：前 30 行里「命中表头关键词最多的那一行」。
+ *
+ * 并列时取更靠上的一行 —— 表头上方通常只有一行大标题（「某项目 2026 年 8 月工资表」），
+ * 它只命中「工资」一处，赢不过真正的表头。
+ */
+function detectHeaderRow(worksheet: ExcelJS.Worksheet): number {
+  const scanRows = Math.min(worksheet.rowCount, 30);
+  let best = { row: 0, hits: 0 };
+  for (let rowNumber = 1; rowNumber <= scanRows; rowNumber += 1) {
+    let hits = 0;
+    worksheet.getRow(rowNumber).eachCell({ includeEmpty: false }, (cell) => {
+      if (HEADER_HINTS.test(label(cell))) hits += 1;
+    });
+    if (hits > best.hits) best = { row: rowNumber, hits };
+  }
+  // 只命中一处说明是一条说明文字，不是表头（至少得有「姓名 + 一列」）。
+  return best.hits >= 2 ? best.row : 0;
+}
+
+/** 读出模板表头：行号 + 每列的文字，供「对应关系」弹窗左侧列表用。 */
+export async function extractTemplateHeader(template: Buffer): Promise<TemplateHeader> {
+  const worksheet = firstWorksheet(await loadWorkbook(template));
+  const headerRow = detectHeaderRow(worksheet);
+  if (headerRow === 0) {
+    throw new ApiError(
+      '模板里没找到表头行：请确认第一行附近有「序号 / 姓名 / 身份证号 / 考勤工资」这类列名',
+    );
+  }
+
+  const columns: TemplateColumn[] = [];
+  worksheet.getRow(headerRow).eachCell({ includeEmpty: false }, (cell, column) => {
+    const text = label(cell);
+    if (text) columns.push({ column, label: text });
+  });
+  return { headerRow, columns };
+}
+
+/**
+ * 表头文字 → 建议的系统字段：弹窗打开时先按它预选，人工改一遍比从空开始快。
+ *
+ * 只做「看了名字就知道」的判断，猜不准的一律返回 null（下拉显示「不填写」），
+ * 免得把「账号」这种含糊列名猜成银行卡号，导出一列错数据。
+ */
+export function suggestTemplateField(raw: string): SalaryTemplateField | null {
+  const value = raw.replace(/\s+/g, '');
+  if (!value) return null;
+  if (value.includes('身份证')) return 'idCard';
+  if (value.includes('手机') || value.includes('电话') || value.includes('联系方式')) return 'mobile';
+  if (value.includes('开户')) return 'bankName';
+  if (value.includes('行号') || value.includes('联行号')) return 'bankCode';
+  if (value.includes('卡号') || value.includes('账号') || value.includes('账户')) return 'bankAccount';
+  if (value.includes('姓名') || value === '名字') return 'name';
+  if (value.includes('职位') || value.includes('岗位') || value.includes('工种')) return 'position';
+  if (value.includes('工日') || value.includes('出勤天数') || value.includes('天数')) return 'monthDays';
+  if (value.includes('考勤工资') || value.includes('日工资') || value.includes('日薪')) {
+    return 'attendanceSalary';
+  }
+  return null;
 }
 
 /**
@@ -156,21 +283,87 @@ function writeRow(
 }
 
 /**
- * 把工资行填进模板，返回新的工作簿。
+ * 归一人工配置的对应关系：列号只认 1..200 的整数，字段必须在白名单里。
  *
- * 行数不够时直接报错而不是覆盖到合计行上：宁可让导出失败并说清楚「模板只留了 N 行」，
- * 也不要交出一张把合计算成某个人的工资表。
+ * 存库的是 JSON 文本，可能被手工改过、也可能是旧版本写进去的；
+ * 脏一项就丢掉一项，别让一处笔误把整张工资表导不出来。
  */
-export async function renderSalaryWorkbook(
-  template: Buffer,
-  rows: readonly SalarySheetRow[],
-): Promise<Buffer> {
-  const workbook = new ExcelJS.Workbook();
-  // exceljs 自带的 @types/node 与项目的 Buffer 泛型定义不是同一份，按它的签名对齐。
-  await workbook.xlsx.load(template as unknown as ExcelLoadInput);
-  const worksheet = workbook.worksheets[0];
-  if (!worksheet) throw new ApiError('模板里没有工作表');
+export function normalizeTemplateMapping(raw: unknown): TemplateColumnMapping | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as { headerRow?: unknown; columns?: unknown };
+  const headerRow = Math.round(Number(value.headerRow ?? 0));
+  if (!Number.isInteger(headerRow) || headerRow <= 0 || headerRow > 1000) return null;
 
+  const columns: Partial<Record<number, SalaryTemplateField>> = {};
+  if (value.columns && typeof value.columns === 'object') {
+    for (const [key, field] of Object.entries(value.columns as Record<string, unknown>)) {
+      const column = Number(key);
+      if (!Number.isInteger(column) || column <= 0 || column > 200) continue;
+      if (typeof field !== 'string') continue;
+      if (!(SALARY_TEMPLATE_FIELDS as readonly string[]).includes(field)) continue;
+      columns[column] = field as SalaryTemplateField;
+    }
+  }
+  return Object.keys(columns).length > 0 ? { headerRow, columns } : null;
+}
+
+/** 字段 → 这一格该写什么。字符串字段缺值写空串（保留单元格格式），金额缺值也留空。 */
+function mappedValue(item: SalarySheetRow, field: SalaryTemplateField): string | number | null {
+  switch (field) {
+    case 'idCard':
+      return item.idCard ?? '';
+    case 'name':
+      return item.name;
+    case 'mobile':
+      return item.mobile ?? '';
+    case 'bankName':
+      return item.bankName ?? '';
+    case 'bankAccount':
+      return item.bankAccount ?? '';
+    case 'bankCode':
+      return item.bankCode ?? '';
+    case 'position':
+      return item.position;
+    case 'monthDays':
+      return item.monthDays;
+    case 'attendanceSalary':
+      return item.attendanceSalary;
+  }
+}
+
+/**
+ * 按人工配置的列号填表：列名写得再奇怪（「身份证号码」「开户银行」都行）也能对上，
+ * 因为这里不看文字，只看当初在弹窗里怎么配的。
+ */
+function renderByMapping(
+  worksheet: ExcelJS.Worksheet,
+  rows: readonly SalarySheetRow[],
+  mapping: TemplateColumnMapping,
+): void {
+  const columns = Object.entries(mapping.columns)
+    .map(([key, field]) => ({ column: Number(key), field: field as SalaryTemplateField }))
+    .sort((left, right) => left.column - right.column);
+
+  let rowNumber = mapping.headerRow + 1;
+  for (const item of rows) {
+    const row = worksheet.getRow(rowNumber);
+    // 合计 / 签字行：再往下写就会把人名盖到合计上。
+    const hitSummary = columns.some(({ column }) => SUMMARY_PATTERN.test(label(row.getCell(column))));
+    if (hitSummary) {
+      throw new ApiError(
+        `模板只留了 ${rowNumber - mapping.headerRow - 1} 行，本次要填 ${rows.length} 人；请换一份行数够的模板`,
+      );
+    }
+    for (const { column, field } of columns) {
+      const value = mappedValue(item, field);
+      row.getCell(column).value = value === null || value === undefined ? '' : value;
+    }
+    rowNumber += 1;
+  }
+}
+
+/** 没配对应关系时的老路：按表头文字识别列。 */
+function renderByHeader(worksheet: ExcelJS.Worksheet, rows: readonly SalarySheetRow[]): void {
   const header = findHeader(worksheet);
   let rowNumber = header.row + 1;
 
@@ -186,6 +379,29 @@ export async function renderSalaryWorkbook(
     writeRow(worksheet, rowNumber, header.columns, item);
     rowNumber += 1;
   }
+}
+
+/**
+ * 把工资行填进模板，返回新的工作簿。
+ *
+ * 两种模式：
+ *   · 传了 `mapping`（设置里配过「对应关系」）→ 严格按配置的列号填，其余列一个字节不动；
+ *   · 没传 → 沿用按表头文字自动识别，兼容之前上传、还没配对应关系的模板。
+ *
+ * 行数不够时直接报错而不是覆盖到合计行上：宁可让导出失败并说清楚「模板只留了 N 行」，
+ * 也不要交出一张把合计算成某个人的工资表。
+ */
+export async function renderSalaryWorkbook(
+  template: Buffer,
+  rows: readonly SalarySheetRow[],
+  options: { mapping?: TemplateColumnMapping | null } = {},
+): Promise<Buffer> {
+  const workbook = await loadWorkbook(template);
+  const worksheet = firstWorksheet(workbook);
+
+  const mapping = normalizeTemplateMapping(options.mapping);
+  if (mapping) renderByMapping(worksheet, rows, mapping);
+  else renderByHeader(worksheet, rows);
 
   const buffer = await workbook.xlsx.writeBuffer();
   // exceljs 自带的 @types/node 与项目的 Buffer 泛型不是同一份，按它的签名对齐。

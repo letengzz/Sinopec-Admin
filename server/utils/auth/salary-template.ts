@@ -12,8 +12,16 @@
 import type { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
-import { renderSalaryWorkbook, type SalarySheetRow } from '../salary-sheet';
-import { listSalariesForExport, type SalaryListQuery } from './salary-service';
+import {
+  extractTemplateHeader,
+  normalizeTemplateMapping,
+  renderSalaryWorkbook,
+  suggestTemplateField,
+  type SalarySheetRow,
+  type SalaryTemplateField,
+  type TemplateColumnMapping,
+} from '../salary-sheet';
+import { listSalariesForExport, loadSalaryExtras, type SalaryListQuery } from './salary-service';
 import type { AdminContext } from './rbac';
 import { nowSeconds } from './token';
 import { timestampedFileName } from './user-import';
@@ -30,6 +38,8 @@ export interface SalaryTemplateMeta {
   size: number;
   createTime: number;
   creatorName: string;
+  /** 是否已经配过列对应关系：配过就按配置填，没配则按表头文字自动识别 */
+  mapped: boolean;
 }
 
 interface TemplateRow extends RowDataPacket {
@@ -39,6 +49,7 @@ interface TemplateRow extends RowDataPacket {
   size: number;
   create_time: number;
   creator_name: string;
+  mapped: number | null;
 }
 
 function toMeta(row: TemplateRow): SalaryTemplateMeta {
@@ -49,6 +60,7 @@ function toMeta(row: TemplateRow): SalaryTemplateMeta {
     size: Number(row.size ?? 0),
     createTime: Number(row.create_time ?? 0),
     creatorName: String(row.creator_name ?? ''),
+    mapped: Number(row.mapped ?? 0) > 0,
   };
 }
 
@@ -56,7 +68,9 @@ function toMeta(row: TemplateRow): SalaryTemplateMeta {
 export async function listSalaryTemplates(): Promise<SalaryTemplateMeta[]> {
   const pool = getPool();
   const [rows] = await pool.query<TemplateRow[]>(
-    'SELECT `id`,`name`,`file_name`,`size`,`create_time`,`creator_name` FROM `salary_export_template` ORDER BY `id` DESC',
+    `SELECT \`id\`,\`name\`,\`file_name\`,\`size\`,\`create_time\`,\`creator_name\`,
+            (COALESCE(\`mapping\`, '') <> '') AS \`mapped\`
+       FROM \`salary_export_template\` ORDER BY \`id\` DESC`,
   );
   return rows.map(toMeta);
 }
@@ -105,6 +119,8 @@ export async function saveSalaryTemplate(
     size: buffer.length,
     createTime: ts,
     creatorName,
+    // 刚上传的模板还没配对应关系，设置里会出现「对应关系」按钮等人工确认。
+    mapped: false,
   };
 }
 
@@ -118,16 +134,113 @@ export async function deleteSalaryTemplate(id: number): Promise<void> {
   if (result.affectedRows === 0) throw new ApiError('模板不存在或已被删除');
 }
 
-async function loadTemplateContent(id: number): Promise<Buffer> {
+interface LoadedTemplate {
+  content: Buffer;
+  mapping: TemplateColumnMapping | null;
+}
+
+/** 取模板原件与已保存的对应关系。对应关系存 JSON 文本，解析不了就按「没配」处理。 */
+async function loadTemplate(id: number): Promise<LoadedTemplate> {
   const pool = getPool();
-  const [rows] = await pool.query<Array<{ content: Buffer } & RowDataPacket>>(
-    'SELECT `content` FROM `salary_export_template` WHERE `id` = ?',
+  const [rows] = await pool.query<Array<{ content: Buffer; mapping: string | null } & RowDataPacket>>(
+    'SELECT `content`,`mapping` FROM `salary_export_template` WHERE `id` = ?',
     [id],
   );
-  const content = rows[0]?.content;
-  if (!content) throw new ApiError('模板不存在，请重新上传');
-  return Buffer.isBuffer(content) ? content : Buffer.from(content);
+  const row = rows[0];
+  if (!row?.content) throw new ApiError('模板不存在，请重新上传');
+  const content = Buffer.isBuffer(row.content) ? row.content : Buffer.from(row.content);
+
+  let parsed: unknown = null;
+  const raw = String(row.mapping ?? '').trim();
+  if (raw) {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // 库里的 JSON 被手工改坏：退回自动识别，不让导出整条挂掉。
+      parsed = null;
+    }
+  }
+  return { content, mapping: normalizeTemplateMapping(parsed) };
 }
+
+/** 「对应关系」弹窗的一行：模板列 + 已配 / 建议的字段。 */
+export interface SalaryTemplateMappingColumn {
+  column: number;
+  label: string;
+  field: SalaryTemplateField | null;
+}
+
+export interface SalaryTemplateMappingView {
+  id: number;
+  headerRow: number;
+  columns: SalaryTemplateMappingColumn[];
+  /** 是否保存过：false 时 field 全是按列名猜出来的建议值 */
+  saved: boolean;
+}
+
+/**
+ * 读出模板表头，并把已保存的对应关系叠上去。
+ *
+ * 没保存过的列用 `suggestTemplateField` 预选：管理员点开就有七成是对的，
+ * 剩下的改几个下拉就完事，比从「不填写」开始一列列选快得多。
+ */
+export async function getSalaryTemplateMapping(id: number): Promise<SalaryTemplateMappingView> {
+  const { content, mapping } = await loadTemplate(id);
+  const header = await extractTemplateHeader(content);
+
+  const columns = header.columns.map((item) => ({
+    column: item.column,
+    label: item.label,
+    field: mapping?.columns[item.column] ?? suggestTemplateField(item.label),
+  }));
+
+  return { id, headerRow: header.headerRow, columns, saved: Boolean(mapping) };
+}
+
+/**
+ * 保存对应关系（整表覆盖）。
+ *
+ * 至少要配一列：一列都不配就存下来，导出时到底按配置还是按自动识别就说不清了；
+ * 想回到自动识别，把模板删掉重新上传即可。
+ */
+export async function saveSalaryTemplateMapping(
+  id: number,
+  input: { headerRow?: unknown; columns?: unknown },
+): Promise<{ id: number; columns: number }> {
+  if (!Number.isInteger(id) || id <= 0) throw new ApiError('模板不存在');
+
+  const headerRow = Math.round(Number(input.headerRow ?? 0));
+  if (!Number.isInteger(headerRow) || headerRow <= 0 || headerRow > 1000) {
+    throw new ApiError('模板表头行不合法，请重新打开对应关系');
+  }
+
+  const mapping = normalizeTemplateMapping({ headerRow, columns: input.columns });
+  if (!mapping) throw new ApiError('至少要给一列选择填写内容');
+
+  // 字段重复会让同一列的数被写进两列，先拦住，避免导出后才发现对不上。
+  const fields = Object.values(mapping.columns);
+  if (new Set(fields).size !== fields.length) {
+    throw new ApiError('同一项内容不能对应到多列，请检查后重试');
+  }
+
+  const pool = getPool();
+  const [result] = await pool.query<ResultSetHeader>(
+    'UPDATE `salary_export_template` SET `mapping` = ? WHERE `id` = ?',
+    [JSON.stringify(mapping), id],
+  );
+  if (result.affectedRows === 0) throw new ApiError('模板不存在或已被删除');
+
+  return { id, columns: fields.length };
+}
+
+/** 这些字段在 user 表里是密文或平时不进列表，只有模板映射了才去查。 */
+const EXTRA_FIELDS: readonly SalaryTemplateField[] = [
+  'idCard',
+  'mobile',
+  'bankName',
+  'bankAccount',
+  'bankCode',
+];
 
 export interface SalaryTemplateExportResult {
   fileName: string;
@@ -153,21 +266,40 @@ export async function buildSalaryTemplateExport(
   const { rows, total, truncated } = await listSalariesForExport(context, query);
   if (rows.length === 0) throw new ApiError('没有符合当前筛选条件的工资数据可导出');
 
-  const sheetRows: SalarySheetRow[] = rows.map((row) => ({
-    name: row.nickname,
-    project: row.departmentName,
-    position: row.position,
-    attendanceSalary: row.attendanceSalary,
-    actualSalary: row.actualSalary,
-    monthDays: row.monthDays,
-    finalSalary: row.finalSalary,
-    actualFinalSalary: row.actualFinalSalary,
-    diff: row.diff,
-    paid: row.paid,
-  }));
+  const template = await loadTemplate(templateId);
 
-  const template = await loadTemplateContent(templateId);
-  const buffer = await renderSalaryWorkbook(template, sheetRows);
+  // 只有映射里勾了身份证 / 银行卡这类字段才去解密：平时不碰这几列。
+  const needsExtras =
+    template.mapping !== null &&
+    Object.values(template.mapping.columns).some(
+      (field) => field !== undefined && EXTRA_FIELDS.includes(field),
+    );
+  const extras = needsExtras ? await loadSalaryExtras(rows.map((row) => row.id)) : new Map();
+
+  const sheetRows: SalarySheetRow[] = rows.map((row) => {
+    const extra = extras.get(row.id);
+    return {
+      name: row.nickname,
+      project: row.departmentName,
+      position: row.position,
+      attendanceSalary: row.attendanceSalary,
+      actualSalary: row.actualSalary,
+      monthDays: row.monthDays,
+      finalSalary: row.finalSalary,
+      actualFinalSalary: row.actualFinalSalary,
+      diff: row.diff,
+      paid: row.paid,
+      idCard: extra?.idCard,
+      mobile: extra?.mobile,
+      bankName: extra?.bankName,
+      bankAccount: extra?.bankAccount,
+      bankCode: extra?.bankCode,
+    };
+  });
+
+  const buffer = await renderSalaryWorkbook(template.content, sheetRows, {
+    mapping: template.mapping,
+  });
 
   return {
     fileName: timestampedFileName(`工资表-${query.month}`),

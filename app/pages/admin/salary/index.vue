@@ -44,12 +44,15 @@ import {
   fetchSalaryDiffs,
   fetchSalaryPayouts,
   fetchSalaryProjects,
+  fetchSalaryTemplateMapping,
   fetchSalaryTemplates,
   fetchSalaryWages,
   fetchSalaries,
+  saveSalaryTemplateMapping,
   saveSalaryWages,
   setSalaryPayout,
   uploadSalaryTemplate,
+  type SalaryTemplateField,
   type SalaryTemplateItem,
 } from '../../../services/salary';
 import type { DepartmentItem } from '../../../types/permission';
@@ -244,6 +247,118 @@ async function removeTemplate(item: SalaryTemplateItem): Promise<void> {
     ElMessage.success(t('layout.salary.settings.deleted'));
   } catch (error) {
     ElMessage.error((error as Error).message);
+  }
+}
+
+// --- 模板列对应关系（左侧表头文字 → 右侧系统字段）----------------------------
+//
+// 模板是单位自己的版式，列名五花八门（「身份证号码」「开户银行」「出勤天数」），
+// 靠关键字猜总有猜错的时候。所以给人一个显式配置的地方：左边把表头文字原样列出来，
+// 右边选这一列该填什么，导出时严格按这个配置填。
+
+/** 下拉里的字段顺序：先身份信息，再职位与工时工资，和纸质工资表的列序一致。 */
+const MAPPING_FIELD_ORDER: readonly SalaryTemplateField[] = [
+  'idCard',
+  'name',
+  'mobile',
+  'bankName',
+  'bankAccount',
+  'bankCode',
+  'position',
+  'monthDays',
+  'attendanceSalary',
+];
+
+/** 字段名复用现有文案：用户管理里怎么叫，这里就怎么叫。 */
+const MAPPING_FIELD_LABELS: Record<SalaryTemplateField, string> = {
+  idCard: 'auth.user.idCard',
+  name: 'layout.salary.table.name',
+  mobile: 'auth.user.mobile',
+  bankName: 'auth.user.bankName',
+  bankAccount: 'auth.user.bankAccount',
+  bankCode: 'auth.user.bankCode',
+  position: 'auth.user.position',
+  monthDays: 'layout.salary.settings.mappingDays',
+  attendanceSalary: 'layout.salary.table.attendanceSalary',
+};
+
+const mappingFieldOptions = computed(() =>
+  MAPPING_FIELD_ORDER.map((value) => ({ value, label: t(MAPPING_FIELD_LABELS[value]) })),
+);
+
+interface MappingRow {
+  column: number;
+  label: string;
+  /** 空串 = 不填写（这一列导出时保持原样） */
+  field: SalaryTemplateField | '';
+}
+
+const mappingVisible = ref(false);
+const mappingLoading = ref(false);
+const mappingSaving = ref(false);
+const mappingTarget = ref<SalaryTemplateItem | null>(null);
+const mappingHeaderRow = ref(0);
+const mappingRows = ref<MappingRow[]>([]);
+
+/** 列号转 Excel 列名：1 → A，27 → AA。 */
+function columnLetter(column: number): string {
+  let value = column;
+  let text = '';
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    text = String.fromCharCode(65 + remainder) + text;
+    value = Math.floor((value - 1) / 26);
+  }
+  return text;
+}
+
+async function openMapping(item: SalaryTemplateItem): Promise<void> {
+  mappingTarget.value = item;
+  mappingRows.value = [];
+  mappingHeaderRow.value = 0;
+  mappingVisible.value = true;
+  mappingLoading.value = true;
+  try {
+    const result = await fetchSalaryTemplateMapping(item.id);
+    mappingHeaderRow.value = result.headerRow;
+    mappingRows.value = result.columns.map((column) => ({
+      column: column.column,
+      label: column.label,
+      field: column.field ?? '',
+    }));
+  } catch (error) {
+    // 读不到表头就没法配（多半是模板结构特殊）：说清楚并关掉，不留一个空弹窗。
+    ElMessage.error((error as Error).message);
+    mappingVisible.value = false;
+    mappingTarget.value = null;
+  } finally {
+    mappingLoading.value = false;
+  }
+}
+
+async function saveMapping(): Promise<void> {
+  const target = mappingTarget.value;
+  if (!target || mappingSaving.value) return;
+
+  const columns: Record<number, SalaryTemplateField> = {};
+  for (const row of mappingRows.value) {
+    if (row.field) columns[row.column] = row.field;
+  }
+  if (Object.keys(columns).length === 0) {
+    ElMessage.error(t('layout.salary.settings.mappingRequired'));
+    return;
+  }
+
+  mappingSaving.value = true;
+  try {
+    await saveSalaryTemplateMapping(target.id, mappingHeaderRow.value, columns);
+    target.mapped = true;
+    mappingVisible.value = false;
+    ElMessage.success(t('layout.salary.settings.mappingSaved'));
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    mappingSaving.value = false;
   }
 }
 
@@ -1031,6 +1146,9 @@ onMounted(() => {
             <em class="template-meta">
               {{ formatSize(item.size) }} · {{ item.creatorName || '—' }}
             </em>
+            <button type="button" class="nomi-btn template-map" @click="openMapping(item)">
+              {{ t('layout.salary.settings.mapping') }}
+            </button>
             <button type="button" class="nomi-btn template-remove" @click="removeTemplate(item)">
               {{ t('auth.action.delete') }}
             </button>
@@ -1046,6 +1164,49 @@ onMounted(() => {
         <ElButton type="primary" @click="saveSettings">{{ t('auth.common.save') }}</ElButton>
       </template>
     </ElDrawer>
+
+    <!--
+      模板列对应关系：左侧是模板表头原样提取出来的文字（带列号），
+      右侧选这一列要填什么。配过之后导出就按列号填，不再靠猜列名。
+    -->
+    <ElDialog
+      v-model="mappingVisible"
+      class="nomi-salary-mapping"
+      :title="t('layout.salary.settings.mappingTitle')"
+      :width="isMobile ? '94%' : '620px'"
+      append-to-body
+      align-center
+    >
+      <p class="settings-hint mapping-hint">
+        {{ t('layout.salary.settings.mappingHint', { name: mappingTarget?.name ?? '' }) }}
+      </p>
+
+      <div v-loading="mappingLoading" class="mapping-list">
+        <div v-for="row in mappingRows" :key="row.column" class="mapping-row">
+          <span class="mapping-column">{{ columnLetter(row.column) }}</span>
+          <span class="mapping-label" :title="row.label">{{ row.label }}</span>
+          <ElSelect v-model="row.field" class="mapping-select">
+            <ElOption :label="t('layout.salary.settings.mappingNone')" value="" />
+            <ElOption
+              v-for="option in mappingFieldOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </ElSelect>
+        </div>
+        <p v-if="!mappingLoading && mappingRows.length === 0" class="settings-hint">
+          {{ t('layout.salary.settings.mappingEmpty') }}
+        </p>
+      </div>
+
+      <template #footer>
+        <ElButton @click="mappingVisible = false">{{ t('auth.common.cancel') }}</ElButton>
+        <ElButton type="primary" :loading="mappingSaving" @click="saveMapping">
+          {{ t('auth.common.save') }}
+        </ElButton>
+      </template>
+    </ElDialog>
 
     <!--
       工资设置：上面按岗位批量填入（同一岗位往往一个价），下面逐人微调。
@@ -1655,6 +1816,54 @@ onMounted(() => {
 
 .template-remove {
   flex: none;
+}
+
+/* 「对应关系」和「删除」并排：删除在最右，避免误点 */
+.template-map {
+  flex: none;
+}
+
+/* --- 模板列对应关系 --------------------------------------------------------- */
+.mapping-hint {
+  margin: 0 0 12px;
+}
+
+.mapping-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 80px;
+  max-height: 52vh;
+  overflow: auto;
+}
+
+.mapping-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 列号只用来说明「表里第几列」，弱化到辅助信息的位置 */
+.mapping-column {
+  flex: none;
+  width: 28px;
+  color: var(--fg-muted);
+  font-family: var(--nomi-font-mono, monospace);
+  font-size: 12px;
+  text-align: center;
+}
+
+.mapping-label {
+  flex: 1;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mapping-select {
+  flex: none;
+  width: 180px;
 }
 
 /* --- 工资设置弹窗 ----------------------------------------------------------- */

@@ -24,11 +24,13 @@ import {
 } from '../../../app/utils/attendance';
 import type { AttendanceRuleSettings } from '../../../app/utils/attendance';
 import { parseAttendanceSettings, standardDayHoursOf } from './attendance-rule-settings';
+import { decryptSecretSafe } from '../security/secret-crypto';
 import { loadDepartmentTree, topDepartmentId } from './department-scope';
 import { loadPaidDepartments } from './salary-payout';
 import type { AdminContext } from './rbac';
 import {
   MAX_EXPORT_ROWS,
+  SECRET_FIELDS,
   assertUsersInScope,
   buildUserListConditions,
   loadUserDepartments,
@@ -540,6 +542,47 @@ export async function listSalaries(
     window.offset,
   );
   return { list: rows, total, page: query.page, limit: query.limit, actualSalaryInUse };
+}
+
+/** 「对应关系」里可能用到的涉密字段：只有模板真的映射了它们才去解密。 */
+export interface SalaryExtraFields {
+  idCard: string;
+  mobile: string;
+  bankName: string;
+  bankAccount: string;
+  bankCode: string;
+}
+
+/**
+ * 按 id 批量取身份证 / 手机 / 银行信息（导出填模板用）。
+ *
+ * 单独一条查询而不是塞进列表 SELECT：这几列是 AES 密文，每翻一页都解密纯属浪费，
+ * 而且工资列表本来也不展示它们。只在模板映射了这些列时才调用。
+ */
+export async function loadSalaryExtras(
+  ids: readonly number[],
+): Promise<Map<number, SalaryExtraFields>> {
+  const map = new Map<number, SalaryExtraFields>();
+  if (ids.length === 0) return map;
+
+  const pool = getPool();
+  const [rows] = await pool.query<
+    Array<{ id: number; mobile: string | null } & Record<string, unknown> & RowDataPacket>
+  >(
+    'SELECT `id`,`mobile`,`id_card`,`bank_name`,`bank_account`,`bank_code` FROM `user` WHERE `id` IN (?)',
+    [ids],
+  );
+
+  for (const row of rows) {
+    map.set(Number(row.id), {
+      idCard: decryptSecretSafe(row.id_card, SECRET_FIELDS.idCard),
+      mobile: String(row.mobile ?? ''),
+      bankName: decryptSecretSafe(row.bank_name, SECRET_FIELDS.bankName),
+      bankAccount: decryptSecretSafe(row.bank_account, SECRET_FIELDS.bankAccount),
+      bankCode: decryptSecretSafe(row.bank_code, SECRET_FIELDS.bankCode),
+    });
+  }
+  return map;
 }
 
 /**

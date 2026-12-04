@@ -362,6 +362,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     \`file_name\` varchar(200) NOT NULL DEFAULT '' COMMENT '上传时的原始文件名',
     \`content\` longblob NOT NULL COMMENT 'xlsx 原件',
     \`size\` int unsigned NOT NULL DEFAULT 0 COMMENT '文件字节数',
+    \`mapping\` text NULL COMMENT '列对应关系 JSON：{headerRow, columns:{列号:字段}}，空 = 按表头文字自动识别',
     \`creator_id\` int unsigned NOT NULL DEFAULT 0,
     \`creator_name\` varchar(50) NOT NULL DEFAULT '',
     \`create_time\` bigint NOT NULL DEFAULT 0,

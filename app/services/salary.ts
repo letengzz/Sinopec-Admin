@@ -96,10 +96,58 @@ export interface SalaryTemplateItem {
   size: number;
   createTime: number;
   creatorName: string;
+  /** 是否已配置「对应关系」：配过就按配置填，没配按表头文字自动识别 */
+  mapped: boolean;
+}
+
+/** 「对应关系」里可选的系统字段：顺序与下拉一致。 */
+export type SalaryTemplateField =
+  | 'idCard'
+  | 'name'
+  | 'mobile'
+  | 'bankName'
+  | 'bankAccount'
+  | 'bankCode'
+  | 'position'
+  | 'monthDays'
+  | 'attendanceSalary';
+
+/** 模板表头的一列：左侧显示的列号与文字，右侧当前配的字段。 */
+export interface SalaryTemplateMappingColumn {
+  column: number;
+  label: string;
+  field: SalaryTemplateField | null;
+}
+
+export interface SalaryTemplateMappingResult {
+  id: number;
+  headerRow: number;
+  columns: SalaryTemplateMappingColumn[];
+  /** false = 还没保存过，field 是按列名猜的建议值 */
+  saved: boolean;
 }
 
 export function fetchSalaryTemplates(): Promise<{ list: SalaryTemplateItem[] }> {
   return apiFetch<{ list: SalaryTemplateItem[] }>('/api/admin/salary/templates');
+}
+
+/** 读模板表头 + 已保存（或建议）的列对应关系。 */
+export function fetchSalaryTemplateMapping(id: number): Promise<SalaryTemplateMappingResult> {
+  return apiFetch<SalaryTemplateMappingResult>('/api/admin/salary/templates/mapping', {
+    query: { id },
+  });
+}
+
+/** 保存整表的列对应关系：key 是列号（1 起）。 */
+export function saveSalaryTemplateMapping(
+  id: number,
+  headerRow: number,
+  columns: Record<number, SalaryTemplateField>,
+): Promise<{ id: number; columns: number }> {
+  return apiFetch<{ id: number; columns: number }>('/api/admin/salary/templates/mapping', {
+    method: 'POST',
+    body: { id, headerRow, columns },
+  });
 }
 
 export function uploadSalaryTemplate(file: File): Promise<SalaryTemplateItem> {

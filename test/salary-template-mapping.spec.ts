@@ -1,0 +1,164 @@
+/**
+ * 模板「对应关系」的单测：
+ *
+ *   · 表头提取 —— 左侧列表里的文字必须和模板里一模一样（去空白），
+ *     表头行不能被上面的大标题抢走；
+ *   · 字段建议 —— 「身份证号码」要认成身份证，含糊的「账号」「备注」不许乱猜；
+ *   · 按列号填表 —— 配过对应关系就不再看列名，列名写错也能填对；
+ *   · 行数不够时仍然报错，绝不写到合计行上。
+ */
+import { describe, expect, it } from 'vitest';
+import ExcelJS from 'exceljs';
+import {
+  extractTemplateHeader,
+  normalizeTemplateMapping,
+  renderSalaryWorkbook,
+  suggestTemplateField,
+  type SalarySheetRow,
+} from '../server/utils/salary-sheet';
+
+async function buildTemplate(header: string[], capacity: number, title?: string): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('工资表');
+  if (title) sheet.addRow([title]);
+  sheet.addRow(header);
+  for (let index = 0; index < capacity; index += 1) sheet.addRow([]);
+  sheet.addRow(['合计']);
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+async function readBack(buffer: Buffer): Promise<string[][]> {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buffer as Parameters<ExcelJS.Xlsx['load']>[0]);
+  const sheet = workbook.worksheets[0]!;
+  const rows: string[][] = [];
+  sheet.eachRow((row) => {
+    const cells: string[] = [];
+    row.eachCell({ includeEmpty: true }, (cell) => {
+      cells.push(cell.value === null || cell.value === undefined ? '' : String(cell.value));
+    });
+    rows.push(cells);
+  });
+  return rows;
+}
+
+function person(overrides: Partial<SalarySheetRow> = {}): SalarySheetRow {
+  return {
+    name: '张三',
+    project: '石家庄炼化',
+    position: '普工',
+    attendanceSalary: 300,
+    monthDays: 22,
+    finalSalary: 6600,
+    ...overrides,
+  };
+}
+
+const HEADER = ['序号', '身份 证号码', '姓名', '手机号', '开户行名称', '工资银行账号', '银行行号'];
+
+describe('extractTemplateHeader', () => {
+  it('跳过上面的大标题，认出第二行是表头，并把文字原样提取出来', async () => {
+    const template = await buildTemplate(HEADER, 2, '某项目 2026 年 11 月工资表');
+    const header = await extractTemplateHeader(template);
+
+    expect(header.headerRow).toBe(2);
+    expect(header.columns.map((item) => item.column)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    // 模板里写的是「身份 证号码」：显示前统一去掉空白，不然右边选了半天对不上。
+    expect(header.columns.map((item) => item.label)).toEqual([
+      '序号',
+      '身份证号码',
+      '姓名',
+      '手机号',
+      '开户行名称',
+      '工资银行账号',
+      '银行行号',
+    ]);
+  });
+
+  it('只有一行标题、没有列名时报错，而不是把标题切成列', async () => {
+    await expect(buildTemplate(['某项目 8 月表'], 1).then(extractTemplateHeader)).rejects.toThrow(
+      /没找到表头行/u,
+    );
+  });
+});
+
+describe('suggestTemplateField', () => {
+  it('常见列名能猜对', () => {
+    expect(suggestTemplateField('身份证号码')).toBe('idCard');
+    expect(suggestTemplateField('姓名')).toBe('name');
+    expect(suggestTemplateField('联系电话')).toBe('mobile');
+    expect(suggestTemplateField('开户银行')).toBe('bankName');
+    expect(suggestTemplateField('工资银行账号')).toBe('bankAccount');
+    expect(suggestTemplateField('银行行号')).toBe('bankCode');
+    expect(suggestTemplateField('岗位')).toBe('position');
+    expect(suggestTemplateField('出勤天数')).toBe('monthDays');
+    expect(suggestTemplateField('考勤工资')).toBe('attendanceSalary');
+  });
+
+  it('序号、备注这类列不乱猜，留给人工选', () => {
+    expect(suggestTemplateField('序号')).toBeNull();
+    expect(suggestTemplateField('备注')).toBeNull();
+    expect(suggestTemplateField('')).toBeNull();
+  });
+});
+
+describe('normalizeTemplateMapping', () => {
+  it('只留下合法列号与白名单字段', () => {
+    const mapping = normalizeTemplateMapping({
+      headerRow: 2,
+      columns: { 2: 'idCard', 3: 'name', abc: 'name', 0: 'name', 4: 'unknown', 5: 42 },
+    });
+    expect(mapping).toEqual({ headerRow: 2, columns: { 2: 'idCard', 3: 'name' } });
+  });
+
+  it('表头行不合法 / 一列都没配时返回 null', () => {
+    expect(normalizeTemplateMapping({ headerRow: 0, columns: { 1: 'name' } })).toBeNull();
+    expect(normalizeTemplateMapping({ headerRow: 2, columns: {} })).toBeNull();
+    expect(normalizeTemplateMapping(null)).toBeNull();
+  });
+});
+
+describe('renderSalaryWorkbook（按对应关系填）', () => {
+  it('不看列名，按配置的列号填；没配的列保持原样', async () => {
+    // 这份模板的列名全是系统不认识的写法，只能靠人工对应关系。
+    const template = await buildTemplate(
+      ['证照编号', '人员', '联系方式', '收款卡', '天数'],
+      2,
+      '工资表',
+    );
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [
+        person({ idCard: '130102199001011234', mobile: '13800001111', bankAccount: '6222021234', monthDays: 21.5 }),
+        person({ name: '李四', idCard: '', mobile: '', bankAccount: '', monthDays: 0 }),
+      ],
+      {
+        mapping: {
+          headerRow: 2,
+          columns: { 1: 'idCard', 2: 'name', 3: 'mobile', 4: 'bankAccount', 5: 'monthDays' },
+        },
+      },
+    );
+    const rows = await readBack(buffer);
+
+    expect(rows[2]).toEqual(['130102199001011234', '张三', '13800001111', '6222021234', '21.5']);
+    // 没填身份证 / 手机的人写空串，不是 undefined 或 0
+    expect(rows[3]).toEqual(['', '李四', '', '', '0']);
+  });
+
+  it('模板行数不够时报错，提示还剩几行', async () => {
+    const template = await buildTemplate(['身份证号', '姓名'], 1);
+    await expect(
+      renderSalaryWorkbook(template, [person({ idCard: '1' }), person({ idCard: '2' })], {
+        mapping: { headerRow: 1, columns: { 1: 'idCard', 2: 'name' } },
+      }),
+    ).rejects.toThrow(/模板只留了 1 行/u);
+  });
+
+  it('没传 mapping 时仍走表头自动识别，老模板不受影响', async () => {
+    const template = await buildTemplate(['姓名', '考勤工资'], 2);
+    const buffer = await renderSalaryWorkbook(template, [person()]);
+    const rows = await readBack(buffer);
+    expect(rows[1]).toEqual(['张三', '300']);
+  });
+});

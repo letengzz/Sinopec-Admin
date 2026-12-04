@@ -1842,6 +1842,22 @@ async function syncSalaryPageSizeEntries(pool: Pool): Promise<void> {
   ]);
 }
 
+/**
+ * 工资模板的「对应关系」：模板列 → 系统字段。
+ *
+ * 存 JSON 文本（键是列号），模板原件一个字节都不动；空值表示还没配，
+ * 导出时沿用「按表头文字自动识别」，所以升级后旧模板不需要重新上传。
+ */
+async function addSalaryTemplateMappingColumn(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'salary_export_template'))) return;
+
+  if (!(await hasColumn(pool, 'salary_export_template', 'mapping'))) {
+    await pool.query(
+      "ALTER TABLE `salary_export_template` ADD COLUMN `mapping` text NULL COMMENT '列对应关系 JSON：{headerRow, columns:{列号:字段}}，空 = 按表头文字自动识别' AFTER `size`",
+    );
+  }
+}
+
 const MIGRATIONS: readonly Migration[] = [
   { name: '2026-11-15-drop-user-type', run: dropUserType },
   { name: '2026-11-15-add-user-department', run: addUserDepartment },
@@ -2016,6 +2032,10 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-sync-salary-payout-entries', run: syncLanguageSeedEntries },
   // 每页条数改为手工输入（-1 = 不分页）：新增页脚提示，并按旧值刷新设置说明。
   { name: '2026-12-04-sync-salary-page-size-entries', run: syncSalaryPageSizeEntries },
+  // 工资模板「对应关系」：给模板表加 mapping 列（旧模板仍按表头文字自动识别）。
+  { name: '2026-12-04-salary-template-mapping', run: addSalaryTemplateMappingColumn },
+  // 对应关系弹窗的按钮、说明与字段文案（纯新增，INSERT IGNORE 即可）。
+  { name: '2026-12-04-sync-salary-mapping-entries', run: syncLanguageSeedEntries },
 ];
 
 /**
