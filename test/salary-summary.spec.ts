@@ -9,10 +9,9 @@ import type { SalaryItem } from '../app/types/salary';
 import {
   DEFAULT_PAGE_SIZE,
   DEFAULT_SALARY_SUMMARY_FIELDS,
-  MAX_PAGE_SIZE,
-  MIN_PAGE_SIZE,
   normalizePageSize,
   normalizeSummaryFields,
+  PAGE_SIZE_OPTIONS,
   summarizeSalaryRows,
 } from '../app/utils/salary-summary';
 
@@ -37,20 +36,32 @@ function row(overrides: Partial<SalaryItem> = {}): SalaryItem {
 }
 
 describe('normalizePageSize', () => {
-  it('正常数字原样保留，字符串也能认', () => {
-    expect(normalizePageSize(20)).toBe(20);
-    expect(normalizePageSize('21')).toBe(21);
-    // 输入框可能给出小数：按四舍五入取整，否则 OFFSET 会变成小数。
-    expect(normalizePageSize(20.6)).toBe(21);
+  it('默认档与用户管理等列表一致：10 条，档位 10 / 20 / 50', () => {
+    expect(DEFAULT_PAGE_SIZE).toBe(10);
+    expect([...PAGE_SIZE_OPTIONS]).toEqual([10, 20, 50]);
   });
 
-  it('过小 / 过大 / 脏值都退回安全区间', () => {
-    expect(normalizePageSize(0)).toBe(MIN_PAGE_SIZE);
-    expect(normalizePageSize(-8)).toBe(MIN_PAGE_SIZE);
-    expect(normalizePageSize(9999)).toBe(MAX_PAGE_SIZE);
+  it('档位内的值原样保留，字符串也能认', () => {
+    expect(normalizePageSize(10)).toBe(10);
+    expect(normalizePageSize('20')).toBe(20);
+    expect(normalizePageSize(50)).toBe(50);
+  });
+
+  it('不在档位里的值吸附到最近一档：页脚下拉不会出现选不到的数字', () => {
+    expect(normalizePageSize(21)).toBe(20);
+    expect(normalizePageSize(25)).toBe(20);
+    expect(normalizePageSize(9)).toBe(10);
+    expect(normalizePageSize(0)).toBe(10);
+    expect(normalizePageSize(9999)).toBe(50);
+    // 输入框可能给出小数：先取整再吸附。
+    expect(normalizePageSize(20.6)).toBe(20);
+  });
+
+  it('脏值回落默认档', () => {
     expect(normalizePageSize('abc')).toBe(DEFAULT_PAGE_SIZE);
     expect(normalizePageSize(null)).toBe(DEFAULT_PAGE_SIZE);
     expect(normalizePageSize(undefined)).toBe(DEFAULT_PAGE_SIZE);
+    expect(normalizePageSize('')).toBe(DEFAULT_PAGE_SIZE);
   });
 });
 

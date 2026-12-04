@@ -66,10 +66,9 @@ import { saveBase64File } from '../../../utils/download';
 import {
   DEFAULT_PAGE_SIZE,
   DEFAULT_SALARY_SUMMARY_FIELDS,
-  MAX_PAGE_SIZE,
-  MIN_PAGE_SIZE,
   normalizePageSize,
   normalizeSummaryFields,
+  PAGE_SIZE_OPTIONS,
   SALARY_SUMMARY_FIELDS,
   summarizeSalaryRows,
   type SalarySummaryField,
@@ -108,12 +107,18 @@ const draftTemplateId = ref(0);
 // 这两条决定「列表怎么排」，和导出模板一样存在本地：不同岗位看表习惯不一样，
 // 有人按 20 条翻、有人一口气看 50 条，没必要统一下发到服务端。
 
-/** 每页条数：分页器不再提供 sizes 下拉，条数只由这条规则决定。 */
+/**
+ * 每页条数：设置里的选择器与页脚分页器的 sizes 是同一个值 ——
+ * 在页脚改，规则跟着改；在设置里改，页脚也跟着变。两边不会各说各话。
+ */
 const pageSize = useStorage<number>('nomi-salary-page-size', DEFAULT_PAGE_SIZE);
 const summaryEnabled = useStorage<boolean>('nomi-salary-summary-enabled', false);
 const summaryFields = useStorage<SalarySummaryField[]>('nomi-salary-summary-fields', [
   ...DEFAULT_SALARY_SUMMARY_FIELDS,
 ]);
+
+/** 分页器与设置共用同一组档位，与用户管理保持一致。 */
+const pageSizeOptions = [...PAGE_SIZE_OPTIONS];
 
 /** 小计字段的显示名复用表头文案：改表头时不会出现两套叫法。 */
 const SUMMARY_FIELD_LABELS: Record<SalarySummaryField, string> = {
@@ -140,7 +145,7 @@ const pickedSummaryText = computed(() =>
     .join('、'),
 );
 
-/** 本地值可能被手改过：读出来先归一，别让 0 条/9999 条把列表弄坏。 */
+/** 本地值可能被手改过：读出来先吸附到分页器的那几档。 */
 const activePageSize = computed(() => normalizePageSize(pageSize.value));
 const activeSummaryFields = computed(() => normalizeSummaryFields(summaryFields.value));
 
@@ -250,7 +255,7 @@ const state = reactive({
   /** 当前筛选范围内有人填了实际工资 —— 决定「实际工资」列出不出来 */
   actualSalaryInUse: false,
   page: 1,
-  /** 每页条数来自「设置 → 每页条数」，分页器只读不改 */
+  /** 每页条数：设置与页脚下拉共用，见 pageSize */
   size: activePageSize.value,
   loading: false,
   keyword: '',
@@ -638,6 +643,17 @@ function search(): void {
   void load();
 }
 
+/**
+ * 页脚改每页条数：和设置里改的是同一件事 —— 写回规则，再回第一页重取。
+ * 不写回的话，下次打开设置还显示旧条数，一保存又把页脚改回去。
+ */
+function changePageSize(size: number): void {
+  const next = normalizePageSize(size);
+  state.size = next;
+  pageSize.value = next;
+  search();
+}
+
 function reset(): void {
   state.keyword = '';
   state.departmentId = 0;
@@ -877,16 +893,18 @@ onMounted(() => {
       </div>
 
       <!--
-        每页条数由「设置 → 每页条数」决定，这里不再给 sizes 下拉：
-        规则放在设置里，页脚就不会出现一个「临时改一下」的入口。
+        与用户管理等列表同一套分页：条数档位（10 / 20 / 50）、布局、
+        靠右对齐都一致。改条数会写回「设置 → 每页条数」，两边永不打架。
       -->
       <div class="pager">
         <ElPagination
           v-model:current-page="state.page"
-          :page-size="state.size"
+          v-model:page-size="state.size"
           :total="state.total"
-          layout="total, prev, pager, next"
+          :page-sizes="pageSizeOptions"
+          layout="total, sizes, prev, pager, next"
           background
+          @size-change="changePageSize"
           @current-change="load"
         />
       </div>
@@ -909,13 +927,9 @@ onMounted(() => {
 
         <div class="setting-row">
           <span class="setting-label">{{ t('layout.salary.settings.pageSize') }}</span>
-          <ElInputNumber
-            v-model="draftPageSize"
-            class="setting-number"
-            :min="MIN_PAGE_SIZE"
-            :max="MAX_PAGE_SIZE"
-            :controls="false"
-          />
+          <ElSelect v-model="draftPageSize" class="setting-select">
+            <ElOption v-for="size in pageSizeOptions" :key="size" :label="String(size)" :value="size" />
+          </ElSelect>
           <span class="setting-unit">{{ t('layout.salary.settings.pageSizeUnit') }}</span>
         </div>
         <p class="settings-hint">{{ t('layout.salary.settings.pageSizeHint') }}</p>
@@ -1282,6 +1296,13 @@ onMounted(() => {
   color: var(--el-color-success);
 }
 
+/* 分页与用户管理一致：靠右、与表体留 14px。 */
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
 /*
  * 小计行：每页数据最后一条下面那一行，翻页就跟着换一批数。
  * 背景比资料行深一档、字加粗，扫一眼就能和上面的员工行分开。
@@ -1453,7 +1474,7 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.setting-number {
+.setting-select {
   width: 110px;
 }
 

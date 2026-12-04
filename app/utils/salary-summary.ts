@@ -2,7 +2,7 @@
  * 工资列表的「分页与小计」规则。
  *
  * 两条规则都只作用于屏幕上的列表，不影响导出表：导出是一整张连续的表，
- * 硬切成每页 20 行、中间插小计，反而没法直接拿去排序或透视。
+ * 硬切成每页 N 行、中间插小计，反而没法直接拿去排序或透视。
  */
 import type { SalaryItem } from '../types/salary';
 
@@ -27,20 +27,31 @@ export const SALARY_SUMMARY_FIELDS: readonly SalarySummaryField[] = [
   'diff',
 ];
 
+/** 每页条数档位：与用户管理等其它列表的分页器用同一组选项。 */
+export const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
+
 /** 默认小计列：打开工资表先看工时与考勤最终工资。 */
 export const DEFAULT_SALARY_SUMMARY_FIELDS: readonly SalarySummaryField[] = ['monthDays', 'finalSalary'];
 
-export const DEFAULT_PAGE_SIZE = 20;
-export const MIN_PAGE_SIZE = 5;
-export const MAX_PAGE_SIZE = 200;
+// 显式标成 number：不标的话这里会被推断成字面量 10，
+// ref(DEFAULT_PAGE_SIZE) 就成了 Ref<10>，页脚改档位时赋值直接类型报错。
+export const DEFAULT_PAGE_SIZE: number = PAGE_SIZE_OPTIONS[0];
 
-/** 每页条数归一：本地存的可能是旧值、手改的 0 或超大值，统一夹到合理区间。 */
+/**
+ * 每页条数归一：只认分页器给出的三档，其它值吸附到最近的一档。
+ *
+ * 页脚下拉里选不到 25 条，设置里存着 25 就会显示成一个「选不到的数字」；
+ * 吸附之后，设置和页脚永远是同一个值。
+ */
 export function normalizePageSize(value: unknown): number {
-  // 空值要单独挡掉：Number(null) 是 0，直接夹区间会被当成「用户想每页 5 条」。
+  // 空值要单独挡掉：Number(null) 是 0，会被当成「用户想每页最小档」。
   if (value === null || value === undefined || value === '') return DEFAULT_PAGE_SIZE;
   const size = Math.round(Number(value));
   if (!Number.isFinite(size)) return DEFAULT_PAGE_SIZE;
-  return Math.min(MAX_PAGE_SIZE, Math.max(MIN_PAGE_SIZE, size));
+  return PAGE_SIZE_OPTIONS.reduce(
+    (best, option) => (Math.abs(option - size) < Math.abs(best - size) ? option : best),
+    DEFAULT_PAGE_SIZE,
+  );
 }
 
 /** 小计字段归一：只保留已知字段，顺序按固定列顺序，重复项自然去掉。 */
