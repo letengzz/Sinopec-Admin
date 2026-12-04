@@ -110,7 +110,8 @@ export type SalaryTemplateField =
   | 'bankCode'
   | 'position'
   | 'monthDays'
-  | 'attendanceSalary';
+  | 'attendanceSalary'
+  | 'deductionSalary';
 
 /** 模板表头的一列：左侧显示的列号与文字，右侧当前配的字段。 */
 export interface SalaryTemplateMappingColumn {

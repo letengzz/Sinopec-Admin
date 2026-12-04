@@ -125,6 +125,7 @@ const summaryFields = useStorage<SalarySummaryField[]>('nomi-salary-summary-fiel
 const SUMMARY_FIELD_LABELS: Record<SalarySummaryField, string> = {
   attendanceSalary: 'layout.salary.table.attendanceSalary',
   actualSalary: 'layout.salary.table.actualSalary',
+  deductionSalary: 'layout.salary.table.deductionSalary',
   monthDays: 'layout.salary.table.monthHours',
   finalSalary: 'layout.salary.table.finalSalary',
   actualFinalSalary: 'layout.salary.table.actualFinalSalary',
@@ -267,6 +268,7 @@ const MAPPING_FIELD_ORDER: readonly SalaryTemplateField[] = [
   'position',
   'monthDays',
   'attendanceSalary',
+  'deductionSalary',
 ];
 
 /** 字段名复用现有文案：用户管理里怎么叫，这里就怎么叫。 */
@@ -280,6 +282,7 @@ const MAPPING_FIELD_LABELS: Record<SalaryTemplateField, string> = {
   position: 'auth.user.position',
   monthDays: 'layout.salary.settings.mappingDays',
   attendanceSalary: 'layout.salary.table.attendanceSalary',
+  deductionSalary: 'layout.salary.table.deductionSalary',
 };
 
 const mappingFieldOptions = computed(() =>
@@ -367,6 +370,8 @@ const state = reactive({
   total: 0,
   /** 当前筛选范围内有人填了实际工资 —— 决定「实际工资」列出不出来 */
   actualSalaryInUse: false,
+  /** 有人填了扣除工资 —— 决定「扣除工资」列出不出来 */
+  deductionSalaryInUse: false,
   page: 1,
   /** 每页条数：来自「设置 → 每页条数」，-1 表示不分页 */
   size: activePageSize.value,
@@ -423,6 +428,9 @@ function rowIndex(index: number): number {
  * 最后一页刚好没人填，列就忽然不见了，比一直挂着更让人以为数丢了。
  */
 const hasActualSalary = computed(() => state.actualSalaryInUse);
+
+/** 扣除工资列同样按需出现：与「实际工资」同一个判据，全表没人扣就不占地方。 */
+const hasDeductionSalary = computed(() => state.deductionSalaryInUse);
 
 /**
  * 当前页有小计才渲染合计行：空表时一行「小计」比空态更让人困惑。
@@ -483,12 +491,19 @@ const wageTitle = computed(() =>
   t(
     wageField.value === 'attendance'
       ? 'layout.salary.wage.attendanceTitle'
-      : 'layout.salary.wage.actualTitle',
+      : wageField.value === 'actual'
+        ? 'layout.salary.wage.actualTitle'
+        : 'layout.salary.wage.deductionTitle',
   ),
 );
 
+/** 扣除工资是元/月固定，另外两项是元/日 —— 弹窗里的单位与提示要跟着切。 */
+const isDeductionWage = computed(() => wageField.value === 'deduction');
+
 function originalWage(row: SalaryWageItem): number | null {
-  return wageField.value === 'attendance' ? row.attendanceSalary : row.actualSalary;
+  if (wageField.value === 'attendance') return row.attendanceSalary;
+  if (wageField.value === 'actual') return row.actualSalary;
+  return row.deductionSalary;
 }
 
 /** 岗位下拉：按本地化排序，空职位的账号不参与批量（没法用空串当选项）。 */
@@ -782,6 +797,7 @@ async function load(): Promise<void> {
     state.list = result.list;
     state.total = result.total;
     state.actualSalaryInUse = result.actualSalaryInUse;
+    state.deductionSalaryInUse = result.deductionSalaryInUse;
   } catch (error) {
     ElMessage.error((error as Error).message);
   } finally {
@@ -901,6 +917,9 @@ onMounted(() => {
           <button type="button" class="nomi-btn" @click="openWageDialog('actual')">
             <NomiIcon name="wallet" :size="15" />{{ t('layout.salary.wage.actualTitle') }}
           </button>
+          <button type="button" class="nomi-btn" @click="openWageDialog('deduction')">
+            <NomiIcon name="wallet" :size="15" />{{ t('layout.salary.wage.deductionTitle') }}
+          </button>
           <button type="button" class="nomi-btn" @click="openPayout">
             <NomiIcon name="check" :size="15" />{{ t('layout.salary.payout.button') }}
           </button>
@@ -952,6 +971,18 @@ onMounted(() => {
             column-key="attendanceSalary"
           >
             <template #default="{ row }"><span class="mono">{{ salaryText(row.attendanceSalary) }}</span></template>
+          </ElTableColumn>
+          <!-- 有人设了扣除工资才出现这一列（见 hasDeductionSalary）。 -->
+          <ElTableColumn
+            v-if="hasDeductionSalary"
+            :label="t('layout.salary.table.deductionSalary')"
+            width="130"
+            align="right"
+            column-key="deductionSalary"
+          >
+            <template #default="{ row }">
+              <span class="mono">{{ salaryText(row.deductionSalary) }}</span>
+            </template>
           </ElTableColumn>
           <!-- 有人设了实际工资才出现这一列（见 hasActualSalary）。 -->
           <ElTableColumn
@@ -1221,7 +1252,9 @@ onMounted(() => {
       align-center
       destroy-on-close
     >
-      <p class="settings-hint wage-hint">{{ t('layout.salary.wage.hint') }}</p>
+      <p class="settings-hint wage-hint">
+        {{ t(isDeductionWage ? 'layout.salary.wage.deductionHint' : 'layout.salary.wage.hint') }}
+      </p>
 
       <div class="wage-batch">
         <span class="wage-batch-label">{{ t('layout.salary.wage.batchLabel') }}</span>
@@ -1243,7 +1276,9 @@ onMounted(() => {
           :controls="false"
           :placeholder="t('layout.salary.wage.amountPlaceholder')"
         />
-        <span class="wage-unit">{{ t('layout.salary.wage.unit') }}</span>
+        <span class="wage-unit">
+          {{ t(isDeductionWage ? 'layout.salary.wage.deductionUnit' : 'layout.salary.wage.unit') }}
+        </span>
         <ElButton type="primary" plain @click="fillByPosition">
           {{ t('layout.salary.wage.batchFill') }}
         </ElButton>
@@ -1286,7 +1321,9 @@ onMounted(() => {
             :label="
               wageField === 'attendance'
                 ? t('layout.salary.wage.attendanceAmount')
-                : t('layout.salary.wage.actualAmount')
+                : wageField === 'actual'
+                  ? t('layout.salary.wage.actualAmount')
+                  : t('layout.salary.wage.deductionAmount')
             "
             width="200"
             align="right"

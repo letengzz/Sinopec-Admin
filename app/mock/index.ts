@@ -726,8 +726,9 @@ const routes: Route[] = [
         users = users.filter((user) => user.attendanceSalary === null && user.actualSalary === null);
       }
 
-      // 要显示「实际工资」列吗？按**筛选后的全量**判断，而不是这一页 —— 与后端一致。
+      // 要显示「实际工资 / 扣除工资」列吗？按**筛选后的全量**判断，而不是这一页 —— 与后端一致。
       const actualSalaryInUse = users.some((user) => user.actualSalary !== null);
+      const deductionSalaryInUse = users.some((user) => user.deductionSalary != null);
 
       const { rows, page, limit } = paginate(users, num(query, 'page', 1), num(query, 'limit', 20));
       return ok({
@@ -738,6 +739,7 @@ const routes: Route[] = [
           position: user.position,
           attendanceSalary: user.attendanceSalary,
           actualSalary: user.actualSalary,
+          deductionSalary: user.deductionSalary ?? null,
           // 演示站没有打卡明细（工时来自真实库的 attendance_day），
           // 工时给 0、最终工资留空，页面上显示「—」而不是编一个数字。
           monthHours: 0,
@@ -753,6 +755,7 @@ const routes: Route[] = [
         page,
         limit,
         actualSalaryInUse,
+        deductionSalaryInUse,
       });
     },
   },
@@ -788,6 +791,7 @@ const routes: Route[] = [
           position: user.position,
           attendanceSalary: user.attendanceSalary,
           actualSalary: user.actualSalary,
+          deductionSalary: user.deductionSalary ?? null,
           status: user.status,
         })),
         total: users.length,

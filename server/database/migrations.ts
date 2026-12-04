@@ -973,6 +973,21 @@ async function addUserDeductionFields(pool: Pool): Promise<void> {
 }
 
 /**
+ * 工资设置新增「扣除工资」：元/月固定金额，从考勤最终工资里扣。
+ *
+ * 和离职扣除金额（deduction_amount）分开存：那笔是离职时一次性按日薪折成工时、
+ * 从考勤里扣；这笔是每月都会扣的固定项，跟日薪、出勤都无关。
+ */
+async function addUserDeductionSalary(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'user'))) return;
+  if (!(await hasColumn(pool, 'user', 'deduction_salary'))) {
+    await pool.query(
+      "ALTER TABLE `user` ADD COLUMN `deduction_salary` decimal(12,2) DEFAULT NULL COMMENT '扣除工资（元/月，固定），NULL = 不扣' AFTER `actual_salary`",
+    );
+  }
+}
+
+/**
  * 差价口径改成「(考勤工资 − 实际工资) × 考勤天数」后，两条说法过期了：
  * 设置里的勾选说明、弹窗预览里那句「应扣 X 小时」。
  *
@@ -2036,6 +2051,9 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-salary-template-mapping', run: addSalaryTemplateMappingColumn },
   // 对应关系弹窗的按钮、说明与字段文案（纯新增，INSERT IGNORE 即可）。
   { name: '2026-12-04-sync-salary-mapping-entries', run: syncLanguageSeedEntries },
+  // 工资设置新增「扣除工资」：账号表加 deduction_salary 列，并同步相关文案。
+  { name: '2026-12-04-add-user-deduction-salary', run: addUserDeductionSalary },
+  { name: '2026-12-04-sync-salary-deduction-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

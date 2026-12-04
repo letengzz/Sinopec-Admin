@@ -13,6 +13,7 @@ import type { SalaryItem } from '../types/salary';
 export type SalarySummaryField =
   | 'attendanceSalary'
   | 'actualSalary'
+  | 'deductionSalary'
   | 'monthDays'
   | 'finalSalary'
   | 'actualFinalSalary'
@@ -21,6 +22,7 @@ export type SalarySummaryField =
 export const SALARY_SUMMARY_FIELDS: readonly SalarySummaryField[] = [
   'attendanceSalary',
   'actualSalary',
+  'deductionSalary',
   'monthDays',
   'finalSalary',
   'actualFinalSalary',

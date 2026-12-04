@@ -189,6 +189,8 @@ export interface UserItem {
   attendanceSalary: number | null;
   /** 实际工资（元/日），未填 = null */
   actualSalary: number | null;
+  /** 扣除工资（元/月，固定），未填 = null；工资设置弹窗里维护 */
+  deductionSalary?: number | null;
   /** 离职日期 YYYY-MM-DD；空串 = 在职 */
   resignDate: string;
   /** 开户行名称（明文展示，用于辨认工资卡）/ 工资银行账号、银行行号（**只返回脱敏值**），未填 = 空串 */

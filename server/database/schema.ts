@@ -95,6 +95,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     \`position\` varchar(50) NOT NULL DEFAULT '' COMMENT '职位',
     \`attendance_salary\` decimal(12,2) DEFAULT NULL COMMENT '考勤工资（元/日），NULL = 未填写',
     \`actual_salary\` decimal(12,2) DEFAULT NULL COMMENT '实际工资（元/日），NULL = 未填写',
+    \`deduction_salary\` decimal(12,2) DEFAULT NULL COMMENT '扣除工资（元/月，固定），NULL = 不扣',
     \`resign_date\` char(10) NOT NULL DEFAULT '' COMMENT '离职日期 YYYY-MM-DD，空 = 在职',
     \`deduction_amount\` decimal(12,2) DEFAULT NULL COMMENT '离职扣除金额（元），NULL = 不扣',
     \`bank_name\` varchar(255) NOT NULL DEFAULT '' COMMENT '开户行名称（AES-256-GCM 密文）',

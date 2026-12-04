@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1384 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1389 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -972,6 +972,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.table.actualFinalSalary', module: 'layout', zh: '实际最终工资', en: 'Actual final pay' },
   { key: 'layout.salary.table.actualSalary', module: 'layout', zh: '实际工资', en: 'Actual salary' },
   { key: 'layout.salary.table.attendanceSalary', module: 'layout', zh: '考勤工资', en: 'Attendance salary' },
+  { key: 'layout.salary.table.deductionSalary', module: 'layout', zh: '扣除工资（元/月）', en: 'Deduction (per month)' },
   { key: 'layout.salary.table.diff', module: 'layout', zh: '差价', en: 'Difference' },
   { key: 'layout.salary.table.finalSalary', module: 'layout', zh: '考勤最终工资', en: 'Attendance final pay' },
   { key: 'layout.salary.table.monthHours', module: 'layout', zh: '考勤工时（天）', en: 'Attendance days' },
@@ -989,6 +990,10 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.wage.batchLabel', module: 'layout', zh: '按岗位批量填入', en: 'Fill by position' },
   { key: 'layout.salary.wage.batchRequired', module: 'layout', zh: '请选择岗位并填写金额', en: 'Pick a position and enter an amount' },
   { key: 'layout.salary.wage.changed', module: 'layout', zh: '，{count} 处未保存', en: ', {count} unsaved' },
+  { key: 'layout.salary.wage.deductionAmount', module: 'layout', zh: '扣除工资（元 / 月）', en: 'Deduction (per month)' },
+  { key: 'layout.salary.wage.deductionHint', module: 'layout', zh: '按岗位批量填入，或逐人填写。金额单位是「元 / 月」，每月固定扣除，从考勤最终工资里扣；当月工资不够扣时按 0 计。', en: 'Fill in by position in bulk, or edit person by person. Amounts are a fixed monthly deduction taken out of attendance final pay; when the month\'s pay is not enough, it is capped at zero.' },
+  { key: 'layout.salary.wage.deductionTitle', module: 'layout', zh: '扣除工资设置', en: 'Deduction settings' },
+  { key: 'layout.salary.wage.deductionUnit', module: 'layout', zh: '元 / 月', en: 'per month' },
   { key: 'layout.salary.wage.empty', module: 'layout', zh: '没有可设置工资的人员', en: 'No one to set wages for' },
   { key: 'layout.salary.wage.filled', module: 'layout', zh: '已填入 {count} 人，别忘了保存', en: 'Filled {count} people — remember to save' },
   { key: 'layout.salary.wage.hint', module: 'layout', zh: '按岗位批量填入，或逐人填写。金额单位是「元 / 日」，保存后写入账号的工资字段。', en: 'Fill in by position in bulk, or edit person by person. Amounts are per day; saving writes them to the account.' },

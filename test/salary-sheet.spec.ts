@@ -47,6 +47,19 @@ function person(overrides: Partial<SalarySheetRow> = {}): SalarySheetRow {
 }
 
 describe('renderSalaryWorkbook', () => {
+  it('按表头填「扣除工资」列：扣款与日薪分列，不会被当成日薪或最终工资', async () => {
+    const template = await buildTemplate(
+      ['姓名', '考勤工资', '扣除工资', '考勤最终工资', '考勤工时'],
+      1,
+    );
+    const buffer = await renderSalaryWorkbook(template, [
+      person({ deductionSalary: 500, finalSalary: 6100 }),
+    ]);
+    const rows = await readBack(buffer);
+
+    expect(rows[2]).toEqual(['张三', '300', '500', '6100', '22']);
+  });
+
   it('按表头填数：列顺序打乱也能对上，未定薪的金额留空', async () => {
     const template = await buildTemplate(['职位', '姓名', '最终工资', '考勤工时', '考勤工资'], 2);
     const buffer = await renderSalaryWorkbook(template, [

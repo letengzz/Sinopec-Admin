@@ -11,6 +11,7 @@ import * as XLSX from 'xlsx';
 import {
   buildSalaryExportFile,
   computeFinalSalary,
+  computeGrossFinalSalary,
   computeMonthDays,
   computeWageDiff,
   MAX_PAGE_LIMIT,
@@ -32,6 +33,7 @@ function row(overrides: Partial<SalaryRow> = {}): SalaryRow {
     position: '工程师',
     attendanceSalary: 300,
     actualSalary: null,
+    deductionSalary: null,
     monthHours: 176,
     monthDays: 22,
     finalSalary: 6600,
@@ -155,6 +157,26 @@ describe('computeFinalSalary', () => {
     expect(computeFinalSalary(0, 300)).toBe(0);
     expect(computeFinalSalary(0.88, 300)).toBe(264);
   });
+
+  it('扣除工资按月固定扣：22 × 300 − 500 = 6100', () => {
+    expect(computeFinalSalary(22, 300, 500)).toBe(6100);
+    expect(computeGrossFinalSalary(22, 300)).toBe(6600);
+  });
+
+  it('不传扣除时与不扣一致；null / 非数字也按不扣处理', () => {
+    expect(computeFinalSalary(22, 300)).toBe(6600);
+    expect(computeFinalSalary(22, 300, null)).toBe(6600);
+    expect(computeFinalSalary(22, 300, Number.NaN)).toBe(6600);
+  });
+
+  it('工资不够扣时按 0 计，不出现负数工资', () => {
+    expect(computeFinalSalary(1, 100, 500)).toBe(0);
+    expect(computeFinalSalary(22, 300, 99999)).toBe(0);
+  });
+
+  it('没定薪返回 null，扣了也一样：没工资可扣', () => {
+    expect(computeFinalSalary(22, null, 500)).toBeNull();
+  });
 });
 
 describe('computeWageDiff', () => {
@@ -225,6 +247,31 @@ describe('buildSalaryExportFile', () => {
     ]);
     // 金额是数字，且差价保留负号 —— 财务要拿它去减。
     expect(withActual[1]?.slice(7, 9)).toEqual([6380, -220]);
+  });
+
+  it('有人填了扣除工资才多「扣除工资」列，插在考勤工资右边', () => {
+    const plain = readSheet(buildSalaryExportFile([row()]))[0] as string[];
+    expect(plain).not.toContain('扣除工资（元/月）');
+
+    const withDeduction = readSheet(
+      buildSalaryExportFile([row({ deductionSalary: 500, finalSalary: 6100 })]),
+    );
+    expect(withDeduction[0]).toEqual([
+      '月份',
+      '姓名',
+      '项目',
+      '职位',
+      '考勤工资',
+      '扣除工资（元/月）',
+      '考勤工时（天）',
+      '考勤最终工资',
+      '是否发薪',
+      '定薪状态',
+      '账号状态',
+    ]);
+    // 扣除额与扣后的最终工资都是数字，财务能直接求和（中间隔了一列考勤工时）。
+    expect(withDeduction[1]?.[5]).toBe(500);
+    expect(withDeduction[1]?.[7]).toBe(6100);
   });
 
   it('金额写成数字：导出的人直接求和，不用先「转为数值」', () => {
@@ -312,6 +359,7 @@ describe('saveSalaryWages 的入参校验', () => {
   it('工资类型只认 attendance / actual', () => {
     expect(normalizeWageField('attendance')).toBe('attendance');
     expect(normalizeWageField('actual')).toBe('actual');
+    expect(normalizeWageField('deduction')).toBe('deduction');
     expect(() => normalizeWageField('other')).toThrow('工资类型不正确');
   });
 });

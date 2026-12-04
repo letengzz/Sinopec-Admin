@@ -124,6 +124,8 @@ export interface SalaryRow {
   attendanceSalary: number | null;
   /** 实际工资（元/日），未定薪 = null（列表不展示，工资设置弹窗用） */
   actualSalary: number | null;
+  /** 扣除工资（元/月，固定），未填 = null；从考勤最终工资里扣 */
+  deductionSalary: number | null;
   /** 当月考勤工时（小时，含加班）；没有考勤记录 = 0。列表不展示，金额按它算 */
   monthHours: number;
   /** 当月考勤工时（天）= 小时 ÷ 当月标准日工时；列表与导出展示这一列 */
@@ -153,6 +155,7 @@ interface SalaryDbRow extends RowDataPacket {
   position: string | null;
   attendance_salary: string | number | null;
   actual_salary: string | number | null;
+  deduction_salary: string | number | null;
   resign_date: string | null;
   status: string;
 }
@@ -207,12 +210,28 @@ export function computeMonthDays(hours: number, standardDayHours: number): numbe
 }
 
 /**
- * 考勤最终工资 = 考勤工时（天）× 考勤日工资。
+ * 考勤最终工资 = 考勤工时（天）× 考勤日工资 − 扣除工资（元/月，固定）。
  *
  * 日工资没填时返回 null（不是 0）：没定薪和「这个月挣了 0 元」是两件事，
  * 页面上一个显示「—」、一个显示「¥0.00」。
+ *
+ * 扣除工资是每月固定扣的一笔，与出勤天数无关，所以直接从算出来的工资里减；
+ * 当月工资不够扣时按 0 计 —— 工资不会倒找钱，扣超的部分不结转到下个月。
+ * 不含扣除的原值另有 `computeGrossFinalSalary`，导出模板与对照都用它。
  */
-export function computeFinalSalary(days: number, dailyWage: number | null): number | null {
+export function computeFinalSalary(
+  days: number,
+  dailyWage: number | null,
+  deduction: number | null = null,
+): number | null {
+  const gross = computeGrossFinalSalary(days, dailyWage);
+  if (gross === null) return null;
+  const cut = Number.isFinite(deduction) ? (deduction ?? 0) : 0;
+  return round2(Math.max(0, gross - cut));
+}
+
+/** 未扣工资的考勤最终工资 = 工时（天）× 日工资；没定薪 = null。 */
+export function computeGrossFinalSalary(days: number, dailyWage: number | null): number | null {
   if (dailyWage === null || dailyWage === undefined) return null;
   if (!Number.isFinite(days) || days <= 0) return 0;
   return round2(days * dailyWage);
@@ -294,7 +313,12 @@ async function querySalaryRows(
   query: SalaryListQuery,
   limit: number,
   offset: number,
-): Promise<{ rows: SalaryRow[]; total: number; actualSalaryInUse: boolean }> {
+): Promise<{
+  rows: SalaryRow[];
+  total: number;
+  actualSalaryInUse: boolean;
+  deductionSalaryInUse: boolean;
+}> {
   const { where, params, departments } = await buildUserListConditions(
     context,
     toUserListQuery(query),
@@ -313,15 +337,18 @@ async function querySalaryRows(
   const [[countRows], [rawRows]] = await Promise.all([
     // 顺带数一下「有几个人填了实际工资」：列表要不要留这一列由它决定。
     // 放在同一条统计里而不是算当前页，翻到第二页时列才不会忽然消失。
-    pool.query<Array<{ total: number; actual: number | null } & RowDataPacket>>(
+    pool.query<
+      Array<{ total: number; actual: number | null; deduction: number | null } & RowDataPacket>
+    >(
       `SELECT COUNT(*) AS total,
-              SUM(\`actual_salary\` IS NOT NULL) AS actual
+              SUM(\`actual_salary\` IS NOT NULL) AS actual,
+              SUM(\`deduction_salary\` IS NOT NULL) AS deduction
          FROM \`user\` ${clause}`,
       params,
     ),
     pool.query<SalaryDbRow[]>(
       `SELECT \`id\`,\`username\`,\`nickname\`,${primaryDepartmentSql()} AS \`department_id\`,\`position\`,
-              \`attendance_salary\`,\`actual_salary\`,\`resign_date\`,\`status\`
+              \`attendance_salary\`,\`actual_salary\`,\`deduction_salary\`,\`resign_date\`,\`status\`
          FROM \`user\` ${clause}
         ORDER BY \`id\` ASC
         LIMIT ? OFFSET ?`,
@@ -344,9 +371,11 @@ async function querySalaryRows(
   return {
     total: Number(countRows[0]?.total ?? 0),
     actualSalaryInUse: Number(countRows[0]?.actual ?? 0) > 0,
+    deductionSalaryInUse: Number(countRows[0]?.deduction ?? 0) > 0,
     rows: rawRows.map((row) => {
       const attendanceSalary = toSalaryAmount(row.attendance_salary);
       const actualSalary = toSalaryAmount(row.actual_salary);
+      const deductionSalary = toSalaryAmount(row.deduction_salary);
       const monthHours = hoursMap.get(Number(row.id)) ?? 0;
       const monthDays = computeMonthDays(monthHours, standardDayHours);
       // 发放按项目记：人挂在子部门（前端组）时，看的是它所属项目（技术中心）发没发。
@@ -362,9 +391,11 @@ async function querySalaryRows(
         position: row.position ?? '',
         attendanceSalary,
         actualSalary,
+        deductionSalary,
         monthHours,
         monthDays,
-        finalSalary: computeFinalSalary(monthDays, attendanceSalary),
+        // 只有考勤最终工资扣固定月扣除；实际最终工资是对照口径，保持原值。
+        finalSalary: computeFinalSalary(monthDays, attendanceSalary, deductionSalary),
         actualFinalSalary: computeFinalSalary(monthDays, actualSalary),
         diff: computeWageDiff(monthDays, actualSalary, attendanceSalary),
         paid: paidProjects.has(projectId),
@@ -385,6 +416,8 @@ export interface SalaryWageRow {
   attendanceSalary: number | null;
   /** 实际工资（元/日），未填 = null */
   actualSalary: number | null;
+  /** 扣除工资（元/月，固定），未填 = null */
+  deductionSalary: number | null;
   /** enable / disable */
   status: string;
 }
@@ -407,7 +440,7 @@ export async function listSalaryWages(
   const pool = getPool();
   const [rows] = await pool.query<SalaryDbRow[]>(
     `SELECT \`id\`,\`username\`,\`nickname\`,${primaryDepartmentSql()} AS \`department_id\`,\`position\`,
-            \`attendance_salary\`,\`actual_salary\`,\`status\`
+            \`attendance_salary\`,\`actual_salary\`,\`deduction_salary\`,\`status\`
        FROM \`user\` ${clause}
       ORDER BY \`id\` ASC
       LIMIT ?`,
@@ -427,28 +460,31 @@ export async function listSalaryWages(
     position: String(row.position ?? ''),
     attendanceSalary: toSalaryAmount(row.attendance_salary),
     actualSalary: toSalaryAmount(row.actual_salary),
+    deductionSalary: toSalaryAmount(row.deduction_salary),
     status: String(row.status ?? 'enable'),
   }));
 }
 
-/** 两种工资：考勤工资（算最终工资用）与实际工资（对照 / 发放参考）。 */
-export type WageField = 'attendance' | 'actual';
+/** 三种工资项：考勤工资（算最终工资用）、实际工资（对照）与扣除工资（元/月固定）。 */
+export type WageField = 'attendance' | 'actual' | 'deduction';
 
 const WAGE_COLUMN: Record<WageField, string> = {
   attendance: 'attendance_salary',
   actual: 'actual_salary',
+  deduction: 'deduction_salary',
 };
 
 const WAGE_LABEL: Record<WageField, string> = {
   attendance: '考勤工资',
   actual: '实际工资',
+  deduction: '扣除工资',
 };
 
 /** 一次最多改多少人：按岗位批量填可能一次上百，给个明确上限防止误提交整库。 */
 const MAX_WAGE_ITEMS = 1000;
 
 export function normalizeWageField(value: unknown): WageField {
-  if (value === 'attendance' || value === 'actual') return value;
+  if (value === 'attendance' || value === 'actual' || value === 'deduction') return value;
   throw new ApiError('工资类型不正确');
 }
 
@@ -532,16 +568,25 @@ export async function listSalaries(
   limit: number;
   /** 当前筛选范围内是否有人填了实际工资：决定列表要不要显示那一列 */
   actualSalaryInUse: boolean;
+  /** 是否有人填了扣除工资：决定列表要不要显示扣除列 */
+  deductionSalaryInUse: boolean;
 }> {
   // limit = -1 表示不分页：OFFSET 归零，一次取到导出上限（5000 行）为止。
   const window = resolveSalaryWindow(query.page, query.limit, MAX_EXPORT_ROWS);
-  const { rows, total, actualSalaryInUse } = await querySalaryRows(
+  const { rows, total, actualSalaryInUse, deductionSalaryInUse } = await querySalaryRows(
     context,
     query,
     window.limit,
     window.offset,
   );
-  return { list: rows, total, page: query.page, limit: query.limit, actualSalaryInUse };
+  return {
+    list: rows,
+    total,
+    page: query.page,
+    limit: query.limit,
+    actualSalaryInUse,
+    deductionSalaryInUse,
+  };
 }
 
 /** 「对应关系」里可能用到的涉密字段：只有模板真的映射了它们才去解密。 */
@@ -620,12 +665,15 @@ export function buildSalaryExportFile(
   // 「实际最终工资 / 差价」是跟着实际工资走的：整张表没人填实际工资时不要这两列，
   // 免得交上去一张全是空格的表还得解释半天。
   const withActual = rows.some((row) => row.actualSalary !== null);
+  // 扣除工资同样按需出现：整张表没人扣时不占一列，有人扣了才插在考勤工资右边。
+  const withDeduction = rows.some((row) => row.deductionSalary !== null);
   const header = [
     '月份',
     '姓名',
     '项目',
     '职位',
     '考勤工资',
+    ...(withDeduction ? ['扣除工资（元/月）'] : []),
     '考勤工时（天）',
     '考勤最终工资',
     ...(withActual ? ['实际最终工资', '差价'] : []),
@@ -639,6 +687,7 @@ export function buildSalaryExportFile(
     row.departmentName,
     row.position,
     row.attendanceSalary ?? '',
+    ...(withDeduction ? [row.deductionSalary ?? ''] : []),
     row.monthDays,
     row.finalSalary ?? '',
     ...(withActual ? [row.actualFinalSalary ?? '', row.diff ?? ''] : []),
@@ -660,6 +709,7 @@ export function buildSalaryExportFile(
     { wch: 26 },
     { wch: 16 },
     { wch: 12 },
+    ...(withDeduction ? [{ wch: 16 }] : []),
     { wch: 12 },
     { wch: 12 },
     ...(withActual ? [{ wch: 14 }, { wch: 12 }] : []),

@@ -26,6 +26,7 @@ function row(overrides: Partial<SalaryItem> = {}): SalaryItem {
     position: '工程师',
     attendanceSalary: 300,
     actualSalary: null,
+    deductionSalary: null,
     monthHours: 176,
     monthDays: 22,
     finalSalary: 6600,

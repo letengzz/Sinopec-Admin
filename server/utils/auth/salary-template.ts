@@ -284,6 +284,7 @@ export async function buildSalaryTemplateExport(
       position: row.position,
       attendanceSalary: row.attendanceSalary,
       actualSalary: row.actualSalary,
+      deductionSalary: row.deductionSalary,
       monthDays: row.monthDays,
       finalSalary: row.finalSalary,
       actualFinalSalary: row.actualFinalSalary,

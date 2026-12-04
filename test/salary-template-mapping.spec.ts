@@ -93,6 +93,8 @@ describe('suggestTemplateField', () => {
     expect(suggestTemplateField('岗位')).toBe('position');
     expect(suggestTemplateField('出勤天数')).toBe('monthDays');
     expect(suggestTemplateField('考勤工资')).toBe('attendanceSalary');
+    expect(suggestTemplateField('扣除工资')).toBe('deductionSalary');
+    expect(suggestTemplateField('扣款')).toBe('deductionSalary');
   });
 
   it('序号、备注这类列不乱猜，留给人工选', () => {

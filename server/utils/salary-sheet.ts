@@ -25,6 +25,8 @@ export interface SalarySheetRow {
   attendanceSalary: number | null;
   /** 实际工资（元/日），没填 = null（留空） */
   actualSalary?: number | null;
+  /** 扣除工资（元/月，固定），没填 = null（留空） */
+  deductionSalary?: number | null;
   /** 当月考勤工时（天）：小时已按当月标准日工时折过，与列表同一列同口径 */
   monthDays: number;
   /** 考勤最终工资（元），未定薪 = null（留空） */
@@ -59,6 +61,7 @@ export const SALARY_TEMPLATE_FIELDS = [
   'position',
   'monthDays',
   'attendanceSalary',
+  'deductionSalary',
 ] as const;
 
 export type SalaryTemplateField = (typeof SALARY_TEMPLATE_FIELDS)[number];
@@ -87,6 +90,7 @@ interface ColumnRoles {
   project?: number;
   position?: number;
   dailyWage?: number;
+  deduction?: number;
   days?: number;
   finalSalary?: number;
   actualWage?: number;
@@ -195,6 +199,8 @@ export function suggestTemplateField(raw: string): SalaryTemplateField | null {
   if (value.includes('姓名') || value === '名字') return 'name';
   if (value.includes('职位') || value.includes('岗位') || value.includes('工种')) return 'position';
   if (value.includes('工日') || value.includes('出勤天数') || value.includes('天数')) return 'monthDays';
+  // 「扣除工资」要先于笼统的「工资」判断，否则会被 suggest 漏掉。
+  if (value.includes('扣除工资') || value.includes('扣款')) return 'deductionSalary';
   if (value.includes('考勤工资') || value.includes('日工资') || value.includes('日薪')) {
     return 'attendanceSalary';
   }
@@ -218,6 +224,8 @@ function matchRole(raw: string): keyof ColumnRoles | null {
   if (raw.includes('实际') && raw.includes('最终')) return 'actualFinal';
   if (raw.includes('实际') && raw.includes('工资')) return 'actualWage';
   if (raw.includes('工时')) return 'days';
+  // 「扣除工资」要先于「考勤工资」与笼统的「工资」，否则会被填成日薪或最终工资。
+  if (raw.includes('扣除') || raw.includes('扣款')) return 'deduction';
   if (raw.includes('考勤工资') || raw.includes('日工资') || raw.includes('日薪')) return 'dailyWage';
   if (raw.includes('实发') || raw.includes('应发') || raw.includes('最终工资')) return 'finalSalary';
   // 只写「工资」的列按最终工资处理：这是工资表，合计的自然是实发数。
@@ -272,6 +280,7 @@ function writeRow(
   put(columns.project, item.project);
   put(columns.position, item.position);
   put(columns.dailyWage, item.attendanceSalary);
+  put(columns.deduction, item.deductionSalary);
   put(columns.actualWage, item.actualSalary);
   put(columns.days, item.monthDays);
   put(columns.finalSalary, item.finalSalary);
@@ -328,6 +337,8 @@ function mappedValue(item: SalarySheetRow, field: SalaryTemplateField): string |
       return item.monthDays;
     case 'attendanceSalary':
       return item.attendanceSalary;
+    case 'deductionSalary':
+      return item.deductionSalary ?? null;
   }
 }
 

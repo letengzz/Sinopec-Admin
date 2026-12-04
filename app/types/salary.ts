@@ -9,6 +9,8 @@ export interface SalaryItem {
   attendanceSalary: number | null;
   /** 实际工资（元/日）；列表不展示，工资设置弹窗里维护 */
   actualSalary: number | null;
+  /** 扣除工资（元/月，固定）；列表展示这一列，从考勤最终工资里扣 */
+  deductionSalary: number | null;
   /** 当月考勤工时（小时，含加班）：按考勤判定规则实时折算，接口返回但不展示 */
   monthHours: number;
   /** 当月考勤工时（天）= 小时 ÷ 当月标准日工时（上午段 + 下午段），列表展示这一列 */
@@ -39,6 +41,11 @@ export interface SalaryListResult {
    * 有人填了才插到「考勤工资」右边。由服务端按全量结果算，翻页不会忽隐忽现。
    */
   actualSalaryInUse: boolean;
+  /**
+   * 当前筛选范围内是否有人填了扣除工资。
+   * 列表据此决定要不要显示「扣除工资」列：一个人都没填就整列不出现。
+   */
+  deductionSalaryInUse: boolean;
 }
 
 /** 定薪状态：空 = 不限，set = 至少填了一个，unset = 两个都没填 */
@@ -57,8 +64,8 @@ export interface SalaryListQuery {
   settings?: string;
 }
 
-/** 两种工资：考勤工资（算最终工资）与实际工资（对照参考）。 */
-export type WageField = 'attendance' | 'actual';
+/** 三种工资项：考勤工资（算最终工资）、实际工资（对照参考）、扣除工资（元/月固定）。 */
+export type WageField = 'attendance' | 'actual' | 'deduction';
 
 /** 工资设置弹窗里的一行。 */
 export interface SalaryWageItem {
@@ -70,6 +77,8 @@ export interface SalaryWageItem {
   attendanceSalary: number | null;
   /** 实际工资（元/日），未填 = null */
   actualSalary: number | null;
+  /** 扣除工资（元/月，固定），未填 = null */
+  deductionSalary: number | null;
   /** enable / disable */
   status: string;
 }
