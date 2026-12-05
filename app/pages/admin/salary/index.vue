@@ -1230,6 +1230,11 @@ onMounted(() => {
       <p class="settings-hint mapping-formula-hint">
         {{ t('layout.salary.settings.mappingFormulaHint') }}
       </p>
+      <!-- 示例原样展示（v-pre）：花括号不能被 Vue 当模板解析；字段名用服务端认的中文写法 -->
+      <div v-pre class="mapping-formula-example">
+        <code>=ROUND({I}*{J},0)</code>
+        <code>{if(扣除工资&gt;0){-{扣除工资}}}</code>
+      </div>
 
       <div v-loading="mappingLoading" class="mapping-list">
         <div v-for="row in mappingRows" :key="row.column" class="mapping-row">
@@ -1250,11 +1255,12 @@ onMounted(() => {
             />
           </ElSelect>
           <ElInput
-            v-model="row.formula"
+            :model-value="row.field ? `{${t(MAPPING_FIELD_LABELS[row.field])}}` : row.formula"
             class="mapping-formula"
             :placeholder="t('layout.salary.settings.mappingFormulaPlaceholder')"
-            clearable
-            @input="row.field = ''"
+            :readonly="Boolean(row.field)"
+            :clearable="!row.field"
+            @update:model-value="row.formula = $event"
           />
         </div>
         <p v-if="!mappingLoading && mappingRows.length === 0" class="settings-hint">
@@ -1910,10 +1916,31 @@ onMounted(() => {
 }
 
 .mapping-formula-hint {
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   color: var(--fg-muted);
   font-size: 12px;
   line-height: 1.5;
+}
+
+/* 公式示例：原始花括号直接展示，等宽字体便于照着抄 */
+.mapping-formula-example {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px dashed var(--nomi-border);
+  border-radius: 6px;
+  background: var(--nomi-bg-soft, transparent);
+}
+
+.mapping-formula-example code {
+  color: var(--fg-muted);
+  font-family: var(--nomi-font-mono, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .mapping-list {

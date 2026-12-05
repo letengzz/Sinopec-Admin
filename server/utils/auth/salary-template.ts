@@ -13,6 +13,8 @@ import type { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { getPool } from '../../database/pool';
 import { ApiError } from '../http';
 import {
+  columnLetter,
+  compileTemplateFormula,
   extractTemplateHeader,
   normalizeTemplateMapping,
   renderSalaryWorkbook,
@@ -279,6 +281,23 @@ export async function saveSalaryTemplateMapping(
   );
   if (new Set(fields).size !== fields.length) {
     throw new ApiError('同一项内容不能对应到多列，请检查后重试');
+  }
+
+  // 公式按第 1 行试编译一次：字段名写错、引用了还没配列的字段，
+  // 保存时就说清楚，别等到导出几十人的表时才炸。
+  const fieldColumns = new Map<SalaryTemplateField, number>();
+  for (const [key, value] of Object.entries(mapping.columns)) {
+    if (typeof value === 'string') fieldColumns.set(value, Number(key));
+  }
+  for (const value of Object.values(mapping.columns)) {
+    if (typeof value !== 'object') continue;
+    compileTemplateFormula(value.formula, {
+      rowNumber: 1,
+      resolveField: (field) => {
+        const column = fieldColumns.get(field);
+        return column === undefined ? null : columnLetter(column);
+      },
+    });
   }
 
   const pool = getPool();

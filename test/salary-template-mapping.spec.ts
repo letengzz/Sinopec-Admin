@@ -11,12 +11,14 @@ import { describe, expect, it } from 'vitest';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import {
-  expandTemplateFormula,
+  compileTemplateFormula,
   extractTemplateHeader,
   normalizeTemplateMapping,
   renderSalaryWorkbook,
   suggestTemplateField,
   type SalarySheetRow,
+  type SalaryTemplateField,
+  type TemplateFormulaContext,
 } from '../server/utils/salary-sheet';
 
 async function buildTemplate(header: string[], capacity: number, title?: string): Promise<Buffer> {
@@ -64,8 +66,18 @@ async function readBack(buffer: Buffer): Promise<string[][]> {  const workbook =
   return rows;
 }
 
-function person(overrides: Partial<SalarySheetRow> = {}): SalarySheetRow {
+/** 公式编译上下文：默认只有列字母占位，需要 {字段名} 的用例再传字段→列字母。 */
+function formulaContext(
+  rowNumber: number,
+  columns: Partial<Record<SalaryTemplateField, string>> = {},
+): TemplateFormulaContext {
   return {
+    rowNumber,
+    resolveField: (field) => columns[field] ?? null,
+  };
+}
+
+function person(overrides: Partial<SalarySheetRow> = {}): SalarySheetRow {  return {
     name: '张三',
     project: '石家庄炼化',
     position: '普工',
@@ -201,9 +213,28 @@ describe('normalizeTemplateMapping', () => {
     });
   });
 
-  it('占位符按行号展开：{I} → I30，列字母大小写都认', () => {
-    expect(expandTemplateFormula('ROUND({I}*{J},0)', 30)).toBe('ROUND(I30*J30,0)');
-    expect(expandTemplateFormula('SUM({ab}:{ab})', 40)).toBe('SUM(AB40:AB40)');
+  it('占位符按行号展开，也能引用字段所在的列', () => {
+    expect(compileTemplateFormula('ROUND({I}*{J},0)', formulaContext(30))).toBe('ROUND(I30*J30,0)');
+    expect(
+      compileTemplateFormula('ROUND({I}*{J},0)-{扣除工资}', formulaContext(30, { deductionSalary: 'K' })),
+    ).toBe('ROUND(I30*J30,0)-K30');
+  });
+
+  it('if 条件编译成 IF：else 省略时假分支为 0，直接接在公式后面自动用 + 连接', () => {
+    expect(
+      compileTemplateFormula('ROUND({I}*{J},0){if(扣除工资>0){-{扣除工资}}}', formulaContext(30, {
+        deductionSalary: 'K',
+      })),
+    ).toBe('ROUND(I30*J30,0)+IF(K30>0,-K30,0)');
+    expect(
+      compileTemplateFormula('{if(扣除工资>0){-{扣除工资}}else{-1}}', formulaContext(30, {
+        deductionSalary: 'K',
+      })),
+    ).toBe('IF(K30>0,-K30,-1)');
+  });
+
+  it('引用了没配列的字段时给出明确错误，而不是写出一份坏公式', () => {
+    expect(() => compileTemplateFormula('{扣除工资}', formulaContext(2))).toThrow(/还没给这个字段选一列/u);
   });
 });
 
@@ -563,6 +594,30 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     const sheet = await loadSheet(buffer);
 
     expect(cellFormula(sheet.getCell('D2'))).toBe('ROUND(C2*D2,0)');
+  });
+
+  it('公式可以按字段名引用同行的列，并用 if 判断是否扣款', async () => {
+    const template = await buildTemplate(['姓名', '天数', '日工资', '考勤最终工资', '扣除工资'], 1);
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [person({ monthDays: 21, attendanceSalary: 300, deductionSalary: 200 })],
+      {
+        mapping: {
+          headerRow: 1,
+          columns: {
+            1: 'name',
+            2: 'monthDays',
+            3: 'attendanceSalary',
+            4: { formula: '=ROUND({日工资}*{天数},0){if(扣除工资>0){-{扣除工资}}}' },
+            5: 'deductionSalary',
+          },
+        },
+      },
+    );
+    const sheet = await loadSheet(buffer);
+
+    // 字段名换成它配的那一列：日工资 C、天数 B、扣除工资 E
+    expect(cellFormula(sheet.getCell('D2'))).toBe('ROUND(C2*B2,0)+IF(E2>0,-E2,0)');
   });
 
   it('没传 mapping 时仍走表头自动识别，老模板不受影响', async () => {

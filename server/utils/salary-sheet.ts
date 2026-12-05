@@ -96,13 +96,63 @@ export interface TemplateColumnMapping {
   columns: Partial<Record<number, TemplateColumnValue>>;
 }
 
-/** 公式里 `{A}`、`{AB}` 这类「列字母占位」，行号由导出时补。 */
-const FORMULA_PLACEHOLDER = /\{([A-Za-z]{1,3})\}/gu;
+/**
+ * 公式里认得的字段名。
+ *
+ * 第一个是下拉里的正式叫法，后面几个是模板/工资员常用的别名；
+ * 最后带上英文界面里的叫法，中文环境用不到，英文环境照着填也能用。
+ * 英文 key 也认（`{deductionSalary}`），大小写不敏感。
+ */
+export const TEMPLATE_FIELD_NAMES: Record<SalaryTemplateField, readonly string[]> = {
+  serialNumber: ['自增编号', '序号', 'Auto number'],
+  idCard: ['身份证号码', '身份证', 'ID number'],
+  name: ['姓名', '名字', 'Name'],
+  mobile: ['手机号', '手机号码', '电话', 'Mobile'],
+  bankName: ['开户行名称', '开户银行', '开户行', 'Bank name'],
+  bankAccount: ['工资银行账号', '银行账号', '银行卡号', '账号', 'Salary account'],
+  bankCode: ['银行行号', '联行号', 'Bank code'],
+  position: ['职位', '岗位', 'Position'],
+  monthDays: ['考勤工日', '出勤天数', '天数', 'Attendance days'],
+  attendanceSalary: ['考勤工资', '日工资', 'Attendance salary'],
+  deductionSalary: ['扣除工资', '扣除', 'Deduction', 'Deduction (per month)'],
+  finalSalary: ['考勤最终工资', '最终工资', '实发工资', 'Attendance final pay'],
+};
+
+const TEMPLATE_FIELD_ALIASES: Readonly<Record<string, SalaryTemplateField>> = (() => {
+  const map: Record<string, SalaryTemplateField> = {};
+  for (const field of SALARY_TEMPLATE_FIELDS) {
+    map[field] = field;
+    map[field.toLowerCase()] = field;
+    for (const name of TEMPLATE_FIELD_NAMES[field]) map[name] = field;
+  }
+  return map;
+})();
+
 const MAX_TEMPLATE_FORMULA_LENGTH = 500;
+
+/** 公式编译需要的上下文：当前行号 + 字段在哪一列。 */
+export interface TemplateFormulaContext {
+  rowNumber: number;
+  /** 字段 → 列字母（A、AB…）；返回 null 表示对应关系里没给该字段配列 */
+  resolveField: (field: SalaryTemplateField) => string | null;
+}
+
+/** 花括号是否成对：`{if(...){...}}` 会嵌套两层，不能只数个数。 */
+function hasBalancedBraces(text: string): boolean {
+  let depth = 0;
+  for (const char of text) {
+    if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
 
 /**
  * 归一一条公式：去掉开头的 `=`（exceljs 存公式不带等号），
- * 占位符之外的 `{` / `}` 一律判坏，避免写进文件后 Excel 报公式错误。
+ * 花括号必须成对，否则写进文件后 Excel 只会弹一个「公式无效」。
  */
 export function normalizeTemplateFormula(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -111,14 +161,175 @@ export function normalizeTemplateFormula(raw: unknown): string | null {
   if (text.startsWith('=')) text = text.slice(1).trim();
   if (!text || text.length > MAX_TEMPLATE_FORMULA_LENGTH) return null;
   if (/[\r\n]/u.test(text)) return null;
-  // 去掉合法占位符后还剩花括号：说明写漏了列字母或有多余括号。
-  if (/[{}]/u.test(text.replace(FORMULA_PLACEHOLDER, ''))) return null;
+  if (!hasBalancedBraces(text)) return null;
   return text;
 }
 
-/** 把 `{I}` 换成 `I{rowNumber}`：同一份公式按行复制，引用自然跟着走。 */
-export function expandTemplateFormula(formula: string, rowNumber: number): string {
-  return formula.replace(FORMULA_PLACEHOLDER, (_match, letters: string) => `${letters.toUpperCase()}${rowNumber}`);
+/** 从 `start`（指向 `{`）开始找配对的 `}`，找不到返回 -1。 */
+function findClosingBrace(text: string, start: number): number {
+  let depth = 0;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+/** 从 `start`（指向 `(`）开始找配对的 `)`，找不到返回 -1。 */
+function findClosingParen(text: string, start: number): number {
+  let depth = 0;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '(') depth += 1;
+    else if (char === ')') {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+/** 条件里的比较运算符；`!=` 会改写成 Excel 的 `<>`。 */
+function findConditionOperator(text: string): { index: number; operator: string } | null {
+  let depth = 0;
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (char === '"') quoted = !quoted;
+    if (quoted) continue;
+    if (char === '{') depth += 1;
+    else if (char === '}') depth -= 1;
+    if (depth !== 0) continue;
+    for (const operator of ['>=', '<=', '<>', '!=', '>', '<', '=']) {
+      if (text.startsWith(operator, index)) return { index, operator };
+    }
+  }
+  return null;
+}
+
+/**
+ * 把 `{列字母}`、`{字段名}` 这类占位换成同行的单元格引用。
+ *
+ * 公式和 if 条件共用：`{I}` → `I30`，`{扣除工资}` → 该字段所在列的 `K30`。
+ */
+function resolveFormulaReference(token: string, context: TemplateFormulaContext): string {
+  const text = token.trim();
+  if (!text) throw new ApiError('公式里有空的占位 {}，请写列字母或字段名');
+
+  if (/^[A-Za-z]{1,3}$/u.test(text)) return `${text.toUpperCase()}${context.rowNumber}`;
+  if (/^-?\d+(?:\.\d+)?$/u.test(text)) return text;
+  if (/^".*"$/u.test(text)) return text;
+
+  const field = TEMPLATE_FIELD_ALIASES[text] ?? TEMPLATE_FIELD_ALIASES[text.toLowerCase()];
+  if (!field) {
+    throw new ApiError(`公式里的「${text}」无法识别：请写 {列字母}、{字段名} 或数字`);
+  }
+  const column = context.resolveField(field);
+  if (!column) {
+    throw new ApiError(`公式引用了「${text}」，但对应关系里还没给这个字段选一列`);
+  }
+  return `${column}${context.rowNumber}`;
+}
+
+/** 判断条件的一侧：可以是 {占位}，也可以是裸字段名 / 数字 / 列字母。 */
+function resolveFormulaOperand(raw: string, context: TemplateFormulaContext): string {
+  const text = raw.trim();
+  if (!text) throw new ApiError('公式的 if 判断条件缺少一边，例如 {if(扣除工资>0){...}}');
+  if (text.startsWith('{') && findClosingBrace(text, 0) === text.length - 1) {
+    return compileFormulaBrace(text.slice(1, -1), context);
+  }
+  return resolveFormulaReference(text, context);
+}
+
+/** 编译 `if(条件){真分支}else{假分支}`；else 省略时假分支为 0。 */
+function compileFormulaIf(text: string, context: TemplateFormulaContext): string {
+  const open = text.indexOf('(');
+  const close = findClosingParen(text, open);
+  if (open < 0 || close < 0) throw new ApiError('公式里的 if( 少了右括号');
+
+  const condition = text.slice(open + 1, close).trim();
+  if (!condition) throw new ApiError('公式里的 if 判断条件是空的');
+
+  let rest = text.slice(close + 1).trim();
+  if (!rest.startsWith('{')) throw new ApiError('公式里的 if 后面要跟 {真分支}');
+  const trueEnd = findClosingBrace(rest, 0);
+  if (trueEnd < 0) throw new ApiError('公式里的 if 真分支没有闭合');
+  const trueBranch = compileFormulaSegment(rest.slice(1, trueEnd), context);
+  rest = rest.slice(trueEnd + 1).trim();
+
+  let falseBranch = '0';
+  if (rest) {
+    const elseMatch = /^else\s*/iu.exec(rest);
+    if (!elseMatch) throw new ApiError('公式里的 if 只能写成 {真分支} 或 {真分支}else{假分支}');
+    rest = rest.slice(elseMatch[0].length).trim();
+    if (!rest.startsWith('{')) throw new ApiError('公式里的 else 后面要跟 {假分支}');
+    const falseEnd = findClosingBrace(rest, 0);
+    if (falseEnd < 0) throw new ApiError('公式里的 else 分支没有闭合');
+    falseBranch = compileFormulaSegment(rest.slice(1, falseEnd), context);
+  }
+
+  const operator = findConditionOperator(condition);
+  const conditionText = operator
+    ? `${resolveFormulaOperand(condition.slice(0, operator.index), context)}${
+        operator.operator === '!=' ? '<>' : operator.operator
+      }${resolveFormulaOperand(condition.slice(operator.index + operator.operator.length), context)}`
+    : resolveFormulaOperand(condition, context);
+
+  return `IF(${conditionText},${trueBranch},${falseBranch})`;
+}
+
+function isConditionalFormula(inner: string): boolean {
+  return /^if\s*\(/iu.test(inner.trim());
+}
+
+function compileFormulaBrace(inner: string, context: TemplateFormulaContext): string {
+  const text = inner.trim();
+  if (!text) throw new ApiError('公式里有空的占位 {}，请写列字母或字段名');
+  if (isConditionalFormula(text)) return compileFormulaIf(text, context);
+  return resolveFormulaReference(text, context);
+}
+
+/** 条件片段直接接在表达式后面时补一个 `+`：`ROUND(...){if(...){-{扣除工资}}}`。 */
+function needsJoinOperator(output: string): boolean {
+  const trimmed = output.trimEnd();
+  if (!trimmed) return false;
+  return !/[+\-*/^&<>(=,:]$/u.test(trimmed);
+}
+
+function compileFormulaSegment(text: string, context: TemplateFormulaContext): string {
+  let output = '';
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index]!;
+    if (char !== '{') {
+      output += char;
+      index += 1;
+      continue;
+    }
+    const end = findClosingBrace(text, index);
+    if (end < 0) throw new ApiError('公式里的花括号没有闭合');
+    const inner = text.slice(index + 1, end);
+    if (isConditionalFormula(inner) && needsJoinOperator(output)) output += '+';
+    output += compileFormulaBrace(inner, context);
+    index = end + 1;
+  }
+  return output;
+}
+
+/**
+ * 把模板公式编译成这一行的 Excel 公式（不带等号）。
+ *
+ * 支持三种写法，可混用：
+ *   · `{I}`           → 同行 I 列，如 `I30`
+ *   · `{扣除工资}`     → 该字段配的那一列，如 `K30`
+ *   · `{if(扣除工资>0){-{扣除工资}}}` → `IF(K30>0,-K30,0)`
+ */
+export function compileTemplateFormula(formula: string, context: TemplateFormulaContext): string {
+  return compileFormulaSegment(formula, context);
 }
 
 
@@ -385,7 +596,8 @@ function formulaOf(cell: ExcelJS.Cell): string | null {
 }
 
 /** 列号 → Excel 列字母（1 → A，27 → AA），拼接「-F2」这类引用要用。 */
-function columnLetter(column: number): string {
+/** 列号 → Excel 列字母：1 → A，27 → AA。公式里引用字段列要用。 */
+export function columnLetter(column: number): string {
   let name = '';
   let value = column;
   while (value > 0) {
@@ -730,6 +942,13 @@ function renderByMapping(
     (item): item is { column: number; value: SalaryTemplateField } => typeof item.value === 'string',
   );
   const formulaColumns = columns.filter((item) => typeof item.value !== 'string').map(({ column }) => column);
+  // 公式里写 {扣除工资} 这类字段名时，要知道它配在哪一列。
+  const fieldColumnIndex = new Map<SalaryTemplateField, number>();
+  for (const item of fieldColumns) fieldColumnIndex.set(item.value, item.column);
+  const resolveField = (field: SalaryTemplateField): string | null => {
+    const column = fieldColumnIndex.get(field);
+    return column === undefined ? null : columnLetter(column);
+  };
 
   const dataStartRow = mapping.headerRow + headerSpanRows(worksheet, mapping.headerRow);
   expandTemplateRows(worksheet, {
@@ -756,8 +975,8 @@ function renderByMapping(
         const fieldValue = mappedValue(item, value, index);
         cell.value = fieldValue === null || fieldValue === undefined ? '' : fieldValue;
       } else {
-        // 公式列：占位符按这一行的实际行号展开，模板行不够扩出来的行也一样。
-        cell.value = { formula: expandTemplateFormula(value.formula, rowNumber) };
+        // 公式列：{列字母}、{字段名}、{if(...){...}} 都按这一行的实际行号展开。
+        cell.value = { formula: compileTemplateFormula(value.formula, { rowNumber, resolveField }) };
       }
     }
     rowNumber += 1;

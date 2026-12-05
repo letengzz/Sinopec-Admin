@@ -610,6 +610,41 @@ async function refreshSalaryExportPagingEntries(pool: Pool): Promise<void> {
 }
 
 /**
+ * 模板公式说明从「只支持 {列字母}」扩成「字段名 + if 判断」：
+ * 词条是新增的（INSERT IGNORE 已补），这里再把已入库的旧说明按 key 直接覆盖。
+ *
+ * 这两个 key 刚上线、不会有管理员改过的版本，所以不像别处那样按旧值匹配。
+ */
+async function refreshSalaryTemplateFormulaEntries(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  if (!(await tableExists(pool, 'language_entry'))) return;
+
+  const ts = Math.floor(Date.now() / 1000);
+  const values: Record<string, { zh: string; en: string }> = {
+    'layout.salary.settings.mappingFormulaHint': {
+      zh: '下拉右侧可直接写 Excel 公式（先把下拉设为「不填写」）：花括号里的列字母或字段名代表本行的这一格，行号会自动补上；还支持 if 条件判断，else 可省略。',
+      en: 'You can also type an Excel formula on the right (set the dropdown to Leave blank first): a column letter or field name in braces refers to this cell on the current row, and the row number is filled in automatically. An if condition is supported too, and else is optional.',
+    },
+    'layout.salary.settings.mappingFormulaPlaceholder': {
+      zh: 'Excel 公式',
+      en: 'Excel formula',
+    },
+  };
+
+  for (const [key, text] of Object.entries(values)) {
+    for (const lang of ['zh', 'en'] as const) {
+      await pool.query(
+        `UPDATE \`language_value\` lv
+            INNER JOIN \`language_entry\` le ON le.\`id\` = lv.\`entry_id\`
+            SET lv.\`value\` = ?, lv.\`update_time\` = ?
+          WHERE le.\`key\` = ? AND lv.\`lang_code\` = ?`,
+        [text[lang], ts, key, lang],
+      );
+    }
+  }
+}
+
+/**
  * 离职扣除只保留「扣金额」：同步新词条、按旧值刷新带「扣差价」口径的文案，
  * 并把扣差价与离职日期相关的词条从语言管理里清掉 —— 留着只会让人以为还能用。
  */
@@ -2141,6 +2176,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-05-sync-salary-template-scope-entries', run: syncLanguageSeedEntries },
   // 模板对应关系新增「Excel 公式」输入：同步说明与示例文案（纯新增，INSERT IGNORE 即可）。
   { name: '2026-12-05-sync-salary-template-formula-entries', run: syncLanguageSeedEntries },
+  // 公式说明扩成「字段名 + if 判断」：已入库的旧说明按 key 覆盖成新口径。
+  { name: '2026-12-05-refresh-salary-template-formula-entries', run: refreshSalaryTemplateFormulaEntries },
 ];
 
 /**
