@@ -316,7 +316,8 @@ const MAPPING_FIELD_LABELS: Record<SalaryTemplateField, string> = {
   position: 'auth.user.position',
   monthDays: 'layout.salary.settings.mappingDays',
   attendanceSalary: 'layout.salary.table.attendanceSalary',
-  deductionSalary: 'layout.salary.table.deductionSalary',
+  // 下拉里只写「扣除工资」：带上「（元/月）」会被当成公式里的字段名，服务端认不出来。
+  deductionSalary: 'layout.salary.settings.mappingDeduction',
   finalSalary: 'layout.salary.table.finalSalary',
 };
 

@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1421 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1422 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -951,6 +951,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.settings.lateStayHint', module: 'layout', zh: '最后一次打卡比「下午下班」晚 30 分钟以上时，即使中间缺一段卡，也按一天计算，工时按整天补足，晚出部分照常计入加班。', en: 'If the last punch is 30 minutes or more after the standard clock-out, the day counts as full even with a missing middle punch; the late part is still overtime.' },
   { key: 'layout.salary.settings.mapping', module: 'layout', zh: '对应关系', en: 'Column mapping' },
   { key: 'layout.salary.settings.mappingDays', module: 'layout', zh: '考勤工日', en: 'Attendance days' },
+  { key: 'layout.salary.settings.mappingDeduction', module: 'layout', zh: '扣除工资', en: 'Deduction' },
   { key: 'layout.salary.settings.mappingEmpty', module: 'layout', zh: '模板里没读到表头文字', en: 'No header text found in this template' },
   { key: 'layout.salary.settings.mappingFormulaHint', module: 'layout', zh: '下拉右侧可直接写内容（先把下拉设为「不填写」）：以 = 开头的按 Excel 公式写入，花括号里的列字母或字段名代表本行的这一格，行号会自动补上，还支持 if 条件判断（else 可省略）；不以 = 开头的按文本写入，每个人那一行都填这段文字，只想填前几行就照示例把行数写在花括号里。', en: 'Type the content on the right (set the dropdown to Leave blank first): text starting with = is written as an Excel formula, where a column letter or field name in braces refers to this cell on the current row and the row number is filled in automatically; if conditions are supported and else is optional. Anything else is written as plain text on every row — to fill only the first few rows, put the row count in braces as in the example.' },
   { key: 'layout.salary.settings.mappingFormulaPlaceholder', module: 'layout', zh: 'Excel 公式或文本', en: 'Excel formula or text' },

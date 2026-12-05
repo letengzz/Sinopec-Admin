@@ -761,6 +761,7 @@
         "mappingSaved": "对应关系已保存",
         "mappingDays": "考勤工日",
         "mappingSerial": "自增编号",
+        "mappingDeduction": "扣除工资",
         "templateTitle": "导出模板",
         "templateHint": "上传工资表模板后，导出会按模板表头（姓名 / 项目 / 职位 / 考勤工资 / 考勤工时 / 最终工资）填数，保留单位原有版式；不选模板时使用系统默认格式。",
         "templateProjectHint": "模板按项目区分：列表跟随页面上方的项目筛选，只显示该项目的模板和通用模板；选「全部项目」时显示所有项目的模板。",

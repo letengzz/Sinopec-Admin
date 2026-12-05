@@ -761,6 +761,7 @@
         "mappingSaved": "Column mapping saved",
         "mappingDays": "Attendance days",
         "mappingSerial": "Auto number",
+        "mappingDeduction": "Deduction",
         "templateTitle": "Export template",
         "templateHint": "After uploading a payroll template, exports fill rows under the headers (name / project / position / daily wage / hours / final salary) and keep your own layout. Without a template the built-in format is used.",
         "templateProjectHint": "Templates are scoped by project: the list follows the project filter above and shows that project's templates plus shared ones. With All projects selected, every template is listed with its project.",

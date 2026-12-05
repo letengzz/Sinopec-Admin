@@ -135,6 +135,27 @@ const TEMPLATE_FIELD_ALIASES: Readonly<Record<string, SalaryTemplateField>> = ((
   return map;
 })();
 
+/**
+ * 去掉名字末尾的单位说明：`扣除工资（元/月）` → `扣除工资`、`Deduction (per month)` → `Deduction`。
+ *
+ * 表头与下拉里常带单位，照着自己抄成 `{扣除工资（元/月）}` 是人之常情，
+ * 不该因为多了四个字就说「无法识别」。
+ */
+function stripUnitSuffix(text: string): string {
+  return text.replace(/\s*[（(][^（）()]*[）)]\s*$/u, '').trim();
+}
+
+/** 花括号里的词是不是某个系统字段：先按名字对，再容忍末尾的单位说明。 */
+function lookupFieldAlias(raw: string): SalaryTemplateField | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const direct = TEMPLATE_FIELD_ALIASES[text] ?? TEMPLATE_FIELD_ALIASES[text.toLowerCase()];
+  if (direct) return direct;
+  const stripped = stripUnitSuffix(text);
+  if (!stripped || stripped === text) return null;
+  return TEMPLATE_FIELD_ALIASES[stripped] ?? TEMPLATE_FIELD_ALIASES[stripped.toLowerCase()] ?? null;
+}
+
 const MAX_TEMPLATE_FORMULA_LENGTH = 500;
 
 /** 公式编译需要的上下文：当前行号 + 字段在哪一列。 */
@@ -231,7 +252,7 @@ function resolveFormulaReference(token: string, context: TemplateFormulaContext)
   if (/^-?\d+(?:\.\d+)?$/u.test(text)) return text;
   if (/^".*"$/u.test(text)) return text;
 
-  const field = TEMPLATE_FIELD_ALIASES[text] ?? TEMPLATE_FIELD_ALIASES[text.toLowerCase()];
+  const field = lookupFieldAlias(text);
   if (!field) {
     throw new ApiError(`公式里的「${text}」无法识别：请写 {列字母}、{字段名} 或数字`);
   }
@@ -352,9 +373,7 @@ function isRowLimitToken(inner: string): boolean {
 }
 
 function findFieldToken(inner: string): SalaryTemplateField | null {
-  const token = inner.trim();
-  if (!token) return null;
-  return TEMPLATE_FIELD_ALIASES[token] ?? TEMPLATE_FIELD_ALIASES[token.toLowerCase()] ?? null;
+  return lookupFieldAlias(inner);
 }
 
 /**

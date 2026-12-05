@@ -2208,6 +2208,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-05-refresh-salary-template-text-entries', run: refreshSalaryTemplateTextEntries },
   // 映射弹窗新增「写法速查」表格：标题、表头与各行说明（纯新增，INSERT IGNORE 即可）。
   { name: '2026-12-05-sync-salary-formula-help-entries', run: syncLanguageSeedEntries },
+  // 对应关系下拉的「扣除工资（元/月）」改成「扣除工资」：带单位会被当成公式字段名（纯新增词条）。
+  { name: '2026-12-05-sync-salary-mapping-deduction-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

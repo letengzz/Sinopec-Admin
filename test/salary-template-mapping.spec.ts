@@ -235,6 +235,16 @@ describe('normalizeTemplateMapping', () => {
     ).toBe('IF(K30>0,-K30,-1)');
   });
 
+  it('字段名带单位也认：扣除工资（元/月）按扣除工资那一列展开', () => {
+    // 表头 / 下拉里常写成「扣除工资（元/月）」，照抄进公式不该报「无法识别」。
+    expect(
+      compileTemplateFormula('{扣除工资（元/月）}', formulaContext(30, { deductionSalary: 'K' })),
+    ).toBe('K30');
+    expect(
+      compileTemplateFormula('{Deduction (per month)}', formulaContext(30, { deductionSalary: 'K' })),
+    ).toBe('K30');
+  });
+
   it('引用了没配列的字段时给出明确错误，而不是写出一份坏公式', () => {
     expect(() => compileTemplateFormula('{扣除工资}', formulaContext(2))).toThrow(/还没给这个字段选一列/u);
   });
