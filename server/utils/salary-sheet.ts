@@ -103,6 +103,10 @@ export interface SalarySheetPaging {
 /** 渲染后数据落在哪几行、每列对应什么字段 —— 插小计行要用。 */
 interface RenderedLayout {
   dataStartRow: number;
+  /** 表头首行：找「考勤最终工资」列要用（表头可能占两行）。 */
+  headerRow: number;
+  /** 「扣除工资」在哪一列；没配对应关系、表头也没认出来时为空。 */
+  deductionColumn?: number;
   /** 列号 → 可求和的系统字段（monthDays / 工资类） */
   sumColumns: Array<{ column: number; field: keyof SalarySheetRow }>;
 }
@@ -343,6 +347,30 @@ function formulaOf(cell: ExcelJS.Cell): string | null {
   if (!value || typeof value !== 'object' || !('formula' in value)) return null;
   const formula = (value as { formula?: unknown }).formula;
   return typeof formula === 'string' ? formula : null;
+}
+
+/** 列号 → Excel 列字母（1 → A，27 → AA），拼接「-F2」这类引用要用。 */
+function columnLetter(column: number): string {
+  let name = '';
+  let value = column;
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    name = String.fromCharCode(65 + remainder) + name;
+    value = Math.floor((value - 1) / 26);
+  }
+  return name;
+}
+
+/**
+ * 是不是「考勤最终工资 / 实发工资」这类列。
+ *
+ * 这类列在单位模板里常写成公式（日工资 × 天数），系统算的是再扣掉「扣除工资」的数；
+ * 「实际最终工资」「差价」是另一套口径，不能减扣除，排除掉。
+ */
+function isFinalWageHeader(raw: string): boolean {
+  if (!raw) return false;
+  if (raw.includes('实际') || raw.includes('差价') || raw.includes('差额')) return false;
+  return raw.includes('最终工资') || raw.includes('实发') || raw.includes('应发');
 }
 
 /**
@@ -691,6 +719,8 @@ function renderByMapping(
   ];
   return {
     dataStartRow,
+    headerRow: mapping.headerRow,
+    deductionColumn: columns.find(({ field }) => field === 'deductionSalary')?.column,
     sumColumns: columns
       .filter(({ field }) => sumFields.includes(field))
       .map(({ column, field }) => ({ column, field: field as keyof SalarySheetRow })),
@@ -734,10 +764,62 @@ function renderByHeader(
   ];
   return {
     dataStartRow,
+    headerRow: header.row,
+    deductionColumn: roles.deduction,
     sumColumns: candidates
       .filter((item): item is [number, keyof SalarySheetRow] => item[0] !== undefined)
       .map(([column, field]) => ({ column, field })),
   };
+}
+
+/**
+ * 模板里的「考勤最终工资」常写成公式（日工资 × 天数），而系统算的是「再减掉扣除工资」。
+ *
+ * 导出时保留模板公式，只在末尾补一个「- 扣除工资」：Excel 里点开仍是公式，
+ * 显示的却是实发数。模板本来就减过扣除工资的不重复减。
+ */
+function applyDeductionToFinalFormulas(
+  worksheet: ExcelJS.Worksheet,
+  rows: readonly SalarySheetRow[],
+  layout: RenderedLayout,
+): void {
+  if (rows.length === 0) return;
+
+  // 表头可能占两行，「考勤最终工资」写在第二行也要认得到。
+  const lastHeaderRow = layout.headerRow + headerSpanRows(worksheet, layout.headerRow) - 1;
+  const targets: number[] = [];
+  for (let rowNumber = layout.headerRow; rowNumber <= lastHeaderRow; rowNumber += 1) {
+    worksheet.getRow(rowNumber).eachCell({ includeEmpty: false }, (cell, column) => {
+      if (isFinalWageHeader(label(cell)) && !targets.includes(column)) targets.push(column);
+    });
+  }
+  if (targets.length === 0) return;
+
+  rows.forEach((item, index) => {
+    const deduction = item.deductionSalary;
+    if (deduction === null || deduction === undefined || deduction === 0) return;
+
+    const rowNumber = layout.dataStartRow + index;
+    const row = worksheet.getRow(rowNumber);
+    const column = layout.deductionColumn;
+    const reference = column ? `${columnLetter(column)}${rowNumber}` : String(deduction);
+    const existed = column
+      ? new RegExp(`\\$?${columnLetter(column)}\\$?${rowNumber}(?!\\d)`, 'i')
+      : null;
+
+    for (const targetColumn of targets) {
+      const cell = row.getCell(targetColumn);
+      const formula = formulaOf(cell);
+      if (!formula) continue;
+      // 模板自己的公式已经减过这一格了，别减两遍。
+      if (existed?.test(formula)) continue;
+      cell.value = {
+        formula: `${formula}-${reference}`,
+        // 顺手写个缓存值：不写的话某些 Excel/WPS 打开时先显示 0，要按 F9 才出数。
+        result: item.finalSalary ?? undefined,
+      };
+    }
+  });
 }
 
 /**
@@ -834,6 +916,8 @@ export async function renderSalaryWorkbook(
   const layout = mapping
     ? renderByMapping(worksheet, rows, mapping)
     : renderByHeader(worksheet, rows);
+  // 先补扣除工资（改的是数据行自己的公式），再插小计行 —— 插入会挪行号。
+  applyDeductionToFinalFormulas(worksheet, rows, layout);
   if (options.paging) {
     applyTemplatePaging(worksheet, layout, rows.length, options.paging);
   }
