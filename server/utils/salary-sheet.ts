@@ -292,6 +292,97 @@ function resolveFormulaOperand(raw: string, context: TemplateFormulaContext): st
   return resolveFormulaReference(text, context);
 }
 
+/**
+ * 条件判断的一侧在这一行的值：字段名、数字、字符串都能算出来；
+ * 返回 `undefined` 表示算不出（`{I}` 这种单元格引用，导出时还不知道格子里是多少）。
+ */
+function resolveOperandValue(
+  raw: string,
+  context: TemplateFormulaContext,
+): number | string | null | undefined {
+  const text = raw.trim();
+  if (!text) return undefined;
+  if (text.startsWith('{') && findClosingBrace(text, 0) === text.length - 1) {
+    const inner = text.slice(1, -1).trim();
+    // 条件里再套一层 if 太绕，交给 Excel 自己算。
+    if (!inner || isConditionalFormula(inner)) return undefined;
+    return resolveReferenceValue(inner, context);
+  }
+  return resolveReferenceValue(text, context);
+}
+
+/** 去掉花括号之后的取值：列字母算不出，数字/字符串按字面，字段名去这一行找值。 */
+function resolveReferenceValue(
+  token: string,
+  context: TemplateFormulaContext,
+): number | string | null | undefined {
+  const text = token.trim();
+  if (/^[A-Za-z]{1,3}$/u.test(text)) return undefined;
+  if (/^-?\d+(?:\.\d+)?$/u.test(text)) return Number(text);
+  if (/^".*"$/u.test(text)) return text.slice(1, -1).replace(/""/gu, '"');
+  const field = lookupFieldAlias(text);
+  if (!field || !context.resolveFieldValue) return undefined;
+  const value = context.resolveFieldValue(field);
+  // 没填的按 0 算，和字面量写法保持一致。
+  return value === null || value === '' ? 0 : value;
+}
+
+function toNumberLike(value: number | string | null): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (value === null) return 0;
+  const text = value.trim();
+  return /^-?\d+(?:\.\d+)?$/u.test(text) ? Number(text) : null;
+}
+
+/** 两边都能当数字就按数字比，否则按文字比；`>` 遇上文字比不出来，返回 null 退回 IF。 */
+function compareValues(
+  left: number | string | null,
+  operator: string,
+  right: number | string | null,
+): boolean | null {
+  const leftNumber = toNumberLike(left);
+  const rightNumber = toNumberLike(right);
+  if (leftNumber !== null && rightNumber !== null) {
+    switch (operator) {
+      case '>':
+        return leftNumber > rightNumber;
+      case '<':
+        return leftNumber < rightNumber;
+      case '>=':
+        return leftNumber >= rightNumber;
+      case '<=':
+        return leftNumber <= rightNumber;
+      case '=':
+        return leftNumber === rightNumber;
+      case '<>':
+      case '!=':
+        return leftNumber !== rightNumber;
+      default:
+        return null;
+    }
+  }
+  const leftText = left === null ? '' : String(left);
+  const rightText = right === null ? '' : String(right);
+  if (operator === '=') return leftText === rightText;
+  if (operator === '<>' || operator === '!=') return leftText !== rightText;
+  return null;
+}
+
+/** 条件这一行成不成立；`null` = 算不出来（引用的是单元格或文字比大小）。 */
+function evaluateIfCondition(condition: string, context: TemplateFormulaContext): boolean | null {
+  const operator = findConditionOperator(condition);
+  if (!operator) {
+    const value = resolveOperandValue(condition, context);
+    if (value === undefined) return null;
+    if (typeof value === 'number') return value !== 0;
+    return (value ?? '').trim() !== '';
+  }
+  const left = resolveOperandValue(condition.slice(0, operator.index), context);
+  const right = resolveOperandValue(condition.slice(operator.index + operator.operator.length), context);
+  if (left === undefined || right === undefined) return null;
+  return compareValues(left, operator.operator, right);
+}
+
 /** 编译 `if(条件){真分支}else{假分支}`；else 省略时假分支为 0。 */
 function compileFormulaIf(text: string, context: TemplateFormulaContext): string {
   const open = text.indexOf('(');
@@ -319,6 +410,12 @@ function compileFormulaIf(text: string, context: TemplateFormulaContext): string
     falseBranch = compileFormulaSegment(rest.slice(1, falseEnd), context);
   }
 
+  // 条件和人有关，导出时就知道这一行成不成立：成立只写真分支，不成立只写假分支，
+  // Excel 里看不到 IF。两个分支都编译过，写错的那一边照样会报错。
+  const outcome = evaluateIfCondition(condition, context);
+  if (outcome !== null) return outcome ? trueBranch : falseBranch;
+
+  // 算不出来（比如条件是 {I}>0，格子里是多少要到 Excel 打开才知道）时退回 IF。
   const operator = findConditionOperator(condition);
   const conditionText = operator
     ? `${resolveFormulaOperand(condition.slice(0, operator.index), context)}${
@@ -360,9 +457,15 @@ function compileFormulaSegment(text: string, context: TemplateFormulaContext): s
     const end = findClosingBrace(text, index);
     if (end < 0) throw new ApiError('公式里的花括号没有闭合');
     const inner = text.slice(index + 1, end);
-    if (isConditionalFormula(inner) && needsJoinOperator(output)) output += '+';
-    output += compileFormulaBrace(inner, context);
+    const compiled = compileFormulaBrace(inner, context);
     index = end + 1;
+    // if 的条件不成立、结果就是 0 时整段不写：`ROUND(...)+0` 没意义。
+    if (!compiled || (compiled === '0' && output.trim())) continue;
+    // 条件片段已经在服务端判好，结果自带正负号（`-200`、`+50`）时直接接上去。
+    if (isConditionalFormula(inner) && needsJoinOperator(output) && !/^[+-]/u.test(compiled)) {
+      output += '+';
+    }
+    output += compiled;
   }
   return output;
 }
@@ -373,7 +476,9 @@ function compileFormulaSegment(text: string, context: TemplateFormulaContext): s
  * 支持三种写法，可混用：
  *   · `{I}`           → 同行 I 列，如 `I30`
  *   · `{扣除工资}`     → 该字段配的那一列，如 `K30`
- *   · `{if(扣除工资>0){-{扣除工资}}}` → `IF(K30>0,-K30,0)`
+ *   · `{if(扣除工资>0){-{扣除工资}}}` → 导出时按这一行判好，只写成立的那一边：
+ *                        扣了 200 就是 `-K30`（没配列时是 `-200`），条件不成立整段不写。
+ *                        只有条件算不出来（引用 `{I}` 这种单元格）才退回 `IF(K30>0,-K30,0)`。
  */
 export function compileTemplateFormula(formula: string, context: TemplateFormulaContext): string {
   return compileFormulaSegment(formula, context);
@@ -1166,7 +1271,10 @@ function renderByMapping(
         continue;
       }
       // 公式列：{列字母}、{字段名}、{if(...){...}} 都按这一行的实际行号展开。
-      cell.value = { formula: compileTemplateFormula(value.formula, formulaContext) };
+      // 整条算下来就是一个数（if 已在服务端判完）时直接写数值，格子里不留 `=-200`。
+      const formula = compileTemplateFormula(value.formula, formulaContext);
+      if (/^-?\d+(?:\.\d+)?$/u.test(formula)) cell.value = Number(formula);
+      else cell.value = { formula };
     }
     rowNumber += 1;
   }

@@ -385,7 +385,8 @@ const formulaHelpRows = computed<FormulaHelpRow[]>(() => {
       key: 'if',
       syntax: '={if(扣除工资>0){-{扣除工资}}}',
       meaning: t2('formulaHelpIfMeaning'),
-      effect: '=IF(F2>0,-F2,0)',
+      // if 在导出时判好，Excel 里只剩成立的那一边（配了扣除工资列就是 -F2）。
+      effect: '=-F2',
       code: true,
     },
     {

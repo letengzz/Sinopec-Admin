@@ -743,7 +743,7 @@
         "formulaHelpFieldMeaning": "Fills the value of that system field.",
         "formulaHelpFieldEffect": "张三",
         "formulaHelpFormulaMeaning": "Excel formula. A column letter in braces refers to this cell on the current row; the row number is filled in automatically, so no need to type numbers.",
-        "formulaHelpIfMeaning": "Deduct conditionally inside a formula: only subtracts when the condition holds; else can be omitted (defaults to 0).",
+        "formulaHelpIfMeaning": "Deduct conditionally inside a formula: the condition is resolved during export, so only the matching side is written (nothing at all when there is no deduction) and no IF appears in Excel; else can be omitted (defaults to 0).",
         "formulaHelpTextSyntax": "Hello",
         "formulaHelpTextMeaning": "Plain text. The same text goes on every person's row.",
         "formulaHelpTextEffect": "Every row shows “Hello”",

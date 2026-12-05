@@ -659,6 +659,30 @@ async function refreshSalaryFormulaValueEntries(pool: Pool): Promise<void> {
 }
 
 /**
+ * if 改成「导出时判好、只写成立的那一边」后，速查表里那条说明不能再写「条件成立才减」，
+ * 得说清楚 Excel 里已经看不到 IF 了。
+ */
+async function refreshSalaryFormulaIfEntries(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  if (!(await tableExists(pool, 'language_entry'))) return;
+
+  await applyLanguageOverrides(pool, [
+    [
+      'layout.salary.settings.formulaHelpIfMeaning',
+      'zh',
+      '公式里按条件扣款：条件成立才减，else 可省略（不写就按 0）。',
+      '公式里按条件扣款：导出时按每个人的数据判好，只写成立的那一边（没扣款就整段不写），Excel 里看不到 IF；else 可省略（不写就按 0）。',
+    ],
+    [
+      'layout.salary.settings.formulaHelpIfMeaning',
+      'en',
+      'Deduct conditionally inside a formula: only subtracts when the condition holds; else can be omitted (defaults to 0).',
+      'Deduct conditionally inside a formula: the condition is resolved during export, so only the matching side is written (nothing at all when there is no deduction) and no IF appears in Excel; else can be omitted (defaults to 0).',
+    ],
+  ]);
+}
+
+/**
  * 模板公式说明从「只支持 {列字母}」扩成「字段名 + if 判断」：
  * 词条是新增的（INSERT IGNORE 已补），这里再把已入库的旧说明按 key 直接覆盖。
  *
@@ -2235,6 +2259,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-05-sync-salary-mapping-deduction-entries', run: syncLanguageSeedEntries },
   // 公式引用没配列的字段按人代入数值：速查表底部的提醒按旧值补上新口径。
   { name: '2026-12-05-refresh-salary-formula-value-entries', run: refreshSalaryFormulaValueEntries },
+  // if 条件在导出时判好、Excel 里不再出现 IF：速查表说明按旧值刷新。
+  { name: '2026-12-05-refresh-salary-formula-if-entries', run: refreshSalaryFormulaIfEntries },
 ];
 
 /**

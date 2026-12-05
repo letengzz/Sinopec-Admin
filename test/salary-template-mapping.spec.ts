@@ -226,7 +226,7 @@ describe('normalizeTemplateMapping', () => {
     ).toBe('ROUND(I30*J30,0)-K30');
   });
 
-  it('if 条件编译成 IF：else 省略时假分支为 0，直接接在公式后面自动用 + 连接', () => {
+  it('条件算不出来时才退回 IF：else 省略时假分支为 0，接在公式后面自动用 + 连接', () => {
     expect(
       compileTemplateFormula('ROUND({I}*{J},0){if(扣除工资>0){-{扣除工资}}}', formulaContext(30, {
         deductionSalary: 'K',
@@ -249,17 +249,36 @@ describe('normalizeTemplateMapping', () => {
     ).toBe('K30');
   });
 
-  it('字段没配列也能写公式：直接把这一行的数值代进去', () => {
+  it('if 在导出时就判好：只写成立的那一边，格子里看不到 IF', () => {
+    // 字段没配列：直接把这个人的数值代进去。
     expect(
       compileTemplateFormula(
         'ROUND({I}*{J},0){if(扣除工资>0){-{扣除工资}}}',
         formulaContext(2, {}, { deductionSalary: 200 }),
       ),
-    ).toBe('ROUND(I2*J2,0)+IF(200>0,-200,0)');
+    ).toBe('ROUND(I2*J2,0)-200');
+    // 配了列就写列引用，公式在 Excel 里还能跟着改，但同样不带 IF。
+    expect(
+      compileTemplateFormula(
+        'ROUND({I}*{J},0){if(扣除工资>0){-{扣除工资}}}',
+        formulaContext(2, { deductionSalary: 'K' }, { deductionSalary: 200 }),
+      ),
+    ).toBe('ROUND(I2*J2,0)-K2');
+    // 条件不成立：整段不写，别留个 +0。
+    expect(
+      compileTemplateFormula(
+        'ROUND({I}*{J},0){if(扣除工资>0){-{扣除工资}}}',
+        formulaContext(2, { deductionSalary: 'K' }, { deductionSalary: null }),
+      ),
+    ).toBe('ROUND(I2*J2,0)');
     // 扣款为负数时加括号，免得拼出 `--200` 这种 Excel 认不出的写法。
     expect(compileTemplateFormula('ROUND({I}*{J},0)-{扣除工资}', formulaContext(2, {}, {
       deductionSalary: -200,
     }))).toBe('ROUND(I2*J2,0)-(-200)');
+    // 条件算不出来（引用的是单元格）时才退回 IF。
+    expect(
+      compileTemplateFormula('{if({I}>0){-1}else{0}}', formulaContext(2)),
+    ).toBe('IF(I2>0,-1,0)');
   });
 
   it('引用了没配列的字段、又没有行数据可代时给出明确错误，而不是写出一份坏公式', () => {
@@ -462,11 +481,11 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     expect(cell.result).toBe(6100);
   });
 
-  it('公式里引用没配列的字段，按每个人的数值直接代进去', async () => {
+  it('公式里引用没配列的字段，按每个人的数值直接代进去，if 也不留给 Excel', async () => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('工资表');
-    sheet.addRow(['序号', '姓名', '考勤工资', '考勤工时', '实发合计']);
-    sheet.addRow(['', '', '', '', '']);
+    sheet.addRow(['序号', '姓名', '考勤工资', '考勤工时', '实发合计', '扣款']);
+    sheet.addRow(['', '', '', '', '', '']);
     sheet.addRow(['合计']);
     const template = Buffer.from(await workbook.xlsx.writeBuffer());
 
@@ -486,6 +505,8 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
             4: 'monthDays',
             // 扣除工资故意不占列：公式里照样能引用，按人代入数值。
             5: { formula: '=ROUND({C}*{D},0){if(扣除工资>0){-{扣除工资}}}' },
+            // 整条算下来就是个数的，直接写数值。
+            6: { formula: '={if(扣除工资>0){-{扣除工资}}}' },
           },
         },
       },
@@ -500,12 +521,18 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
         ? String((value as { formula?: unknown }).formula ?? '')
         : '';
     };
+    const valueAt = (row: number, column: number): unknown =>
+      resultSheet.getRow(row).getCell(column).value;
 
-    expect(formulaAt(2, 5)).toBe('ROUND(C2*D2,0)+IF(300>0,-300,0)');
-    // 没填扣除工资的人按 0 算，公式照样成立。
-    expect(formulaAt(3, 5)).toBe('ROUND(C3*D3,0)+IF(0>0,-0,0)');
+    expect(formulaAt(2, 5)).toBe('ROUND(C2*D2,0)-300');
+    // 没填扣除工资的人：条件不成立，整段不写。
+    expect(formulaAt(3, 5)).toBe('ROUND(C3*D3,0)');
     // 自己写了公式的列不再自动补「- 扣除工资」。
     expect(formulaAt(2, 5)).not.toContain('E2');
+    // 只剩一个结果时写数值，格子里不是 `=-300` 这样的公式。
+    expect(valueAt(2, 6)).toBe(-300);
+    expect(valueAt(3, 6)).toBe(0);
+    expect(formulaAt(3, 6)).toBe('');
   });
 
   it('扩展行时公式按行号改写：相对行跟着走，绝对行保持不动', async () => {
@@ -715,7 +742,7 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     expect(cellFormula(sheet.getCell('D2'))).toBe('ROUND(C2*D2,0)');
   });
 
-  it('公式可以按字段名引用同行的列，并用 if 判断是否扣款', async () => {
+  it('公式可以按字段名引用同行的列，if 在导出时判好只留成立的那一边', async () => {
     const template = await buildTemplate(['姓名', '天数', '日工资', '考勤最终工资', '扣除工资'], 1);
     const buffer = await renderSalaryWorkbook(
       template,
@@ -735,8 +762,9 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     );
     const sheet = await loadSheet(buffer);
 
-    // 字段名换成它配的那一列：日工资 C、天数 B、扣除工资 E
-    expect(cellFormula(sheet.getCell('D2'))).toBe('ROUND(C2*B2,0)+IF(E2>0,-E2,0)');
+    // 字段名换成它配的那一列：日工资 C、天数 B、扣除工资 E；这一行扣了 200，写 -E2，
+    // Excel 里看不到 IF。
+    expect(cellFormula(sheet.getCell('D2'))).toBe('ROUND(C2*B2,0)-E2');
   });
 
   it('文本列每行都填这段文字，{字段名} 按人替换', async () => {
