@@ -12,8 +12,10 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import {
   compileTemplateFormula,
+  compileTemplateText,
   extractTemplateHeader,
   normalizeTemplateMapping,
+  parseTemplateText,
   renderSalaryWorkbook,
   suggestTemplateField,
   type SalarySheetRow,
@@ -235,6 +237,50 @@ describe('normalizeTemplateMapping', () => {
 
   it('引用了没配列的字段时给出明确错误，而不是写出一份坏公式', () => {
     expect(() => compileTemplateFormula('{扣除工资}', formulaContext(2))).toThrow(/还没给这个字段选一列/u);
+  });
+
+  it('文本列（不带 =）原样保留，写法不合法的一列丢掉', () => {
+    const mapping = normalizeTemplateMapping({
+      headerRow: 1,
+      columns: {
+        1: 'name',
+        3: { text: '你好' },
+        4: { text: '{你好{5}}' },
+        5: { text: '{不认识}' },
+        6: { formula: '=ROUND({I}*{J},0)' },
+      },
+    });
+    expect(mapping).toEqual({
+      headerRow: 1,
+      columns: {
+        1: 'name',
+        3: { text: '你好' },
+        4: { text: '你好{5}' },
+        6: { formula: 'ROUND({I}*{J},0)' },
+      },
+    });
+  });
+});
+
+describe('parseTemplateText / compileTemplateText', () => {
+  it('普通文字每行都填，花括号里的行数只控制填几行', () => {
+    expect(parseTemplateText('你好')).toEqual({ text: '你好', rowLimit: null });
+    expect(parseTemplateText('{你好{5}}')).toEqual({ text: '你好', rowLimit: 5 });
+    expect(parseTemplateText('你好{3}')).toEqual({ text: '你好', rowLimit: 3 });
+  });
+
+  it('{字段名} 留着按人替换，写错的占位、0 行、空文本都判不合法', () => {
+    expect(parseTemplateText('{姓名}的考勤')?.text).toBe('{姓名}的考勤');
+    expect(parseTemplateText('{不认识}')).toBeNull();
+    expect(parseTemplateText('{你好{0}}')).toBeNull();
+    expect(parseTemplateText('   ')).toBeNull();
+    expect(parseTemplateText('{你好{5}')).toBeNull();
+  });
+
+  it('文本里的字段占位换成这个人的值', () => {
+    const spec = parseTemplateText('{姓名}-{考勤工日}天');
+    expect(spec).not.toBeNull();
+    expect(compileTemplateText(spec!, person({ monthDays: 22 }), 0)).toBe('张三-22天');
   });
 });
 
@@ -618,6 +664,63 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
 
     // 字段名换成它配的那一列：日工资 C、天数 B、扣除工资 E
     expect(cellFormula(sheet.getCell('D2'))).toBe('ROUND(C2*B2,0)+IF(E2>0,-E2,0)');
+  });
+
+  it('文本列每行都填这段文字，{字段名} 按人替换', async () => {
+    const template = await buildTemplate(['序号', '姓名', '备注'], 2);
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [person(), person({ name: '李四' })],
+      {
+        mapping: {
+          headerRow: 1,
+          columns: { 1: 'serialNumber', 2: 'name', 3: { text: '{姓名}的考勤' } },
+        },
+      },
+    );
+    const rows = await readBack(buffer);
+
+    expect(rows[1]).toEqual(['1', '张三', '张三的考勤']);
+    expect(rows[2]).toEqual(['2', '李四', '李四的考勤']);
+  });
+
+  it('{你好{5}} 只填前 5 行，第 6 个人那行留空', async () => {
+    const template = await buildTemplate(['序号', '姓名', '备注'], 6);
+    const buffer = await renderSalaryWorkbook(
+      template,
+      Array.from({ length: 6 }, (_, index) => person({ name: `人${index + 1}` })),
+      {
+        mapping: {
+          headerRow: 1,
+          columns: { 1: 'serialNumber', 2: 'name', 3: { text: '{你好{5}}' } },
+        },
+      },
+    );
+    const sheet = await loadSheet(buffer);
+
+    // 数据从第 2 行起：第 5 个人（第 6 行）还在 5 行以内，第 6 个人（第 7 行）就留空。
+    expect(sheet.getCell('C6').value).toBe('你好');
+    expect(sheet.getCell('C7').value).toBeNull();
+    expect(sheet.getCell('B7').value).toBe('人6');
+  });
+
+  it('= 开头才写公式，不带 = 按文本写进格子', async () => {
+    const template = await buildTemplate(['序号', '姓名', '备注', '结果'], 1);
+    const buffer = await renderSalaryWorkbook(template, [person()], {
+      mapping: {
+        headerRow: 1,
+        columns: {
+          1: 'serialNumber',
+          2: 'name',
+          3: { text: '你好' },
+          4: { formula: '=1+1' },
+        },
+      },
+    });
+    const sheet = await loadSheet(buffer);
+
+    expect(sheet.getCell('C2').value).toBe('你好');
+    expect(cellFormula(sheet.getCell('D2'))).toBe('1+1');
   });
 
   it('没传 mapping 时仍走表头自动识别，老模板不受影响', async () => {

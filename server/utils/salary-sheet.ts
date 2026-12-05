@@ -83,12 +83,19 @@ export interface TemplateHeader {
 }
 
 /**
- * 一列填什么：系统字段，或者一条 Excel 公式。
+ * 一列填什么：系统字段、一条 Excel 公式，或者一段固定文本。
  *
- * 公式里的 `{I}` 表示「本行的 I 列」，导出时按数据实际所在行换成 `I30`、`I40`，
- * 所以 `=ROUND({I}*{J},0)` 填到第 30 行就是 `=ROUND(I30*J30,0)`。
+ * 公式（管理员写的是以 `=` 开头，存库时去掉等号）里的 `{I}` 表示「本行的 I 列」，
+ * 导出时按数据实际所在行换成 `I30`、`I40`，所以 `=ROUND({I}*{J},0)` 填到第 30 行
+ * 就是 `=ROUND(I30*J30,0)`。
+ *
+ * 文本（不以 `=` 开头）按文字写进格子：每行都填这段文字，`{字段名}` 换成该行的人名、
+ * 天数等；想只填前几行写 `{你好{5}}`，就只填 5 行。
  */
-export type TemplateColumnValue = SalaryTemplateField | { formula: string };
+export type TemplateColumnValue =
+  | SalaryTemplateField
+  | { formula: string }
+  | { text: string };
 
 /** 人工配置的列对应关系：列号 → 系统字段 / 公式（没配的列导出时保持原样）。 */
 export interface TemplateColumnMapping {
@@ -332,6 +339,125 @@ export function compileTemplateFormula(formula: string, context: TemplateFormula
   return compileFormulaSegment(formula, context);
 }
 
+/** 文本列：写死的文字 + 只填前几行（null = 每一行都填）。 */
+export interface TemplateTextSpec {
+  /** 去掉行数控制之后的正文；`{字段名}` 原样留着，导出时按人替换。 */
+  text: string;
+  rowLimit: number | null;
+}
+
+/** 一个 `{5}` 这种纯数字的占位，只用来控制填几行，不写进格子。 */
+function isRowLimitToken(inner: string): boolean {
+  return /^\d{1,3}$/u.test(inner.trim());
+}
+
+function findFieldToken(inner: string): SalaryTemplateField | null {
+  const token = inner.trim();
+  if (!token) return null;
+  return TEMPLATE_FIELD_ALIASES[token] ?? TEMPLATE_FIELD_ALIASES[token.toLowerCase()] ?? null;
+}
+
+/**
+ * `{你好{5}}` 最外面这一对花括号是人写给人看的，剥掉再当正文；
+ * `{姓名}` 这种字段占位要留着，剥了就成了四个字「姓名」。
+ *
+ * 只有里面还套着一层花括号时才剥：`{不认识}` 得当成写错的字段名报错，
+ * 不能悄悄变成四个字「不认识」。
+ */
+function unwrapTextWrapper(raw: string): string {
+  let source = raw;
+  for (let guard = 0; guard < 3; guard += 1) {
+    if (!source.startsWith('{') || findClosingBrace(source, 0) !== source.length - 1) break;
+    const inner = source.slice(1, -1).trim();
+    if (!inner || !inner.includes('{')) break;
+    if (isRowLimitToken(inner) || findFieldToken(inner)) break;
+    source = inner;
+  }
+  return source;
+}
+
+/**
+ * 解析文本列：`你好` → 每行都填「你好」；`{你好{5}}` → 只填 5 行；
+ * `{姓名}的工资` → 按人填「张三的工资」。
+ *
+ * 写法不合法（花括号不配对、占位不是系统字段、正文为空）返回 null，
+ * 保存接口据此报错、导出时据此跳过该列，绝不再把 `{xxx}` 原样写进工资表。
+ */
+export function parseTemplateText(raw: unknown): TemplateTextSpec | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_TEMPLATE_FORMULA_LENGTH) return null;
+  if (/[\r\n]/u.test(trimmed)) return null;
+  if (!hasBalancedBraces(trimmed)) return null;
+
+  const source = unwrapTextWrapper(trimmed);
+  let text = '';
+  let rowLimit: number | null = null;
+  let index = 0;
+  while (index < source.length) {
+    const char = source[index]!;
+    if (char !== '{') {
+      text += char;
+      index += 1;
+      continue;
+    }
+    const end = findClosingBrace(source, index);
+    if (end < 0) return null;
+    const inner = source.slice(index + 1, end);
+    if (isRowLimitToken(inner)) {
+      const limit = Number(inner.trim());
+      if (!Number.isInteger(limit) || limit <= 0) return null;
+      rowLimit = limit;
+      index = end + 1;
+      continue;
+    }
+    if (!findFieldToken(inner)) return null;
+    text += `{${inner.trim()}}`;
+    index = end + 1;
+  }
+  if (!text.trim()) return null;
+  return { text, rowLimit };
+}
+
+/** 存库用：把行数控制拼回正文，读回来再解析一次就还原成同一份 spec。 */
+function serializeTemplateText(spec: TemplateTextSpec): string {
+  return spec.rowLimit === null ? spec.text : `${spec.text}{${spec.rowLimit}}`;
+}
+
+/** 文本列填在这一行的内容：`{字段名}` 换成该字段的值，其余原样。 */
+export function compileTemplateText(
+  spec: TemplateTextSpec,
+  item: SalarySheetRow,
+  index: number,
+): string {
+  const source = spec.text;
+  let output = '';
+  let cursor = 0;
+  while (cursor < source.length) {
+    const char = source[cursor]!;
+    if (char !== '{') {
+      output += char;
+      cursor += 1;
+      continue;
+    }
+    const end = findClosingBrace(source, cursor);
+    if (end < 0) {
+      output += source.slice(cursor);
+      break;
+    }
+    const field = findFieldToken(source.slice(cursor + 1, end));
+    if (!field) {
+      output += source.slice(cursor, end + 1);
+      cursor = end + 1;
+      continue;
+    }
+    const value = mappedValue(item, field, index);
+    output += value === null || value === undefined ? '' : String(value);
+    cursor = end + 1;
+  }
+  return output;
+}
+
 
 /**
  * 导出分页选项（模板路径）。与系统格式同一套规则：
@@ -351,8 +477,8 @@ interface RenderedLayout {
   headerRow: number;
   /** 「扣除工资」在哪一列；没配对应关系、表头也没认出来时为空。 */
   deductionColumn?: number;
-  /** 人工配了公式的列：这些列的值是管理员写的公式，不再自动补扣除工资。 */
-  formulaColumns?: number[];
+  /** 管理员自己写了公式 / 文本的列：这些列不自动补扣除工资。 */
+  customColumns?: number[];
   /** 列号 → 可求和的系统字段（monthDays / 工资类） */
   sumColumns: Array<{ column: number; field: keyof SalarySheetRow }>;
 }
@@ -878,11 +1004,16 @@ export function normalizeTemplateMapping(raw: unknown): TemplateColumnMapping | 
         columns[column] = field as SalaryTemplateField;
         continue;
       }
-      // 旧数据只有字段；公式是后加的，按 {formula: '...'} 存。
+      // 旧数据只有字段；公式与文本是后加的，按 {formula: '...'} / {text: '...'} 存。
       if (!field || typeof field !== 'object') continue;
-      const formula = normalizeTemplateFormula((field as { formula?: unknown }).formula);
-      if (!formula) continue;
-      columns[column] = { formula };
+      const record = field as { formula?: unknown; text?: unknown };
+      const formula = normalizeTemplateFormula(record.formula);
+      if (formula) {
+        columns[column] = { formula };
+        continue;
+      }
+      const text = parseTemplateText(record.text);
+      if (text) columns[column] = { text: serializeTemplateText(text) };
     }
   }
   return Object.keys(columns).length > 0 ? { headerRow, columns } : null;
@@ -941,7 +1072,14 @@ function renderByMapping(
   const fieldColumns = columns.filter(
     (item): item is { column: number; value: SalaryTemplateField } => typeof item.value === 'string',
   );
-  const formulaColumns = columns.filter((item) => typeof item.value !== 'string').map(({ column }) => column);
+  const customColumns = columns.filter((item) => typeof item.value !== 'string').map(({ column }) => column);
+  // 文本列先解析一次：每行都要用，别在循环里反复解字符串。
+  const textSpecs = new Map<number, TemplateTextSpec>();
+  for (const { column, value } of columns) {
+    if (typeof value === 'string' || !('text' in value)) continue;
+    const spec = parseTemplateText(value.text);
+    if (spec) textSpecs.set(column, spec);
+  }
   // 公式里写 {扣除工资} 这类字段名时，要知道它配在哪一列。
   const fieldColumnIndex = new Map<SalaryTemplateField, number>();
   for (const item of fieldColumns) fieldColumnIndex.set(item.value, item.column);
@@ -974,10 +1112,18 @@ function renderByMapping(
       if (typeof value === 'string') {
         const fieldValue = mappedValue(item, value, index);
         cell.value = fieldValue === null || fieldValue === undefined ? '' : fieldValue;
-      } else {
-        // 公式列：{列字母}、{字段名}、{if(...){...}} 都按这一行的实际行号展开。
-        cell.value = { formula: compileTemplateFormula(value.formula, { rowNumber, resolveField }) };
+        continue;
       }
+      if ('text' in value) {
+        // 文本列：每行都填同一段文字；写了 {你好{5}} 就只填前 5 行，后面留空。
+        const spec = textSpecs.get(column);
+        if (!spec) continue;
+        if (spec.rowLimit !== null && index >= spec.rowLimit) continue;
+        cell.value = compileTemplateText(spec, item, index);
+        continue;
+      }
+      // 公式列：{列字母}、{字段名}、{if(...){...}} 都按这一行的实际行号展开。
+      cell.value = { formula: compileTemplateFormula(value.formula, { rowNumber, resolveField }) };
     }
     rowNumber += 1;
   }
@@ -993,7 +1139,7 @@ function renderByMapping(
     dataStartRow,
     headerRow: mapping.headerRow,
     deductionColumn: fieldColumns.find(({ value }) => value === 'deductionSalary')?.column,
-    formulaColumns,
+    customColumns,
     sumColumns: fieldColumns
       .filter(({ value }) => sumFields.includes(value))
       .map(({ column, value }) => ({ column, field: value as keyof SalarySheetRow })),
@@ -1081,8 +1227,8 @@ function applyDeductionToFinalFormulas(
       : null;
 
     for (const targetColumn of targets) {
-      // 管理员自己写了公式的列，按他的写法来，不再自动追加「- 扣除工资」。
-      if (layout.formulaColumns?.includes(targetColumn)) continue;
+      // 管理员自己写了公式 / 文本的列，按他的写法来，不再自动追加「- 扣除工资」。
+      if (layout.customColumns?.includes(targetColumn)) continue;
       const cell = row.getCell(targetColumn);
       const formula = formulaOf(cell);
       if (!formula) continue;

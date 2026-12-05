@@ -610,6 +610,32 @@ async function refreshSalaryExportPagingEntries(pool: Pool): Promise<void> {
 }
 
 /**
+ * 模板对应关系改成「= 开头才算公式，否则按文本填」：
+ * 说明与占位提示按旧值刷新一遍，免得旧文案继续告诉管理员不写等号也是公式。
+ */
+async function refreshSalaryTemplateTextEntries(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  if (!(await tableExists(pool, 'language_entry'))) return;
+
+  await applyLanguageOverrides(pool, [
+    [
+      'layout.salary.settings.mappingFormulaHint',
+      'zh',
+      '下拉右侧可直接写 Excel 公式（先把下拉设为「不填写」）：花括号里的列字母或字段名代表本行的这一格，行号会自动补上；还支持 if 条件判断，else 可省略。',
+      '下拉右侧可直接写内容（先把下拉设为「不填写」）：以 = 开头的按 Excel 公式写入，花括号里的列字母或字段名代表本行的这一格，行号会自动补上，还支持 if 条件判断（else 可省略）；不以 = 开头的按文本写入，每个人那一行都填这段文字，只想填前几行就照示例把行数写在花括号里。',
+    ],
+    [
+      'layout.salary.settings.mappingFormulaHint',
+      'en',
+      'You can also type an Excel formula on the right (set the dropdown to Leave blank first): a column letter or field name in braces refers to this cell on the current row, and the row number is filled in automatically. An if condition is supported too, and else is optional.',
+      'Type the content on the right (set the dropdown to Leave blank first): text starting with = is written as an Excel formula, where a column letter or field name in braces refers to this cell on the current row and the row number is filled in automatically; if conditions are supported and else is optional. Anything else is written as plain text on every row — to fill only the first few rows, put the row count in braces as in the example.',
+    ],
+    ['layout.salary.settings.mappingFormulaPlaceholder', 'zh', 'Excel 公式', 'Excel 公式或文本'],
+    ['layout.salary.settings.mappingFormulaPlaceholder', 'en', 'Excel formula', 'Excel formula or text'],
+  ]);
+}
+
+/**
  * 模板公式说明从「只支持 {列字母}」扩成「字段名 + if 判断」：
  * 词条是新增的（INSERT IGNORE 已补），这里再把已入库的旧说明按 key 直接覆盖。
  *
@@ -2178,6 +2204,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-05-sync-salary-template-formula-entries', run: syncLanguageSeedEntries },
   // 公式说明扩成「字段名 + if 判断」：已入库的旧说明按 key 覆盖成新口径。
   { name: '2026-12-05-refresh-salary-template-formula-entries', run: refreshSalaryTemplateFormulaEntries },
+  // 公式要带 = 才算公式、不带 = 按文本填（可写 {你好{5}} 限定行数）：说明与占位按旧值刷新。
+  { name: '2026-12-05-refresh-salary-template-text-entries', run: refreshSalaryTemplateTextEntries },
 ];
 
 /**

@@ -132,6 +132,8 @@ export interface SalaryTemplateMappingColumn {
   field: SalaryTemplateField | null;
   /** 公式列：`{I}` 这类占位符在导出时换成当前行，如 `=ROUND({I}*{J},0)` */
   formula: string | null;
+  /** 文本列：每行都填这段文字，`{字段名}` 按人替换，`{你好{5}}` 只填 5 行 */
+  text: string | null;
 }
 
 export interface SalaryTemplateMappingResult {
@@ -158,8 +160,16 @@ export function fetchSalaryTemplateMapping(id: number): Promise<SalaryTemplateMa
   });
 }
 
-/** 一列要填的内容：系统字段，或者一条带 `{列字母}` 占位符的公式。 */
-export type SalaryTemplateMappingValue = SalaryTemplateField | { formula: string };
+/**
+ * 一列要填的内容：
+ *   · 系统字段；
+ *   · `{ formula }` —— 以 `=` 开头的 Excel 公式，`{列字母}` / `{字段名}` 按行展开；
+ *   · `{ text }` —— 不以 `=` 开头的固定文字，每行都填，`{你好{5}}` 只填 5 行。
+ */
+export type SalaryTemplateMappingValue =
+  | SalaryTemplateField
+  | { formula: string }
+  | { text: string };
 
 /** 保存整表的列对应关系：key 是列号（1 起）。 */
 export function saveSalaryTemplateMapping(

@@ -16,7 +16,9 @@ import {
   columnLetter,
   compileTemplateFormula,
   extractTemplateHeader,
+  normalizeTemplateFormula,
   normalizeTemplateMapping,
+  parseTemplateText,
   renderSalaryWorkbook,
   suggestTemplateField,
   type SalarySheetRow,
@@ -212,13 +214,15 @@ async function loadTemplate(id: number): Promise<LoadedTemplate> {
   };
 }
 
-/** 「对应关系」弹窗的一行：模板列 + 已配的字段，或者一条公式。 */
+/** 「对应关系」弹窗的一行：模板列 + 已配的字段，或者一条公式 / 一段文本。 */
 export interface SalaryTemplateMappingColumn {
   column: number;
   label: string;
   field: SalaryTemplateField | null;
   /** 公式列：`{I}` 这类占位符导出时换成当前行，如 `=ROUND({I}*{J},0)` */
   formula: string | null;
+  /** 文本列：每行都填这段文字，`{字段名}` 按人替换，`{你好{5}}` 只填 5 行 */
+  text: string | null;
 }
 
 export interface SalaryTemplateMappingView {
@@ -241,13 +245,21 @@ export async function getSalaryTemplateMapping(id: number): Promise<SalaryTempla
 
   const columns = header.columns.map((item) => {
     const saved = mapping?.columns[item.column];
-    // 公式列不再给字段建议：这一列已经不是「填哪个字段」了。
-    const formula = saved && typeof saved === 'object' ? saved.formula : null;
+    // 公式 / 文本列不再给字段建议：这一列已经不是「填哪个字段」了。
+    const custom = saved && typeof saved === 'object' ? saved : null;
+    const formula = custom && 'formula' in custom ? custom.formula : null;
+    const text = custom && 'text' in custom ? custom.text : null;
     return {
       column: item.column,
       label: item.label,
-      field: formula ? null : typeof saved === 'string' ? saved : suggestTemplateField(item.label),
+      field:
+        formula || text
+          ? null
+          : typeof saved === 'string'
+            ? saved
+            : suggestTemplateField(item.label),
       formula,
+      text,
     };
   });
 
@@ -283,6 +295,29 @@ export async function saveSalaryTemplateMapping(
     throw new ApiError('同一项内容不能对应到多列，请检查后重试');
   }
 
+  // 文本列先看写法：花括号里的字段名写错、行数写成 0 都要在保存时拦住，
+  // 别等导出几十人的表时才发现这一列整列没填。
+  const rawColumns = input.columns;
+  if (rawColumns && typeof rawColumns === 'object') {
+    for (const [key, value] of Object.entries(rawColumns as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object') continue;
+      const record = value as { formula?: unknown; text?: unknown };
+      const column = Number(key);
+      const where = Number.isInteger(column) && column > 0 ? columnLetter(column) : key;
+      if (record.formula !== undefined) {
+        // 公式写成 `=` 或花括号不配对时归一会把它丢掉；悄悄少一列比报错更难查。
+        if (!normalizeTemplateFormula(record.formula)) {
+          throw new ApiError(`第 ${where} 列的公式写法不对：以 = 开头、花括号成对、不要换行`);
+        }
+        continue;
+      }
+      if (parseTemplateText(record.text)) continue;
+      throw new ApiError(
+        `第 ${where} 列的文本写法不对：花括号里只能写系统字段名（如 {姓名}），只想填前几行写成 {你好{5}}`,
+      );
+    }
+  }
+
   // 公式按第 1 行试编译一次：字段名写错、引用了还没配列的字段，
   // 保存时就说清楚，别等到导出几十人的表时才炸。
   const fieldColumns = new Map<SalaryTemplateField, number>();
@@ -291,6 +326,8 @@ export async function saveSalaryTemplateMapping(
   }
   for (const value of Object.values(mapping.columns)) {
     if (typeof value !== 'object') continue;
+    // 文本列在归一那一步已经解析过，这里只管公式。
+    if ('text' in value) continue;
     compileTemplateFormula(value.formula, {
       rowNumber: 1,
       resolveField: (field) => {

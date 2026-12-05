@@ -330,8 +330,10 @@ interface MappingRow {
   /** 空串 = 不填写（这一列导出时保持原样） */
   field: SalaryTemplateField | '';
   /**
-   * 公式列：`{I}` 表示本行的 I 列，导出时按行号展开成 `I30`、`I40`。
-   * 与 field 互斥：填了公式就不再选字段。
+   * 右侧输入框的内容，两种写法：
+   *   · `=` 开头 = Excel 公式，`{I}` 表示本行的 I 列，导出时按行号展开成 `I30`、`I40`；
+   *   · 不以 `=` 开头 = 固定文本，每行都填这段字；`{你好{5}}` 只填 5 行。
+   * 与 field 互斥：填了这里就不再选字段。
    */
   formula: string;
 }
@@ -368,7 +370,10 @@ async function openMapping(item: SalaryTemplateItem): Promise<void> {
       column: column.column,
       label: column.label,
       field: column.field ?? '',
-      formula: column.formula ?? '',
+      // 库里存的公式不带等号，摆到输入框里要还原成 `=...`，不然会被当成文本。
+      formula: column.formula
+        ? `=${column.formula.replace(/^=/u, '')}`
+        : (column.text ?? ''),
     }));
   } catch (error) {
     // 读不到表头就没法配（多半是模板结构特殊）：说清楚并关掉，不留一个空弹窗。
@@ -387,8 +392,10 @@ async function saveMapping(): Promise<void> {
   const columns: Record<number, SalaryTemplateMappingValue> = {};
   for (const row of mappingRows.value) {
     const formula = row.formula.trim();
-    // 公式优先：一列只能填一种，输入框里有内容就忽略下拉。
-    if (formula) columns[row.column] = { formula };
+    // 一列只能填一种，输入框里有内容就忽略下拉。
+    // 以 `=` 开头是 Excel 公式，其余按固定文本写进格子。
+    if (formula.startsWith('=')) columns[row.column] = { formula };
+    else if (formula) columns[row.column] = { text: formula };
     else if (row.field) columns[row.column] = row.field;
   }
   if (Object.keys(columns).length === 0) {
@@ -1233,7 +1240,8 @@ onMounted(() => {
       <!-- 示例原样展示（v-pre）：花括号不能被 Vue 当模板解析；字段名用服务端认的中文写法 -->
       <div v-pre class="mapping-formula-example">
         <code>=ROUND({I}*{J},0)</code>
-        <code>{if(扣除工资&gt;0){-{扣除工资}}}</code>
+        <code>={if(扣除工资&gt;0){-{扣除工资}}}</code>
+        <code>{你好{5}}</code>
       </div>
 
       <div v-loading="mappingLoading" class="mapping-list">
@@ -1255,7 +1263,7 @@ onMounted(() => {
             />
           </ElSelect>
           <ElInput
-            :model-value="row.field ? `{${t(MAPPING_FIELD_LABELS[row.field])}}` : row.formula"
+            :model-value="row.field ? `={${t(MAPPING_FIELD_LABELS[row.field])}}` : row.formula"
             class="mapping-formula"
             :placeholder="t('layout.salary.settings.mappingFormulaPlaceholder')"
             :readonly="Boolean(row.field)"
