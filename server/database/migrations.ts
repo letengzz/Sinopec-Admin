@@ -1932,6 +1932,22 @@ async function addSalaryTemplateMappingColumn(pool: Pool): Promise<void> {
   }
 }
 
+/**
+ * 工资导出模板按项目区分：模板表加 `department_id`。
+ *
+ * 老模板一律置 0（通用）：升级后所有项目都还看得到、导得出来，
+ * 想归到某个项目就删掉重新上传 —— 版式归属只有上传的人知道，系统猜不出来。
+ */
+async function addSalaryTemplateDepartment(pool: Pool): Promise<void> {
+  if (!(await tableExists(pool, 'salary_export_template'))) return;
+
+  if (!(await hasColumn(pool, 'salary_export_template', 'department_id'))) {
+    await pool.query(
+      "ALTER TABLE `salary_export_template` ADD COLUMN `department_id` int unsigned NOT NULL DEFAULT 0 COMMENT '模板归属项目 department.id（顶级项目），0 = 通用模板' AFTER `mapping`",
+    );
+  }
+}
+
 const MIGRATIONS: readonly Migration[] = [
   { name: '2026-11-15-drop-user-type', run: dropUserType },
   { name: '2026-11-15-add-user-department', run: addUserDepartment },
@@ -2119,6 +2135,10 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-05-salary-export-paging-entries', run: refreshSalaryExportPagingEntries },
   // 考勤设置新增「导出分页」：每页人数相关文案（纯新增，INSERT IGNORE 即可）。
   { name: '2026-12-05-sync-attendance-export-paging-entries', run: syncLanguageSeedEntries },
+  // 工资导出模板按项目区分：模板表加 department_id（旧模板置 0 = 通用）。
+  { name: '2026-12-05-salary-template-department', run: addSalaryTemplateDepartment },
+  // 模板按项目区分的说明与「通用」标签文案（纯新增，INSERT IGNORE 即可）。
+  { name: '2026-12-05-sync-salary-template-scope-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

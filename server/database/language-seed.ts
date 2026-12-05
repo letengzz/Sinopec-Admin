@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1394 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1397 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -957,7 +957,9 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.settings.summaryPickHint', module: 'layout', zh: '勾选要参与小计的列；导出时每段末尾会加一行小计，只统计这一段的数据。', en: 'Pick the numeric columns to total; a subtotal row is appended after each segment, summing only that segment.' },
   { key: 'layout.salary.settings.summaryPicked', module: 'layout', zh: '小计列：{fields}', en: 'Subtotal columns: {fields}' },
   { key: 'layout.salary.settings.templateEmpty', module: 'layout', zh: '还没有上传模板，导出时使用系统默认格式', en: 'No template uploaded yet; exports use the built-in format' },
+  { key: 'layout.salary.settings.templateGlobal', module: 'layout', zh: '通用', en: 'Shared' },
   { key: 'layout.salary.settings.templateHint', module: 'layout', zh: '上传工资表模板后，导出会按模板表头（姓名 / 项目 / 职位 / 考勤工资 / 考勤工时 / 最终工资）填数，保留单位原有版式；不选模板时使用系统默认格式。', en: 'After uploading a payroll template, exports fill rows under the headers (name / project / position / daily wage / hours / final salary) and keep your own layout. Without a template the built-in format is used.' },
+  { key: 'layout.salary.settings.templateProjectHint', module: 'layout', zh: '模板按项目区分：列表跟随页面上方的项目筛选，只显示该项目的模板和通用模板；选「全部项目」时显示所有项目的模板。', en: 'Templates are scoped by project: the list follows the project filter above and shows that project\'s templates plus shared ones. With All projects selected, every template is listed with its project.' },
   { key: 'layout.salary.settings.templateSystem', module: 'layout', zh: '系统默认格式', en: 'Built-in format' },
   { key: 'layout.salary.settings.templateTitle', module: 'layout', zh: '导出模板', en: 'Export template' },
   { key: 'layout.salary.settings.templateUse', module: 'layout', zh: '导出使用', en: 'Export with' },
@@ -965,6 +967,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.settings.timeTitle', module: 'layout', zh: '上下班时间与容错', en: 'Work hours and tolerance' },
   { key: 'layout.salary.settings.title', module: 'layout', zh: '工资设置', en: 'Payroll settings' },
   { key: 'layout.salary.settings.upload', module: 'layout', zh: '上传模板', en: 'Upload template' },
+  { key: 'layout.salary.settings.uploadNeedProject', module: 'layout', zh: '先在页面上方选择项目，再上传该项目的模板', en: 'Pick a project above before uploading a template for it' },
   { key: 'layout.salary.settings.uploaded', module: 'layout', zh: '模板已上传：{name}', en: 'Template uploaded: {name}' },
   { key: 'layout.salary.settingsTodo', module: 'layout', zh: '工资设置还没做，先按用户管理里维护的工资字段展示。', en: 'Payroll settings are not available yet. Values come from the salary fields in user management.' },
   { key: 'layout.salary.stateAll', module: 'layout', zh: '全部状态', en: 'All statuses' },

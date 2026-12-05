@@ -45,6 +45,10 @@ export interface SalaryTemplateMeta {
   creatorName: string;
   /** 是否已经配过列对应关系：配过就按配置填，没配则按表头文字自动识别 */
   mapped: boolean;
+  /** 模板归属项目（顶级 department.id）；0 = 通用，所有项目都看得到 */
+  departmentId: number;
+  /** 归属项目名；通用模板为空串 */
+  departmentName: string;
 }
 
 interface TemplateRow extends RowDataPacket {
@@ -55,6 +59,8 @@ interface TemplateRow extends RowDataPacket {
   create_time: number;
   creator_name: string;
   mapped: number | null;
+  department_id: number | null;
+  department_name: string | null;
 }
 
 function toMeta(row: TemplateRow): SalaryTemplateMeta {
@@ -66,16 +72,29 @@ function toMeta(row: TemplateRow): SalaryTemplateMeta {
     createTime: Number(row.create_time ?? 0),
     creatorName: String(row.creator_name ?? ''),
     mapped: Number(row.mapped ?? 0) > 0,
+    departmentId: Number(row.department_id ?? 0),
+    departmentName: String(row.department_name ?? ''),
   };
 }
 
-/** 模板列表：新的在前，设置里默认选第一个。 */
-export async function listSalaryTemplates(): Promise<SalaryTemplateMeta[]> {
+/**
+ * 模板列表：新的在前，设置里默认选第一个。
+ *
+ * 传了项目就只回「这个项目的 + 通用（0）」：每个项目的工资表版式不同，
+ * 混在一起选很容易把 A 项目的表发给 B 项目。不传 / 0 = 全部（设置里「全部项目」视图）。
+ */
+export async function listSalaryTemplates(departmentId = 0): Promise<SalaryTemplateMeta[]> {
   const pool = getPool();
+  const projectId = Number(departmentId) > 0 ? Math.round(Number(departmentId)) : 0;
   const [rows] = await pool.query<TemplateRow[]>(
-    `SELECT \`id\`,\`name\`,\`file_name\`,\`size\`,\`create_time\`,\`creator_name\`,
-            (COALESCE(\`mapping\`, '') <> '') AS \`mapped\`
-       FROM \`salary_export_template\` ORDER BY \`id\` DESC`,
+    `SELECT t.\`id\`,t.\`name\`,t.\`file_name\`,t.\`size\`,t.\`create_time\`,t.\`creator_name\`,
+            (COALESCE(t.\`mapping\`, '') <> '') AS \`mapped\`,
+            t.\`department_id\`,COALESCE(d.\`name\`, '') AS \`department_name\`
+       FROM \`salary_export_template\` t
+       LEFT JOIN \`department\` d ON d.\`id\` = t.\`department_id\`
+      ${projectId > 0 ? 'WHERE t.`department_id` IN (0, ?)' : ''}
+      ORDER BY t.\`id\` DESC`,
+    projectId > 0 ? [projectId] : [],
   );
   return rows.map(toMeta);
 }
@@ -94,6 +113,7 @@ export async function saveSalaryTemplate(
   buffer: Buffer,
   fileName: string,
   admin: { id: number; username: string; nickname?: string },
+  departmentId = 0,
 ): Promise<SalaryTemplateMeta> {
   if (buffer.length === 0) throw new ApiError('文件内容为空');
   if (buffer.length > MAX_SALARY_TEMPLATE_BYTES) {
@@ -102,6 +122,18 @@ export async function saveSalaryTemplate(
   assertWorkbookBuffer(buffer, fileName);
 
   const pool = getPool();
+  const projectId = Number(departmentId) > 0 ? Math.round(Number(departmentId)) : 0;
+  let departmentName = '';
+  if (projectId > 0) {
+    const [deptRows] = await pool.query<Array<{ name: string } & RowDataPacket>>(
+      'SELECT `name` FROM `department` WHERE `id` = ? LIMIT 1',
+      [projectId],
+    );
+    const dept = deptRows[0];
+    if (!dept) throw new ApiError('模板所属项目不存在，请刷新页面重试');
+    departmentName = String(dept.name ?? '');
+  }
+
   const [countRows] = await pool.query<Array<{ total: number } & RowDataPacket>>(
     'SELECT COUNT(*) AS `total` FROM `salary_export_template`',
   );
@@ -113,8 +145,8 @@ export async function saveSalaryTemplate(
   const ts = nowSeconds();
   const creatorName = (admin.nickname || admin.username).slice(0, 50);
   const [result] = await pool.query<ResultSetHeader>(
-    'INSERT INTO `salary_export_template` (`name`,`file_name`,`content`,`size`,`creator_id`,`creator_name`,`create_time`) VALUES (?,?,?,?,?,?,?)',
-    [name, fileName.slice(0, 200), buffer, buffer.length, admin.id, creatorName, ts],
+    'INSERT INTO `salary_export_template` (`name`,`file_name`,`content`,`size`,`department_id`,`creator_id`,`creator_name`,`create_time`) VALUES (?,?,?,?,?,?,?,?)',
+    [name, fileName.slice(0, 200), buffer, buffer.length, projectId, admin.id, creatorName, ts],
   );
 
   return {
@@ -126,6 +158,8 @@ export async function saveSalaryTemplate(
     creatorName,
     // 刚上传的模板还没配对应关系，设置里会出现「对应关系」按钮等人工确认。
     mapped: false,
+    departmentId: projectId,
+    departmentName,
   };
 }
 
@@ -142,13 +176,17 @@ export async function deleteSalaryTemplate(id: number): Promise<void> {
 interface LoadedTemplate {
   content: Buffer;
   mapping: TemplateColumnMapping | null;
+  /** 模板归属项目；0 = 通用 */
+  departmentId: number;
 }
 
 /** 取模板原件与已保存的对应关系。对应关系存 JSON 文本，解析不了就按「没配」处理。 */
 async function loadTemplate(id: number): Promise<LoadedTemplate> {
   const pool = getPool();
-  const [rows] = await pool.query<Array<{ content: Buffer; mapping: string | null } & RowDataPacket>>(
-    'SELECT `content`,`mapping` FROM `salary_export_template` WHERE `id` = ?',
+  const [rows] = await pool.query<
+    Array<{ content: Buffer; mapping: string | null; department_id: number | null } & RowDataPacket>
+  >(
+    'SELECT `content`,`mapping`,`department_id` FROM `salary_export_template` WHERE `id` = ?',
     [id],
   );
   const row = rows[0];
@@ -165,7 +203,11 @@ async function loadTemplate(id: number): Promise<LoadedTemplate> {
       parsed = null;
     }
   }
-  return { content, mapping: normalizeTemplateMapping(parsed) };
+  return {
+    content,
+    mapping: normalizeTemplateMapping(parsed),
+    departmentId: Number(row.department_id ?? 0),
+  };
 }
 
 /** 「对应关系」弹窗的一行：模板列 + 已配 / 建议的字段。 */
@@ -273,6 +315,14 @@ export async function buildSalaryTemplateExport(
   if (rows.length === 0) throw new ApiError('没有符合当前筛选条件的工资数据可导出');
 
   const template = await loadTemplate(templateId);
+  // 模板按项目区分：拿别的项目的版式导本项目的表，签名栏、列口径全是错的，直接拦住。
+  if (
+    template.departmentId > 0 &&
+    Number(query.departmentId) > 0 &&
+    template.departmentId !== Number(query.departmentId)
+  ) {
+    throw new ApiError('该模板属于其他项目，请选择本项目的模板');
+  }
 
   // 只有映射里勾了身份证 / 银行卡这类字段才去解密：平时不碰这几列。
   const needsExtras =

@@ -99,9 +99,36 @@ const settingsVisible = ref(false);
 const templates = ref<SalaryTemplateItem[]>([]);
 const templateLoading = ref(false);
 const templateUploading = ref(false);
-/** 导出使用的模板 id：0 = 系统默认格式。存本地，换页面不用每次重选。 */
-const selectedTemplateId = useStorage<number>('nomi-salary-template', 0);
+/**
+ * 导出使用哪个模板：按项目各记一份，跟着页面上的项目筛选走。
+ *
+ * 键是项目 id（0 = 「全部项目」视图）。不同项目的工资表版式不一样，
+ * 共用一个 id 迟早会出现「切到 B 项目还用着 A 项目的模板」。
+ */
+const templateSelection = useStorage<Record<string, number>>('nomi-salary-template-by-project', {});
+const templateKey = computed(() => String(state.departmentId));
+const selectedTemplateId = computed<number>({
+  get: () => templateSelection.value[templateKey.value] ?? 0,
+  set: (value) => {
+    templateSelection.value = { ...templateSelection.value, [templateKey.value]: value };
+  },
+});
 const draftTemplateId = ref(0);
+
+/**
+ * 「导出使用」里能选的模板：
+ *   · 筛选了项目 → 本项目的模板 + 通用模板；
+ *   · 全部项目 → 只留通用模板 —— 一张项目的版式套到所有项目上，签名栏和列口径都不对。
+ */
+const selectableTemplates = computed(() =>
+  state.departmentId > 0 ? templates.value : templates.value.filter((item) => item.departmentId === 0),
+);
+
+// 升级前只存了一个全局选择：先把它当成「全部项目」视图的选择，别让人突然回到系统格式。
+const legacyTemplateId = useStorage<number>('nomi-salary-template', 0);
+if (legacyTemplateId.value > 0 && !templateSelection.value['0']) {
+  templateSelection.value = { ...templateSelection.value, '0': legacyTemplateId.value };
+}
 
 // --- 导出规则（每页条数 / 每页小计）-------------------------------------------
 //
@@ -151,13 +178,20 @@ const activeSummaryFields = computed(() => normalizeSummaryFields(summaryFields.
 async function loadTemplates(): Promise<void> {
   templateLoading.value = true;
   try {
-    const result = await fetchSalaryTemplates();
+    // 按当前筛选的项目取：接口只回「本项目的 + 通用模板」；全部项目时回全部。
+    const result = await fetchSalaryTemplates(state.departmentId);
     templates.value = result.list;
-    // 之前选的模板被删了：静默回落到默认格式，别让导出一直报「模板不存在」。
-    if (draftTemplateId.value !== 0 && !result.list.some((item) => item.id === draftTemplateId.value)) {
+    // 之前选的模板被删了、换了项目、或「全部项目」下选了项目模板：静默回落到默认格式。
+    if (
+      draftTemplateId.value !== 0 &&
+      !selectableTemplates.value.some((item) => item.id === draftTemplateId.value)
+    ) {
       draftTemplateId.value = 0;
     }
-    if (selectedTemplateId.value !== 0 && !result.list.some((item) => item.id === selectedTemplateId.value)) {
+    if (
+      selectedTemplateId.value !== 0 &&
+      !selectableTemplates.value.some((item) => item.id === selectedTemplateId.value)
+    ) {
       selectedTemplateId.value = 0;
     }
   } catch {
@@ -201,9 +235,14 @@ async function runTemplateUpload(file: File): Promise<void> {
     ElMessage.error(t('layout.salary.settings.formats'));
     return;
   }
+  // 模板按项目区分：「全部项目」视图下不知道该归给谁，先让人筛一个项目。
+  if (state.departmentId <= 0) {
+    ElMessage.warning(t('layout.salary.settings.uploadNeedProject'));
+    return;
+  }
   templateUploading.value = true;
   try {
-    const created = await uploadSalaryTemplate(file);
+    const created = await uploadSalaryTemplate(file, state.departmentId);
     templates.value = [created, ...templates.value];
     // 刚传的模板八成就是这次要用的：直接选中，省一次点击。
     draftTemplateId.value = created.id;
@@ -761,11 +800,19 @@ function search(): void {
   void load();
 }
 
+/** 换项目 = 换一套模板：列表和模板都重新取，导出用的模板按项目各自记着。 */
+function changeProject(): void {
+  void loadTemplates();
+  void load();
+}
+
 function reset(): void {
   state.keyword = '';
   state.departmentId = 0;
   state.salaryState = '';
   monthDate.value = new Date();
+  // 项目回到「全部」，模板列表也要跟着回到全部项目。
+  void loadTemplates();
   void load();
 }
 
@@ -798,7 +845,7 @@ async function onExport(): Promise<void> {
       summaryEnabled: summaryEnabled.value === true,
       summaryFields: JSON.stringify(activeSummaryFields.value),
       // 0 / 已删除模板都按系统格式导出：宁可版式普通，也不要一份导不出来的表。
-      templateId: templates.value.some((item) => item.id === selectedTemplateId.value)
+      templateId: selectableTemplates.value.some((item) => item.id === selectedTemplateId.value)
         ? selectedTemplateId.value
         : 0,
     });
@@ -837,7 +884,7 @@ onMounted(() => {
           v-model="state.departmentId"
           :loading="projectLoading"
           class="filter-select"
-          @change="search"
+          @change="changeProject"
         >
           <ElOption :label="t('layout.salary.projectAll')" :value="0" />
           <ElOption
@@ -1088,6 +1135,8 @@ onMounted(() => {
       <div class="settings-section">
         <h3 class="settings-title">{{ t('layout.salary.settings.templateTitle') }}</h3>
         <p class="settings-hint">{{ t('layout.salary.settings.templateHint') }}</p>
+        <!-- 模板按项目区分：列表跟着页面上方的项目筛选走，不同项目各用各的版式。 -->
+        <p class="settings-hint">{{ t('layout.salary.settings.templateProjectHint') }}</p>
         <div class="template-upload">
           <ElUpload
             action="#"
@@ -1095,25 +1144,42 @@ onMounted(() => {
             multiple
             :auto-upload="false"
             :show-file-list="false"
-            :disabled="templateUploading"
+            :disabled="templateUploading || state.departmentId <= 0"
             :on-change="onTemplateChange"
           >
-            <ElButton :loading="templateUploading">{{ t('layout.salary.settings.upload') }}</ElButton>
+            <ElButton :loading="templateUploading" :disabled="state.departmentId <= 0">
+              {{ t('layout.salary.settings.upload') }}
+            </ElButton>
           </ElUpload>
-          <span class="settings-hint">{{ t('layout.salary.settings.formats') }}</span>
+          <span class="settings-hint">
+            {{
+              state.departmentId > 0
+                ? t('layout.salary.settings.formats')
+                : t('layout.salary.settings.uploadNeedProject')
+            }}
+          </span>
         </div>
 
         <div class="template-pick">
           <span class="template-pick-label">{{ t('layout.salary.settings.templateUse') }}</span>
           <ElSelect v-model="draftTemplateId" class="template-select">
             <ElOption :label="t('layout.salary.settings.templateSystem')" :value="0" />
-            <ElOption v-for="item in templates" :key="item.id" :label="item.name" :value="item.id" />
+            <ElOption
+              v-for="item in selectableTemplates"
+              :key="item.id"
+              :label="item.name"
+              :value="item.id"
+            />
           </ElSelect>
         </div>
 
         <ul v-if="templates.length" class="template-list">
           <li v-for="item in templates" :key="item.id" class="template-item">
             <span class="template-name" :title="item.fileName">{{ item.name }}</span>
+            <!-- 通用模板（升级前上传的）对所有项目可见，单独标出来免得误会成项目模板。 -->
+            <em class="template-scope">
+              {{ item.departmentId > 0 ? item.departmentName : t('layout.salary.settings.templateGlobal') }}
+            </em>
             <em class="template-meta">
               {{ formatSize(item.size) }} · {{ item.creatorName || '—' }}
             </em>
@@ -1789,6 +1855,19 @@ onMounted(() => {
   font-size: 12px;
   font-style: normal;
   white-space: nowrap;
+}
+
+/* 模板归属项目的小标签：与「文件大小 · 上传人」区分开，别混成一段文字。 */
+.template-scope {
+  flex: none;
+  padding: 1px 8px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 18px;
+  white-space: nowrap;
+  background: var(--bg-subtle);
+  border-radius: 9px;
 }
 
 .template-remove {

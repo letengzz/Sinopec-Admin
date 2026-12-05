@@ -104,6 +104,10 @@ export interface SalaryTemplateItem {
   creatorName: string;
   /** 是否已配置「对应关系」：配过就按配置填，没配按表头文字自动识别 */
   mapped: boolean;
+  /** 模板归属项目（顶级部门 id）；0 = 通用模板 */
+  departmentId: number;
+  /** 归属项目名；通用模板为空串 */
+  departmentName: string;
 }
 
 /** 「对应关系」里可选的系统字段：顺序与下拉一致。 */
@@ -136,8 +140,13 @@ export interface SalaryTemplateMappingResult {
   saved: boolean;
 }
 
-export function fetchSalaryTemplates(): Promise<{ list: SalaryTemplateItem[] }> {
-  return apiFetch<{ list: SalaryTemplateItem[] }>('/api/admin/salary/templates');
+/**
+ * 模板列表：带项目 id 只回该项目的模板 + 通用模板；不带 = 全部项目。
+ */
+export function fetchSalaryTemplates(departmentId = 0): Promise<{ list: SalaryTemplateItem[] }> {
+  return apiFetch<{ list: SalaryTemplateItem[] }>('/api/admin/salary/templates', {
+    query: departmentId > 0 ? { departmentId } : {},
+  });
 }
 
 /** 读模板表头 + 已保存（或建议）的列对应关系。 */
@@ -159,9 +168,10 @@ export function saveSalaryTemplateMapping(
   });
 }
 
-export function uploadSalaryTemplate(file: File): Promise<SalaryTemplateItem> {
+export function uploadSalaryTemplate(file: File, departmentId: number): Promise<SalaryTemplateItem> {
   const form = new FormData();
   form.append('file', file);
+  form.append('departmentId', String(departmentId));
   return apiFetch<SalaryTemplateItem>('/api/admin/salary/templates', {
     method: 'POST',
     body: form,

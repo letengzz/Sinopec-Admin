@@ -364,6 +364,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     \`content\` longblob NOT NULL COMMENT 'xlsx 原件',
     \`size\` int unsigned NOT NULL DEFAULT 0 COMMENT '文件字节数',
     \`mapping\` text NULL COMMENT '列对应关系 JSON：{headerRow, columns:{列号:字段}}，空 = 按表头文字自动识别',
+    \`department_id\` int unsigned NOT NULL DEFAULT 0 COMMENT '模板归属项目 department.id（顶级项目），0 = 通用模板',
     \`creator_id\` int unsigned NOT NULL DEFAULT 0,
     \`creator_name\` varchar(50) NOT NULL DEFAULT '',
     \`create_time\` bigint NOT NULL DEFAULT 0,
