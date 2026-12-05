@@ -94,6 +94,60 @@ function normalizePageLimit(value: unknown): number {
 }
 
 /**
+ * 导出分页选项。列表永远不分页，这一组只作用于导出的 xlsx：
+ * 按 pageSize 分一段；勾了小计就在每段后插一行，否则插打印分页符。
+ */
+export interface SalaryExportPaging {
+  /** 每段条数；-1 = 不分段 */
+  pageSize: number;
+  summaryEnabled: boolean;
+  summaryFields: SalarySummaryField[];
+  /** 系统默认格式没有真正的打印分页符：用它写一行可见的「第 N 页」分隔标记 */
+  pageBreakLabel?: string;
+}
+
+/** 服务端小计口径与页面共用同一套字段与求和规则，避免两处算出不同的数。 */
+export type SalarySummaryField =
+  | 'attendanceSalary'
+  | 'actualSalary'
+  | 'deductionSalary'
+  | 'monthDays'
+  | 'finalSalary'
+  | 'actualFinalSalary'
+  | 'diff';
+
+const EXPORT_SUMMARY_FIELDS: readonly SalarySummaryField[] = [
+  'attendanceSalary',
+  'actualSalary',
+  'deductionSalary',
+  'monthDays',
+  'finalSalary',
+  'actualFinalSalary',
+  'diff',
+];
+
+/** 解析导出分页参数：脏值一律退化成「不分段 + 不勾小计」，不让导出失败。 */
+export function normalizeSalaryExportPaging(raw: Record<string, unknown>): SalaryExportPaging {
+  const pageSize = normalizePageLimit(raw.pageSize ?? NO_PAGINATION_LIMIT);
+  let fields: SalarySummaryField[] = [];
+  if (typeof raw.summaryFields === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw.summaryFields);
+      if (Array.isArray(parsed)) {
+        fields = EXPORT_SUMMARY_FIELDS.filter((field) => parsed.includes(field));
+      }
+    } catch {
+      fields = [];
+    }
+  }
+  return {
+    pageSize,
+    summaryEnabled: raw.summaryEnabled === true || raw.summaryEnabled === 'true',
+    summaryFields: fields,
+  };
+}
+
+/**
  * 查询参数归一：非法值一律退回默认，不抛错。
  *
  * 列表接口是「随便点一下都会打」的接口，参数脏了应该退化成「不筛选」，
@@ -631,6 +685,40 @@ export async function loadSalaryExtras(
 }
 
 /**
+ * 小计求和：与页面 `summarizeSalaryRows` 同一口径（跳过非数字，逐项 round2）。
+ * 独立写一份是因为服务端 SalaryRow 与前端 SalaryItem 类型不同，但字段同名。
+ */
+export function sumSalaryExportRows(
+  rows: readonly SalaryRow[],
+  fields: readonly SalarySummaryField[],
+): Record<SalarySummaryField, number> {
+  const totals = {} as Record<SalarySummaryField, number>;
+  for (const field of EXPORT_SUMMARY_FIELDS) totals[field] = 0;
+  for (const row of rows) {
+    for (const field of fields) {
+      const value = row[field];
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        totals[field] = Math.round((totals[field] + value + Number.EPSILON) * 100) / 100;
+      }
+    }
+  }
+  return totals;
+}
+
+/** 按每页条数切段；-1（不分段）时整段返回。 */
+export function chunkSalaryExportRows(
+  rows: readonly SalaryRow[],
+  pageSize: number,
+): SalaryRow[][] {
+  if (pageSize === NO_PAGINATION_LIMIT || rows.length <= pageSize) return [[...rows]];
+  const chunks: SalaryRow[][] = [];
+  for (let index = 0; index < rows.length; index += pageSize) {
+    chunks.push(rows.slice(index, index + pageSize));
+  }
+  return chunks;
+}
+
+/**
  * 导出用：不分页，一次取到上限 +1 条，多出来的那条只用来判断「被截断了」。
  * 与列表共用同一套 where，所以屏幕上看到什么，导出的就是什么。
  */
@@ -671,6 +759,7 @@ export interface SalaryExportMeta {
 export function buildSalaryExportFile(
   rows: readonly SalaryRow[],
   meta?: SalaryExportMeta,
+  paging?: SalaryExportPaging,
 ): Buffer {
   // 「实际最终工资 / 差价」是跟着实际工资走的：整张表没人填实际工资时不要这两列，
   // 免得交上去一张全是空格的表还得解释半天。
@@ -691,7 +780,7 @@ export function buildSalaryExportFile(
     '定薪状态',
     '账号状态',
   ];
-  const body = rows.map((row) => [
+  const toCells = (row: SalaryRow): Array<string | number> => [
     meta?.month ?? '',
     row.nickname,
     row.departmentName,
@@ -704,7 +793,46 @@ export function buildSalaryExportFile(
     row.paid ? '已发放' : '未发放',
     row.attendanceSalary === null && row.actualSalary === null ? '未定薪' : '已定薪',
     row.status === 'disable' ? '停用' : '启用',
-  ]);
+  ];
+
+  // 每页条数只对导出生效：按段拼装，段后插小计行；没勾小计时插入可见的页码分隔行
+  // （SheetJS 社区版写不出真正的打印分页符，只能留一行标记让打印时人工断页）。
+  const pageSize = paging?.pageSize ?? NO_PAGINATION_LIMIT;
+  const chunks = chunkSalaryExportRows(rows, pageSize);
+  const showSubtotal = paging?.summaryEnabled === true && paging.summaryFields.length > 0;
+  const body: Array<Array<string | number>> = [];
+  chunks.forEach((chunk, chunkIndex) => {
+    for (const row of chunk) body.push(toCells(row));
+    if (chunks.length <= 1 || chunkIndex === chunks.length - 1) return;
+
+    if (showSubtotal) {
+      const totals = sumSalaryExportRows(chunk, paging!.summaryFields);
+      const subtotal: Array<string | number> = toCells(chunk[0]!).map(() => '');
+      subtotal[0] = `小计（${chunk.length} 人）`;
+      const setTotal = (key: SalarySummaryField, column: number): void => {
+        if (paging!.summaryFields.includes(key)) subtotal[column] = totals[key];
+      };
+      setTotal('attendanceSalary', 4);
+      let cursor = 5;
+      if (withDeduction) {
+        setTotal('deductionSalary', cursor);
+        cursor += 1;
+      }
+      setTotal('monthDays', cursor);
+      cursor += 1;
+      setTotal('finalSalary', cursor);
+      if (withActual) {
+        setTotal('actualFinalSalary', cursor);
+        cursor += 1;
+        setTotal('diff', cursor);
+      }
+      body.push(subtotal);
+    } else {
+      const marker = toCells(chunk[0]!).map(() => '');
+      marker[0] = `—— 第 ${chunkIndex + 1} 页 ——`;
+      body.push(marker);
+    }
+  });
 
   const sheet = XLSX.utils.aoa_to_sheet([
     header,

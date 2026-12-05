@@ -22,7 +22,13 @@ export function fetchSalaries(query: SalaryListQuery = {}): Promise<SalaryListRe
 
 /** 导出当前筛选结果：服务端生成 xlsx 并以 base64 回传；带 templateId 时按模板填。 */
 export function exportSalaries(
-  query: SalaryListQuery & { templateId?: number } = {},
+  query: SalaryListQuery & {
+    templateId?: number;
+    /** 导出每页条数，-1 = 不分段 */
+    pageSize?: number;
+    summaryEnabled?: boolean;
+    summaryFields?: string;
+  } = {},
 ): Promise<SpreadsheetFile> {
   return apiFetch<SpreadsheetFile>('/api/admin/salary/export', { query: { ...query } });
 }

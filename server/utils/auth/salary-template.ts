@@ -21,7 +21,12 @@ import {
   type SalaryTemplateField,
   type TemplateColumnMapping,
 } from '../salary-sheet';
-import { listSalariesForExport, loadSalaryExtras, type SalaryListQuery } from './salary-service';
+import {
+  listSalariesForExport,
+  loadSalaryExtras,
+  type SalaryExportPaging,
+  type SalaryListQuery,
+} from './salary-service';
 import type { AdminContext } from './rbac';
 import { nowSeconds } from './token';
 import { timestampedFileName } from './user-import';
@@ -260,6 +265,7 @@ export async function buildSalaryTemplateExport(
   context: AdminContext,
   query: SalaryListQuery,
   templateId: number,
+  paging?: SalaryExportPaging,
 ): Promise<SalaryTemplateExportResult> {
   if (!Number.isInteger(templateId) || templateId <= 0) throw new ApiError('请选择导出模板');
 
@@ -301,6 +307,7 @@ export async function buildSalaryTemplateExport(
   const buffer = await renderSalaryWorkbook(template.content, sheetRows, {
     mapping: template.mapping,
     month: query.month,
+    paging,
   });
 
   return {

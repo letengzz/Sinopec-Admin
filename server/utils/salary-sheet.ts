@@ -89,6 +89,24 @@ export interface TemplateColumnMapping {
 }
 
 
+/**
+ * 导出分页选项（模板路径）。与系统格式同一套规则：
+ * 勾了小计就每段后插一行小计，否则设置打印分页符。
+ */
+export interface SalarySheetPaging {
+  pageSize: number;
+  summaryEnabled: boolean;
+  /** 参与小计的字段（必须是 template 字段的子集） */
+  summaryFields?: readonly string[];
+}
+
+/** 渲染后数据落在哪几行、每列对应什么字段 —— 插小计行要用。 */
+interface RenderedLayout {
+  dataStartRow: number;
+  /** 列号 → 可求和的系统字段（monthDays / 工资类） */
+  sumColumns: Array<{ column: number; field: keyof SalarySheetRow }>;
+}
+
 interface ColumnRoles {
   name: number;
   project?: number;
@@ -633,7 +651,7 @@ function renderByMapping(
   worksheet: ExcelJS.Worksheet,
   rows: readonly SalarySheetRow[],
   mapping: TemplateColumnMapping,
-): void {
+): RenderedLayout {
   const columns = Object.entries(mapping.columns)
     .map(([key, field]) => ({ column: Number(key), field: field as SalaryTemplateField }))
     .sort((left, right) => left.column - right.column);
@@ -663,10 +681,27 @@ function renderByMapping(
     }
     rowNumber += 1;
   }
+
+  // 对应关系里可能配了自增编号、身份证这类非数值列：只有数值字段才做小计。
+  const sumFields: SalaryTemplateField[] = [
+    'monthDays',
+    'attendanceSalary',
+    'deductionSalary',
+    'finalSalary',
+  ];
+  return {
+    dataStartRow,
+    sumColumns: columns
+      .filter(({ field }) => sumFields.includes(field))
+      .map(({ column, field }) => ({ column, field: field as keyof SalarySheetRow })),
+  };
 }
 
 /** 没配对应关系时的老路：按表头文字识别列。 */
-function renderByHeader(worksheet: ExcelJS.Worksheet, rows: readonly SalarySheetRow[]): void {
+function renderByHeader(
+  worksheet: ExcelJS.Worksheet,
+  rows: readonly SalarySheetRow[],
+): RenderedLayout {
   const header = findHeader(worksheet);
   const dataStartRow = header.row + headerSpanRows(worksheet, header.row);
   expandTemplateRows(worksheet, {
@@ -689,6 +724,83 @@ function renderByHeader(worksheet: ExcelJS.Worksheet, rows: readonly SalarySheet
     writeRow(worksheet, rowNumber, header.columns, item);
     rowNumber += 1;
   }
+
+  const roles = header.columns;
+  const candidates: Array<[number | undefined, keyof SalarySheetRow]> = [
+    [roles.days, 'monthDays'],
+    [roles.dailyWage, 'attendanceSalary'],
+    [roles.deduction, 'deductionSalary'],
+    [roles.finalSalary, 'finalSalary'],
+  ];
+  return {
+    dataStartRow,
+    sumColumns: candidates
+      .filter((item): item is [number, keyof SalarySheetRow] => item[0] !== undefined)
+      .map(([column, field]) => ({ column, field })),
+  };
+}
+
+/**
+ * 在每段数据后插入小计行或打印分页符。
+ *
+ * 从最后一段往前插，避免前面的插入把后面的行号顶偏。
+ * 小计行的样式直接复制该段最后一行数据行（边框、字体、数字格式都跟上），
+ * 只有求和字段写数字、第一列写「小计」，其余留空。
+ */
+function applyTemplatePaging(
+  worksheet: ExcelJS.Worksheet,
+  layout: RenderedLayout,
+  rowCount: number,
+  paging: SalarySheetPaging,
+): void {
+  const pageSize = paging.pageSize;
+  if (pageSize <= 0 || rowCount <= 0) return;
+  const noBreak = pageSize === -1 || rowCount <= pageSize;
+  if (noBreak) return;
+
+  // 每段的最后一行数据行（1 起）、以及段落结束处要插入行的位置。
+  const segmentEnds: Array<{ lastDataRow: number; insertAt: number; size: number }> = [];
+  for (let end = pageSize; end < rowCount; end += pageSize) {
+    segmentEnds.push({
+      lastDataRow: layout.dataStartRow + end - 1,
+      insertAt: layout.dataStartRow + end,
+      size: Math.min(pageSize, end),
+    });
+  }
+
+  const withSubtotal = paging.summaryEnabled === true;
+  const selected = new Set(paging.summaryFields ?? []);
+
+  for (const { lastDataRow, insertAt } of [...segmentEnds].reverse()) {
+    if (withSubtotal) {
+      worksheet.duplicateRow(lastDataRow, 1, true);
+      const subtotalRow = worksheet.getRow(insertAt);
+      subtotalRow.eachCell({ includeEmpty: true }, (cell) => {
+        cell.value = null;
+      });
+      // 合计值对这一段的行求和；字段不在本次勾选列表里的留空。
+      const firstDataRow = lastDataRow - pageSize + 1;
+      for (const { column, field } of layout.sumColumns) {
+        if (!selected.has(field)) continue;
+        let total = 0;
+        for (let rowNumber = firstDataRow; rowNumber <= lastDataRow; rowNumber += 1) {
+          const value = worksheet.getRow(rowNumber).getCell(column).value;
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            total = Math.round((total + value + Number.EPSILON) * 100) / 100;
+          }
+        }
+        subtotalRow.getCell(column).value = total;
+      }
+      // 第一列写「小计」标识；第一列恰好是求和列时不覆盖数值。
+      if (!layout.sumColumns.some(({ column }) => column === 1)) {
+        subtotalRow.getCell(1).value = `小计（${pageSize} 人）`;
+      }
+    } else {
+      // ExcelJS 实例的 rowBreaks（TS 声明没暴露，运行时存在）：id = 断开处的上一行行号。
+      const breaks = (worksheet as unknown as { rowBreaks: ExcelJS.RowBreak[] }).rowBreaks;
+      if (breaks) breaks.push({ id: insertAt - 1, max: 0, min: 0, man: 1 });
+    }
+  }
 }
 
 /**
@@ -704,7 +816,11 @@ function renderByHeader(worksheet: ExcelJS.Worksheet, rows: readonly SalarySheet
 export async function renderSalaryWorkbook(
   template: Buffer,
   rows: readonly SalarySheetRow[],
-  options: { mapping?: TemplateColumnMapping | null; month?: string } = {},
+  options: {
+    mapping?: TemplateColumnMapping | null;
+    month?: string;
+    paging?: SalarySheetPaging;
+  } = {},
 ): Promise<Buffer> {
   const workbook = await loadWorkbook(template);
   const worksheet = firstWorksheet(workbook);
@@ -715,8 +831,12 @@ export async function renderSalaryWorkbook(
     // 表头占两行时标题可能写在第二行，整个表头区域都要跟着月份走。
     replaceMonthInHeader(worksheet, headerRow + headerSpanRows(worksheet, headerRow) - 1, options.month);
   }
-  if (mapping) renderByMapping(worksheet, rows, mapping);
-  else renderByHeader(worksheet, rows);
+  const layout = mapping
+    ? renderByMapping(worksheet, rows, mapping)
+    : renderByHeader(worksheet, rows);
+  if (options.paging) {
+    applyTemplatePaging(worksheet, layout, rows.length, options.paging);
+  }
 
   const buffer = await workbook.xlsx.writeBuffer();
   // exceljs 自带的 @types/node 与项目的 Buffer 泛型不是同一份，按它的签名对齐。

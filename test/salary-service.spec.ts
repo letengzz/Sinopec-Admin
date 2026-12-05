@@ -17,6 +17,7 @@ import {
   filterExportableSalaryRows,
   MAX_PAGE_LIMIT,
   NO_PAGINATION_LIMIT,
+  normalizeSalaryExportPaging,
   normalizeSalaryQuery,
   normalizeWageField,
   resolveSalaryWindow,
@@ -328,6 +329,69 @@ describe('buildSalaryExportFile', () => {
   it('停用账号在表里写明「停用」，不要只剩一个 status 码', () => {
     const rows = readSheet(buildSalaryExportFile([row({ status: 'disable' })]));
     expect(rows[1]?.[9]).toBe('停用');
+  });
+
+  it('导出分页：勾小计时每段后插小计行，只求这一段、按勾选的列', () => {
+    const three = [
+      row({ id: 1, nickname: '甲', monthDays: 10, finalSalary: 3000 }),
+      row({ id: 2, nickname: '乙', monthDays: 12, finalSalary: 3600 }),
+      row({ id: 3, nickname: '丙', monthDays: 8, finalSalary: 2400 }),
+    ];
+    const sheet = readSheet(
+      buildSalaryExportFile(three, undefined, {
+        pageSize: 2,
+        summaryEnabled: true,
+        summaryFields: ['monthDays', 'finalSalary'],
+      }),
+    );
+    // 表头 + 甲 + 乙 + 小计 + 丙
+    expect(sheet[1]?.[1]).toBe('甲');
+    expect(sheet[2]?.[1]).toBe('乙');
+    expect(sheet[3]?.[0]).toBe('小计（2 人）');
+    expect(sheet[3]?.[5]).toBe(22); // 考勤工时（天）
+    expect(sheet[3]?.[6]).toBe(6600); // 考勤最终工资
+    expect(sheet[4]?.[1]).toBe('丙');
+  });
+
+  it('导出分页：不勾小计时每段后插可见的页码分隔行', () => {
+    const three = [row(), row({ id: 2 }), row({ id: 3 })];
+    const sheet = readSheet(
+      buildSalaryExportFile(three, undefined, {
+        pageSize: 2,
+        summaryEnabled: false,
+        summaryFields: [],
+      }),
+    );
+    expect(sheet[3]?.[0]).toBe('—— 第 1 页 ——');
+    expect(sheet[4]?.[1]).toBe('张三'); // 分隔行后是第三个人
+  });
+
+  it('导出分页：-1 不分段时整表连续，不插任何分隔行', () => {
+    const sheet = readSheet(
+      buildSalaryExportFile([row(), row({ id: 2 })], undefined, {
+        pageSize: NO_PAGINATION_LIMIT,
+        summaryEnabled: true,
+        summaryFields: ['finalSalary'],
+      }),
+    );
+    expect(sheet).toHaveLength(3); // 表头 + 2 行
+    expect(sheet.some((cells) => String(cells[0] ?? '').includes('小计'))).toBe(false);
+  });
+
+  it('导出分页参数归一：脏值退化成不分段、不勾小计', () => {
+    expect(normalizeSalaryExportPaging({})).toMatchObject({
+      pageSize: NO_PAGINATION_LIMIT,
+      summaryEnabled: false,
+      summaryFields: [],
+    });
+    const parsed = normalizeSalaryExportPaging({
+      pageSize: '2',
+      summaryEnabled: 'true',
+      summaryFields: JSON.stringify(['finalSalary', 'bogus']),
+    });
+    expect(parsed.pageSize).toBe(2);
+    expect(parsed.summaryEnabled).toBe(true);
+    expect(parsed.summaryFields).toEqual(['finalSalary']);
   });
 
   it('带 meta 时追加一行来源说明，追踪号可回溯到是谁导的', () => {

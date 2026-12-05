@@ -551,6 +551,65 @@ async function syncLanguageSeedEntries(pool: Pool): Promise<void> {
 }
 
 /**
+ * 工资分页从「列表翻页」改成「导出分段」：新 key 交给 seed 补齐，
+ * 已存在的 key 按旧值匹配刷新成新口径（列表不分页、规则只作用于导出）。
+ */
+async function refreshSalaryExportPagingEntries(pool: Pool): Promise<void> {
+  await importLanguageEntries(pool);
+  if (!(await tableExists(pool, 'language_entry'))) return;
+
+  await applyLanguageOverrides(pool, [
+    ['layout.salary.settings.pagingTitle', 'zh', '分页与小计', '导出分页与小计'],
+    [
+      'layout.salary.settings.pagingTitle',
+      'en',
+      'Paging and subtotal',
+      'Export paging and subtotal',
+    ],
+    ['layout.salary.settings.pageSize', 'zh', '每页条数', '导出每页条数'],
+    ['layout.salary.settings.pageSize', 'en', 'Rows per page', 'Export rows per page'],
+    [
+      'layout.salary.settings.pageSizeHint',
+      'zh',
+      '手工输入每页显示多少条（1 ~ 500）。填 -1 表示不分页：当前筛选结果一次全部显示，页脚只保留总条数。',
+      '只作用于导出的工资表，列表始终一次显示全部。按此条数分段：填 -1 表示导出不分段，整张表连续。',
+    ],
+    [
+      'layout.salary.settings.pageSizeHint',
+      'en',
+      'Enter how many rows each page shows (1–500). Enter -1 for no pagination: every filtered row appears at once and the footer only shows the total.',
+      'Applies to the exported workbook only; the list always shows every row. Enter -1 to export as one continuous sheet without breaks.',
+    ],
+    ['layout.salary.settings.summary', 'zh', '每页小计', '导出每页小计'],
+    ['layout.salary.settings.summary', 'en', 'Subtotal each page', 'Subtotal each exported page'],
+    [
+      'layout.salary.settings.summaryPickHint',
+      'zh',
+      '勾选要参与小计的列，只统计当前页的数据。',
+      '勾选要参与小计的列；导出时每段末尾会加一行小计，只统计这一段的数据。',
+    ],
+    [
+      'layout.salary.settings.summaryPickHint',
+      'en',
+      'Pick the numeric columns to total; only the current page is summed.',
+      'Pick the numeric columns to total; a subtotal row is appended after each segment, summing only that segment.',
+    ],
+    [
+      'layout.salary.settings.summaryNone',
+      'zh',
+      '还没有选择小计列，合计行只会显示「小计 / 本页条数」。',
+      '不勾小计则导出时按每页条数插入打印分页符；勾选后可选要统计的列。',
+    ],
+    [
+      'layout.salary.settings.summaryNone',
+      'en',
+      'No columns picked yet; the subtotal row shows only the label and row count.',
+      'Without subtotals, a print page break is inserted after each segment; pick columns to total them instead.',
+    ],
+  ]);
+}
+
+/**
  * 离职扣除只保留「扣金额」：同步新词条、按旧值刷新带「扣差价」口径的文案，
  * 并把扣差价与离职日期相关的词条从语言管理里清掉 —— 留着只会让人以为还能用。
  */
@@ -2056,6 +2115,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-sync-salary-deduction-entries', run: syncLanguageSeedEntries },
   // 对应关系新增「自增编号 / 考勤最终工资」字段：同步下拉文案（纯新增，INSERT IGNORE 即可）。
   { name: '2026-12-04-sync-salary-mapping-extra-entries', run: syncLanguageSeedEntries },
+  // 工资分页从「列表翻页」改成「导出分段」：按旧值刷新设置里的提示文案。
+  { name: '2026-12-05-salary-export-paging-entries', run: refreshSalaryExportPagingEntries },
 ];
 
 /**

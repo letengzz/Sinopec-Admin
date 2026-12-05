@@ -14,6 +14,7 @@ import { ApiError, ok } from '../../../utils/http';
 import {
   buildSalaryExportFile,
   listSalariesForExport,
+  normalizeSalaryExportPaging,
   normalizeSalaryQuery,
 } from '../../../utils/auth/salary-service';
 import { buildSalaryTemplateExport } from '../../../utils/auth/salary-template';
@@ -24,10 +25,11 @@ export default defineAdminHandler(
   async (event, context) => {
     const rawQuery = getQuery(event);
     const query = normalizeSalaryQuery(rawQuery);
+    const paging = normalizeSalaryExportPaging(rawQuery);
     const templateId = Math.max(0, Number(rawQuery.templateId ?? 0) || 0);
 
     if (templateId > 0) {
-      const file = await buildSalaryTemplateExport(context, query, templateId);
+      const file = await buildSalaryTemplateExport(context, query, templateId, paging);
       return ok(file);
     }
 
@@ -38,12 +40,16 @@ export default defineAdminHandler(
     return ok({
       fileName: timestampedFileName(`工资表-${query.month}`),
       mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      base64: buildSalaryExportFile(rows, {
-        operator: context.admin.username,
-        exportedAt: formatSeconds(Math.floor(Date.now() / 1000)),
-        traceId: event.context.traceId ?? '-',
-        month: query.month,
-      }).toString('base64'),
+      base64: buildSalaryExportFile(
+        rows,
+        {
+          operator: context.admin.username,
+          exportedAt: formatSeconds(Math.floor(Date.now() / 1000)),
+          traceId: event.context.traceId ?? '-',
+          month: query.month,
+        },
+        paging,
+      ).toString('base64'),
       total,
       truncated,
     });

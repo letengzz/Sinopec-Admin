@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import {
   extractTemplateHeader,
   normalizeTemplateMapping,
@@ -396,6 +397,35 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     expect(resultSheet.getRow(6).getCell(1).value).toBe('合计');
     expect(formulaAt(6, 2)).toBe('SUM(C2:C5)');
     expect(formulaAt(6, 3)).toBe('ROUND(SUM(C2:C5)/2,0)');
+  });
+
+  it('模板导出分页：勾小计时每段后插样式一致的小计行', async () => {
+    const template = await buildTemplate(['姓名', '考勤最终工资'], 4);
+    const buffer = await renderSalaryWorkbook(template, [person(), person({ name: '李四' }), person({ name: '王五' })], {
+      mapping: { headerRow: 1, columns: { 1: 'name', 2: 'finalSalary' } },
+      paging: { pageSize: 2, summaryEnabled: true, summaryFields: ['finalSalary'] },
+    });
+    const rows = await readBack(buffer);
+    // 表头 + 张三 + 李四 + 小计 + 王五
+    expect(rows[3]?.[0]).toBe('小计（2 人）');
+    expect(rows[3]?.[1]).toBe('13200');
+    expect(rows[4]?.[0]).toBe('王五');
+  });
+
+  it('模板导出分页：不勾小计时按每页条数加打印分页符', async () => {
+    const template = await buildTemplate(['姓名', '考勤最终工资'], 4);
+    const buffer = await renderSalaryWorkbook(template, [person(), person({ name: '李四' }), person({ name: '王五' })], {
+      mapping: { headerRow: 1, columns: { 1: 'name', 2: 'finalSalary' } },
+      paging: { pageSize: 2, summaryEnabled: false, summaryFields: [] },
+    });
+    // ExcelJS 加载时不还原 rowBreaks，直接查 xlsx 里的 XML。
+    const zip = await JSZip.loadAsync(buffer);
+    const xml = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
+    expect(xml).toContain('<rowBreaks');
+    expect(xml).toContain('id="3"');
+    const rows = await readBack(buffer);
+    // 模板原有合计行仍在（buildTemplate 留了 4 行 + 合计），没有多插行。
+    expect(rows[4]?.[0]).toBe('合计');
   });
 
   it('没传 mapping 时仍走表头自动识别，老模板不受影响', async () => {

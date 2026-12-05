@@ -24,7 +24,6 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
-  ElPagination,
   ElPopover,
   ElSelect,
   ElSwitch,
@@ -32,7 +31,6 @@ import {
   ElTableColumn,
   ElTag,
   ElUpload,
-  type TableColumnCtx,
   type UploadFile,
 } from 'element-plus';
 import NomiIcon from '../../../components/layout/NomiIcon.vue';
@@ -69,12 +67,11 @@ import { saveBase64File } from '../../../utils/download';
 import {
   DEFAULT_PAGE_SIZE,
   DEFAULT_SALARY_SUMMARY_FIELDS,
-  isNoPagination,
   MAX_PAGE_SIZE,
+  NO_PAGINATION,
   normalizePageSize,
   normalizeSummaryFields,
   SALARY_SUMMARY_FIELDS,
-  summarizeSalaryRows,
   type SalarySummaryField,
 } from '../../../utils/salary-summary';
 
@@ -106,14 +103,14 @@ const templateUploading = ref(false);
 const selectedTemplateId = useStorage<number>('nomi-salary-template', 0);
 const draftTemplateId = ref(0);
 
-// --- 列表规则（每页条数 / 每页小计）-------------------------------------------
+// --- 导出规则（每页条数 / 每页小计）-------------------------------------------
 //
-// 这两条决定「列表怎么排」，和导出模板一样存在本地：不同岗位看表习惯不一样，
-// 有人按 20 条翻、有人一口气看 50 条，没必要统一下发到服务端。
+// 列表固定不分页，一次显示全部；这两条只作用于导出：按多少条分一段，
+// 段后加小计行还是打印分页符。和导出模板一样存在本地，不同岗位习惯不同。
 
 /**
- * 每页条数：手工输入，只有设置里这一个入口（页脚不再提供下拉）。
- * 填 -1 表示不分页 —— 一次把当前筛选结果全取回来，页脚只剩一条总数。
+ * 导出时每页条数：手工输入，只有设置里这一个入口。
+ * 填 -1 表示导出不分段 —— 一整张连续的表。
  */
 const pageSize = useStorage<number>('nomi-salary-page-size', DEFAULT_PAGE_SIZE);
 const summaryEnabled = useStorage<boolean>('nomi-salary-summary-enabled', false);
@@ -188,14 +185,8 @@ function saveSettings(): void {
   summaryEnabled.value = draftSummaryEnabled.value;
   summaryFields.value = [...draftSummaryFields.value];
 
-  // 条数变了就回到第一页重取：停在原来的第 3 页，多半会落到一个空页上。
-  const pageChanged = state.size !== size;
-  state.size = size;
-  if (pageChanged) state.page = 1;
-
   settingsVisible.value = false;
   ElMessage.success(t('layout.salary.settings.saved'));
-  void load();
 }
 
 function formatSize(size: number): string {
@@ -376,17 +367,11 @@ const state = reactive({
   actualSalaryInUse: false,
   /** 有人填了扣除工资 —— 决定「扣除工资」列出不出来 */
   deductionSalaryInUse: false,
-  page: 1,
-  /** 每页条数：来自「设置 → 每页条数」，-1 表示不分页 */
-  size: activePageSize.value,
   loading: false,
   keyword: '',
   departmentId: 0,
   salaryState: '' as SalaryState,
 });
-
-/** 不分页：页脚只显示总数，没有页码可翻。 */
-const noPagination = computed(() => isNoPagination(state.size));
 
 /** 月份选择：ElDatePicker 的 months 类型给 Date，接口要 YYYY-MM。 */
 const monthDate = ref(new Date());
@@ -419,9 +404,7 @@ function settled(raw: unknown): boolean {
 }
 
 function rowIndex(index: number): number {
-  // 不分页时 size 是 -1：拿它乘页码会算出负数行号。
-  if (noPagination.value) return index + 1;
-  return (state.page - 1) * state.size + index + 1;
+  return index + 1;
 }
 
 /**
@@ -435,40 +418,6 @@ const hasActualSalary = computed(() => state.actualSalaryInUse);
 
 /** 扣除工资列同样按需出现：与「实际工资」同一个判据，全表没人扣就不占地方。 */
 const hasDeductionSalary = computed(() => state.deductionSalaryInUse);
-
-/**
- * 当前页有小计才渲染合计行：空表时一行「小计」比空态更让人困惑。
- */
-const summaryVisible = computed(() => summaryEnabled.value === true && state.list.length > 0);
-
-/**
- * 合计行：ElTable 把它排在当前页最后一条之后，翻页就跟着换一批数 ——
- * 这正是「每页最后一条的下一条是小计」。
- *
- * 只对传入的 data（当前页）求和，不是整表合计；未勾选的列返回空串，
- * 避免一列列「¥0.00」把真正勾选的数字淹掉。
- */
-function summaryMethod({
-  columns,
-  data,
-}: {
-  columns: TableColumnCtx<SalaryItem>[];
-  data: SalaryItem[];
-}): string[] {
-  const fields = activeSummaryFields.value;
-  const totals = summarizeSalaryRows(data, fields);
-
-  return columns.map((column, index) => {
-    // 第一列是序号列、第二列是姓名列：小计行没有序号，改成「小计 + 本页条数」。
-    if (index === 0) return t('layout.salary.summary.label');
-    if (index === 1) return t('layout.salary.summary.count', { count: data.length });
-
-    const key = column.columnKey as SalarySummaryField | undefined;
-    if (!key || !fields.includes(key)) return '';
-
-    return key === 'monthDays' ? daysText(totals[key]) : salaryText(totals[key]);
-  });
-}
 
 /**
  * 离职人员整行标红：这些人不应该再参与当月发薪，
@@ -789,9 +738,8 @@ async function load(): Promise<void> {
   state.loading = true;
   try {
     const result = await fetchSalaries({
-      page: state.page,
-      // 可以是 -1：服务端认这个哨兵值，一次取完当前筛选结果。
-      limit: state.size,
+      // 列表不分页：-1 让服务端一次取完当前筛选结果（仍受导出上限保护）。
+      limit: NO_PAGINATION,
       keyword: state.keyword,
       departmentId: state.departmentId,
       state: state.salaryState,
@@ -810,7 +758,6 @@ async function load(): Promise<void> {
 }
 
 function search(): void {
-  state.page = 1;
   void load();
 }
 
@@ -819,7 +766,6 @@ function reset(): void {
   state.departmentId = 0;
   state.salaryState = '';
   monthDate.value = new Date();
-  state.page = 1;
   void load();
 }
 
@@ -847,6 +793,10 @@ async function onExport(): Promise<void> {
       state: state.salaryState,
       month: monthKey.value,
       settings: JSON.stringify(activeSettings.value),
+      // 分页只作用于导出：-1 = 不分段；勾了小计则每段后插小计行，否则插分页符。
+      pageSize: activePageSize.value,
+      summaryEnabled: summaryEnabled.value === true,
+      summaryFields: JSON.stringify(activeSummaryFields.value),
       // 0 / 已删除模板都按系统格式导出：宁可版式普通，也不要一份导不出来的表。
       templateId: templates.value.some((item) => item.id === selectedTemplateId.value)
         ? selectedTemplateId.value
@@ -949,8 +899,6 @@ onMounted(() => {
           border
           stripe
           :empty-text="t('layout.salary.empty')"
-          :show-summary="summaryVisible"
-          :summary-method="summaryMethod"
         >
           <ElTableColumn :label="t('layout.salary.table.seq')" width="62" fixed="left">
             <template #default="{ $index }">{{ rowIndex($index) }}</template>
@@ -1067,21 +1015,9 @@ onMounted(() => {
         </ElTable>
       </div>
 
-      <!--
-        条数只在「设置 → 每页条数」里改（手工输入），页脚只负责翻页。
-        填 -1 表示不分页：页脚不再有页码，只留一条总数。
-      -->
+      <!-- 列表不分页：页脚只留一条总数，分页规则只作用于导出。 -->
       <div class="pager">
-        <ElPagination
-          v-if="!noPagination"
-          v-model:current-page="state.page"
-          :page-size="state.size"
-          :total="state.total"
-          layout="total, prev, pager, next"
-          background
-          @current-change="load"
-        />
-        <span v-else class="pager-note">
+        <span class="pager-note">
           {{ t('layout.salary.pager.all', { total: state.total }) }}
         </span>
       </div>
@@ -1104,7 +1040,7 @@ onMounted(() => {
 
         <div class="setting-row">
           <span class="setting-label">{{ t('layout.salary.settings.pageSize') }}</span>
-          <!-- 手工输入，不受档位限制；-1 是「不分页」的约定值 -->
+          <!-- 手工输入，不受档位限制；-1 是「导出不分段」的约定值 -->
           <ElInputNumber
             v-model="draftPageSize"
             class="setting-number"
