@@ -940,7 +940,7 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.settings.formulaHelpLimitMeaning', module: 'layout', zh: '文本后面跟一个花括号数字：只填前 5 行，第 6 个人起留空。', en: 'Put a number in braces after the text to fill only the first 5 rows; the 6th person onward stays blank.' },
   { key: 'layout.salary.settings.formulaHelpLink', module: 'layout', zh: '查看公式与文本写法（表格速查）', en: 'How formulas and text work (quick table)' },
   { key: 'layout.salary.settings.formulaHelpMeaning', module: 'layout', zh: '说明', en: 'What it does' },
-  { key: 'layout.salary.settings.formulaHelpNote', module: 'layout', zh: '公式列和文本列都不会再自动追加减「扣除工资」，需要在公式里自己写。公式必须带 =，否则会被当成文字填进格子。', en: 'Formula and text columns never get an automatic “− deduction”; write it into the formula yourself. A formula must start with =, otherwise it is written as plain text.' },
+  { key: 'layout.salary.settings.formulaHelpNote', module: 'layout', zh: '公式列和文本列都不会再自动追加减「扣除工资」，需要在公式里自己写。公式里引用的字段即使没在对应关系里占一列，也会按当前这个人的数值直接代入，不用为了写公式多配一列；公式必须带 =，否则会被当成文字填进格子。', en: 'Formula and text columns never get an automatic “− deduction”; write it into the formula yourself. A field referenced in a formula is filled with that person’s value even when it is not mapped to a column. A formula must start with =, otherwise it is written as plain text.' },
   { key: 'layout.salary.settings.formulaHelpSyntax', module: 'layout', zh: '写法', en: 'Syntax' },
   { key: 'layout.salary.settings.formulaHelpTextEffect', module: 'layout', zh: '每行都是「你好」', en: 'Every row shows “Hello”' },
   { key: 'layout.salary.settings.formulaHelpTextMeaning', module: 'layout', zh: '文本。每个人那一行都填这段文字。', en: 'Plain text. The same text goes on every person\'s row.' },

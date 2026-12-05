@@ -318,8 +318,8 @@ export async function saveSalaryTemplateMapping(
     }
   }
 
-  // 公式按第 1 行试编译一次：字段名写错、引用了还没配列的字段，
-  // 保存时就说清楚，别等到导出几十人的表时才炸。
+  // 公式按第 1 行试编译一次：字段名写错要当场说清楚，别等到导出几十人的表时才炸。
+  // 字段没配列不再算错：导出时直接把这个人的数值代进公式，所以这里给个占位的 0。
   const fieldColumns = new Map<SalaryTemplateField, number>();
   for (const [key, value] of Object.entries(mapping.columns)) {
     if (typeof value === 'string') fieldColumns.set(value, Number(key));
@@ -334,6 +334,7 @@ export async function saveSalaryTemplateMapping(
         const column = fieldColumns.get(field);
         return column === undefined ? null : columnLetter(column);
       },
+      resolveFieldValue: () => 0,
     });
   }
 

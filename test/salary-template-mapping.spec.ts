@@ -72,10 +72,14 @@ async function readBack(buffer: Buffer): Promise<string[][]> {  const workbook =
 function formulaContext(
   rowNumber: number,
   columns: Partial<Record<SalaryTemplateField, string>> = {},
+  values?: Partial<Record<SalaryTemplateField, string | number | null>>,
 ): TemplateFormulaContext {
   return {
     rowNumber,
     resolveField: (field) => columns[field] ?? null,
+    ...(values
+      ? { resolveFieldValue: (field: SalaryTemplateField) => values[field] ?? null }
+      : {}),
   };
 }
 
@@ -245,7 +249,20 @@ describe('normalizeTemplateMapping', () => {
     ).toBe('K30');
   });
 
-  it('引用了没配列的字段时给出明确错误，而不是写出一份坏公式', () => {
+  it('字段没配列也能写公式：直接把这一行的数值代进去', () => {
+    expect(
+      compileTemplateFormula(
+        'ROUND({I}*{J},0){if(扣除工资>0){-{扣除工资}}}',
+        formulaContext(2, {}, { deductionSalary: 200 }),
+      ),
+    ).toBe('ROUND(I2*J2,0)+IF(200>0,-200,0)');
+    // 扣款为负数时加括号，免得拼出 `--200` 这种 Excel 认不出的写法。
+    expect(compileTemplateFormula('ROUND({I}*{J},0)-{扣除工资}', formulaContext(2, {}, {
+      deductionSalary: -200,
+    }))).toBe('ROUND(I2*J2,0)-(-200)');
+  });
+
+  it('引用了没配列的字段、又没有行数据可代时给出明确错误，而不是写出一份坏公式', () => {
     expect(() => compileTemplateFormula('{扣除工资}', formulaContext(2))).toThrow(/还没给这个字段选一列/u);
   });
 
@@ -443,6 +460,52 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     // 缓存值写的是扣完的数，打开就能看到 6100 而不是先显示 0。
     const cell = resultSheet.getRow(2).getCell(5).value as { result?: number };
     expect(cell.result).toBe(6100);
+  });
+
+  it('公式里引用没配列的字段，按每个人的数值直接代进去', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('工资表');
+    sheet.addRow(['序号', '姓名', '考勤工资', '考勤工时', '实发合计']);
+    sheet.addRow(['', '', '', '', '']);
+    sheet.addRow(['合计']);
+    const template = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [
+        person({ attendanceSalary: 200, monthDays: 20, deductionSalary: 300 }),
+        person({ name: '李四', attendanceSalary: 180, monthDays: 21, deductionSalary: null }),
+      ],
+      {
+        mapping: {
+          headerRow: 1,
+          columns: {
+            1: 'serialNumber',
+            2: 'name',
+            3: 'attendanceSalary',
+            4: 'monthDays',
+            // 扣除工资故意不占列：公式里照样能引用，按人代入数值。
+            5: { formula: '=ROUND({C}*{D},0){if(扣除工资>0){-{扣除工资}}}' },
+          },
+        },
+      },
+    );
+
+    const result = new ExcelJS.Workbook();
+    await result.xlsx.load(buffer as Parameters<ExcelJS.Xlsx['load']>[0]);
+    const resultSheet = result.worksheets[0]!;
+    const formulaAt = (row: number, column: number): string => {
+      const value = resultSheet.getRow(row).getCell(column).value;
+      return value && typeof value === 'object' && 'formula' in value
+        ? String((value as { formula?: unknown }).formula ?? '')
+        : '';
+    };
+
+    expect(formulaAt(2, 5)).toBe('ROUND(C2*D2,0)+IF(300>0,-300,0)');
+    // 没填扣除工资的人按 0 算，公式照样成立。
+    expect(formulaAt(3, 5)).toBe('ROUND(C3*D3,0)+IF(0>0,-0,0)');
+    // 自己写了公式的列不再自动补「- 扣除工资」。
+    expect(formulaAt(2, 5)).not.toContain('E2');
   });
 
   it('扩展行时公式按行号改写：相对行跟着走，绝对行保持不动', async () => {

@@ -158,11 +158,16 @@ function lookupFieldAlias(raw: string): SalaryTemplateField | null {
 
 const MAX_TEMPLATE_FORMULA_LENGTH = 500;
 
-/** 公式编译需要的上下文：当前行号 + 字段在哪一列。 */
+/** 公式编译需要的上下文：当前行号 + 字段在哪一列（或这一行的值）。 */
 export interface TemplateFormulaContext {
   rowNumber: number;
   /** 字段 → 列字母（A、AB…）；返回 null 表示对应关系里没给该字段配列 */
   resolveField: (field: SalaryTemplateField) => string | null;
+  /**
+   * 字段没配列时，取这一行这个字段的值，编译成公式里的字面量。
+   * 不传就沿用老口径：没配列算错，直接报错。
+   */
+  resolveFieldValue?: (field: SalaryTemplateField) => string | number | null;
 }
 
 /** 花括号是否成对：`{if(...){...}}` 会嵌套两层，不能只数个数。 */
@@ -240,6 +245,19 @@ function findConditionOperator(text: string): { index: number; operator: string 
 }
 
 /**
+ * 把字段值写成公式里的字面量：数字原样（负数加括号，免得 `-{扣除工资}` 里扣款是负数时
+ * 拼出 `--200`），文字加双引号，空值算 0。
+ */
+function toFormulaLiteral(value: string | number | null): string {
+  if (value === null || value === '') return '0';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return '0';
+    return value < 0 ? `(${value})` : String(value);
+  }
+  return `"${value.replace(/"/gu, '""')}"`;
+}
+
+/**
  * 把 `{列字母}`、`{字段名}` 这类占位换成同行的单元格引用。
  *
  * 公式和 if 条件共用：`{I}` → `I30`，`{扣除工资}` → 该字段所在列的 `K30`。
@@ -257,10 +275,11 @@ function resolveFormulaReference(token: string, context: TemplateFormulaContext)
     throw new ApiError(`公式里的「${text}」无法识别：请写 {列字母}、{字段名} 或数字`);
   }
   const column = context.resolveField(field);
-  if (!column) {
-    throw new ApiError(`公式引用了「${text}」，但对应关系里还没给这个字段选一列`);
-  }
-  return `${column}${context.rowNumber}`;
+  if (column) return `${column}${context.rowNumber}`;
+  // 这一列没配：不用为了写一条公式专门占一列，直接把这个人的数值代进去。
+  // `{if(扣除工资>0){-{扣除工资}}}` 第 2 行扣 200，就是 `IF(200>0,-200,0)`。
+  if (context.resolveFieldValue) return toFormulaLiteral(context.resolveFieldValue(field));
+  throw new ApiError(`公式引用了「${text}」，但对应关系里还没给这个字段选一列`);
 }
 
 /** 判断条件的一侧：可以是 {占位}，也可以是裸字段名 / 数字 / 列字母。 */
@@ -1106,7 +1125,6 @@ function renderByMapping(
     const column = fieldColumnIndex.get(field);
     return column === undefined ? null : columnLetter(column);
   };
-
   const dataStartRow = mapping.headerRow + headerSpanRows(worksheet, mapping.headerRow);
   expandTemplateRows(worksheet, {
     headerRow: mapping.headerRow,
@@ -1126,6 +1144,12 @@ function renderByMapping(
         `模板只留了 ${rowNumber - dataStartRow} 行，本次要填 ${rows.length} 人；请换一份行数够的模板`,
       );
     }
+    // 公式里引用的字段没配列时，用这一行这个人的数值顶上（见 resolveFieldValue）。
+    const formulaContext: TemplateFormulaContext = {
+      rowNumber,
+      resolveField,
+      resolveFieldValue: (field) => mappedValue(item, field, index),
+    };
     for (const { column, value } of columns) {
       const cell = row.getCell(column);
       if (typeof value === 'string') {
@@ -1142,7 +1166,7 @@ function renderByMapping(
         continue;
       }
       // 公式列：{列字母}、{字段名}、{if(...){...}} 都按这一行的实际行号展开。
-      cell.value = { formula: compileTemplateFormula(value.formula, { rowNumber, resolveField }) };
+      cell.value = { formula: compileTemplateFormula(value.formula, formulaContext) };
     }
     rowNumber += 1;
   }

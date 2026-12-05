@@ -754,7 +754,7 @@
         "formulaHelpBlankSyntax": "不填写",
         "formulaHelpBlankMeaning": "这一列不动，模板里原来是什么就还是什么。",
         "formulaHelpBlankEffect": "保持模板原样",
-        "formulaHelpNote": "公式列和文本列都不会再自动追加减「扣除工资」，需要在公式里自己写。公式必须带 =，否则会被当成文字填进格子。",
+        "formulaHelpNote": "公式列和文本列都不会再自动追加减「扣除工资」，需要在公式里自己写。公式里引用的字段即使没在对应关系里占一列，也会按当前这个人的数值直接代入，不用为了写公式多配一列；公式必须带 =，否则会被当成文字填进格子。",
         "mappingNone": "不填写",
         "mappingEmpty": "模板里没读到表头文字",
         "mappingRequired": "至少要给一列选择填写内容",

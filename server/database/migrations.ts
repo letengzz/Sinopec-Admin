@@ -613,8 +613,7 @@ async function refreshSalaryExportPagingEntries(pool: Pool): Promise<void> {
  * 模板对应关系改成「= 开头才算公式，否则按文本填」：
  * 说明与占位提示按旧值刷新一遍，免得旧文案继续告诉管理员不写等号也是公式。
  */
-async function refreshSalaryTemplateTextEntries(pool: Pool): Promise<void> {
-  await syncLanguageSeedEntries(pool);
+async function refreshSalaryTemplateTextEntries(pool: Pool): Promise<void> {  await syncLanguageSeedEntries(pool);
   if (!(await tableExists(pool, 'language_entry'))) return;
 
   await applyLanguageOverrides(pool, [
@@ -632,6 +631,30 @@ async function refreshSalaryTemplateTextEntries(pool: Pool): Promise<void> {
     ],
     ['layout.salary.settings.mappingFormulaPlaceholder', 'zh', 'Excel 公式', 'Excel 公式或文本'],
     ['layout.salary.settings.mappingFormulaPlaceholder', 'en', 'Excel formula', 'Excel formula or text'],
+  ]);
+}
+
+/**
+ * 公式里引用没配列的字段改成「按人代入数值」后，速查表底部那句提醒要补上这层意思：
+ * 否则管理员还是会以为必须给「扣除工资」单独占一列才能写公式。
+ */
+async function refreshSalaryFormulaValueEntries(pool: Pool): Promise<void> {
+  await syncLanguageSeedEntries(pool);
+  if (!(await tableExists(pool, 'language_entry'))) return;
+
+  await applyLanguageOverrides(pool, [
+    [
+      'layout.salary.settings.formulaHelpNote',
+      'zh',
+      '公式列和文本列都不会再自动追加减「扣除工资」，需要在公式里自己写。公式必须带 =，否则会被当成文字填进格子。',
+      '公式列和文本列都不会再自动追加减「扣除工资」，需要在公式里自己写。公式里引用的字段即使没在对应关系里占一列，也会按当前这个人的数值直接代入，不用为了写公式多配一列；公式必须带 =，否则会被当成文字填进格子。',
+    ],
+    [
+      'layout.salary.settings.formulaHelpNote',
+      'en',
+      'Formula and text columns never get an automatic “− deduction”; write it into the formula yourself. A formula must start with =, otherwise it is written as plain text.',
+      'Formula and text columns never get an automatic “− deduction”; write it into the formula yourself. A field referenced in a formula is filled with that person’s value even when it is not mapped to a column. A formula must start with =, otherwise it is written as plain text.',
+    ],
   ]);
 }
 
@@ -2210,6 +2233,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-05-sync-salary-formula-help-entries', run: syncLanguageSeedEntries },
   // 对应关系下拉的「扣除工资（元/月）」改成「扣除工资」：带单位会被当成公式字段名（纯新增词条）。
   { name: '2026-12-05-sync-salary-mapping-deduction-entries', run: syncLanguageSeedEntries },
+  // 公式引用没配列的字段按人代入数值：速查表底部的提醒按旧值补上新口径。
+  { name: '2026-12-05-refresh-salary-formula-value-entries', run: refreshSalaryFormulaValueEntries },
 ];
 
 /**
