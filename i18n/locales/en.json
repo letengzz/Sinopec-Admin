@@ -550,7 +550,11 @@
         "importFormats": "Supports .xls / .xlsx files",
         "importInvalid": "Only .xls / .xlsx files are supported",
         "importSuccess": "Attendance report imported: {name}",
-        "imported": "Report selected: {name}"
+        "imported": "Report selected: {name}",
+        "exportPagingTitle": "Export pagination",
+        "exportPageSize": "People per page",
+        "exportPageSizeUnit": "people",
+        "exportPageSizeHint": "Applies to the exported attendance sheet only: each page holds at most this many people and extra people continue on a cloned page. Enter -1 to follow the template's own page capacity."
       },
       "template": {
         "title": "Export template",

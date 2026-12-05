@@ -12,6 +12,23 @@
 
 export type TimeRuleKey = 'morningStart' | 'morningEnd' | 'afternoonStart' | 'afternoonEnd';
 
+/**
+ * 导出分页：只作用于导出的考勤表，页面上的日历不分页。
+ *
+ * 一页最多排 N 个人，超出的克隆新页；-1 = 按模板一页能放几个就放几个。
+ */
+export const ATTENDANCE_EXPORT_PAGE_SIZE_KEY = 'nomi-attendance-export-page-size';
+export const NO_PAGE_LIMIT = -1;
+export const MAX_EXPORT_PAGE_SIZE = 500;
+
+/** 每页人数归一：≤0 / 空 / 非数字都当「不分页」，其余夹到 1 ~ 500。 */
+export function normalizeExportPageSize(value: unknown): number {
+  if (value === null || value === undefined || value === '') return NO_PAGE_LIMIT;
+  const size = Math.round(Number(value));
+  if (!Number.isFinite(size) || size <= 0) return NO_PAGE_LIMIT;
+  return Math.min(MAX_EXPORT_PAGE_SIZE, size);
+}
+
 export interface TimeRule {
   key: TimeRuleKey;
   time: string;

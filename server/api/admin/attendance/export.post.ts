@@ -22,6 +22,7 @@ export default defineAdminHandler(
           userOrder?: unknown;
           userOrders?: unknown;
           settings?: unknown;
+          pageSize?: unknown;
         }
       | undefined;
 
@@ -33,6 +34,7 @@ export default defineAdminHandler(
         userOrder: Array.isArray(body?.userOrder) ? body.userOrder.map(Number) : [],
         userOrders: body?.userOrders,
         settings: body?.settings,
+        pageSize: Number(body?.pageSize ?? 0) || 0,
       }),
     );
   },

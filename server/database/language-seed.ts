@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1390 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1394 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -601,6 +601,10 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.attendance.settings.afternoonStart', module: 'layout', zh: '下午上班', en: 'Afternoon start' },
   { key: 'layout.attendance.settings.button', module: 'layout', zh: '设置', en: 'Settings' },
   { key: 'layout.attendance.settings.early', module: 'layout', zh: '允许早退（分钟）', en: 'Early tolerance (min)' },
+  { key: 'layout.attendance.settings.exportPageSize', module: 'layout', zh: '每页人数', en: 'People per page' },
+  { key: 'layout.attendance.settings.exportPageSizeHint', module: 'layout', zh: '只影响导出的考勤表：一页最多排这么多人，超出的自动克隆新页；填 -1 表示按模板一页能放几个就放几个。', en: 'Applies to the exported attendance sheet only: each page holds at most this many people and extra people continue on a cloned page. Enter -1 to follow the template\'s own page capacity.' },
+  { key: 'layout.attendance.settings.exportPageSizeUnit', module: 'layout', zh: '人 / 页', en: 'people' },
+  { key: 'layout.attendance.settings.exportPagingTitle', module: 'layout', zh: '导出分页', en: 'Export pagination' },
   { key: 'layout.attendance.settings.importFormats', module: 'layout', zh: '支持 .xls / .xlsx 格式', en: 'Supports .xls / .xlsx files' },
   { key: 'layout.attendance.settings.importHint', module: 'layout', zh: '将考勤报表拖拽到此处，或点击选择文件', en: 'Drag an attendance report here, or click to choose a file' },
   { key: 'layout.attendance.settings.importInvalid', module: 'layout', zh: '仅支持 .xls / .xlsx 文件', en: 'Only .xls / .xlsx files are supported' },

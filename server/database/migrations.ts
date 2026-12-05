@@ -2117,6 +2117,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-04-sync-salary-mapping-extra-entries', run: syncLanguageSeedEntries },
   // 工资分页从「列表翻页」改成「导出分段」：按旧值刷新设置里的提示文案。
   { name: '2026-12-05-salary-export-paging-entries', run: refreshSalaryExportPagingEntries },
+  // 考勤设置新增「导出分页」：每页人数相关文案（纯新增，INSERT IGNORE 即可）。
+  { name: '2026-12-05-sync-attendance-export-paging-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

@@ -211,6 +211,8 @@ export function exportAttendance(payload: {
   /** 按月的人员顺序：{ '2026-09': [userId...] }；没有的月份按岗位 + 姓名排 */
   userOrders: Record<string, number[]>;
   settings: unknown;
+  /** 每页最多几个人（只影响导出排版）；≤0 = 按模板一页的块数 */
+  pageSize: number;
 }): Promise<AttendanceExportFile> {
   return apiFetch<AttendanceExportFile>('/api/admin/attendance/export', {
     method: 'POST',

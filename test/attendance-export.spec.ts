@@ -195,6 +195,29 @@ describe('分包考勤表模板渲染', () => {
     expect(sheet.getCell('A9').value).toBe('某公司-某项目部-2026年9月打卡考勤表');
   });
 
+  it('设置每页人数后，一页只排这么多人，超出的克隆新页', async () => {
+    const people = Array.from({ length: 3 }, (_, index) => makePerson(index + 1, 30));
+    const workbook = await render([{ month: '2026-09', people }], { pageSize: 1 });
+    const sheet = workbook.getWorksheet('2026年9月')!;
+
+    // 模板一页有 2 个人员块，但设置为每页 1 人：第二块留空，下一个人另起一页。
+    expect(sheet.getCell('C4').value).toBe('工人1');
+    expect(sheet.getCell('C6').value).toBeNull();
+    expect(sheet.getCell('C12').value).toBe('工人2');
+    expect(sheet.getCell('C14').value).toBeNull();
+    expect(sheet.getCell('C20').value).toBe('工人3');
+  });
+
+  it('每页人数填 -1 时沿用模板一页的块数', async () => {
+    const people = Array.from({ length: 3 }, (_, index) => makePerson(index + 1, 30));
+    const workbook = await render([{ month: '2026-09', people }], { pageSize: -1 });
+    const sheet = workbook.getWorksheet('2026年9月')!;
+
+    expect(sheet.getCell('C4').value).toBe('工人1');
+    expect(sheet.getCell('C6').value).toBe('工人2');
+    expect(sheet.getCell('C12').value).toBe('工人3');
+  });
+
   it('多选月份导出多张 sheet，名字写清年月', async () => {
     const workbook = await render([
       { month: '2026-09', people: [makePerson(1, 30)] },

@@ -182,6 +182,8 @@ export interface AttendanceExportInput {
    */
   userOrders?: unknown;
   settings?: unknown;
+  /** 每页最多几个人（只影响导出排版）；≤0 / 空 = 按模板一页的块数 */
+  pageSize?: number;
 }
 
 /**
@@ -530,7 +532,7 @@ export async function buildAttendanceExport(
   const template = await loadTemplateContent(templateId);
   // 「工时合计」= 两行小计之和 ÷ 一天几个工时。分母由每月那张表自己带（见上面的 dayDivisor），
   // 不照抄模板里的数字：模板是上一家用 07:00-11:30 + 13:00-17:30 排的，改设置就过期。
-  const buffer = await renderAttendanceWorkbook(template, sheets);
+  const buffer = await renderAttendanceWorkbook(template, sheets, { pageSize: input.pageSize });
 
   return {
     fileName: exportFileName(months),

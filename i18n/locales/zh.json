@@ -550,7 +550,11 @@
         "importFormats": "支持 .xls / .xlsx 格式",
         "importInvalid": "仅支持 .xls / .xlsx 文件",
         "importSuccess": "考勤报表已导入：{name}",
-        "imported": "已选择报表：{name}"
+        "imported": "已选择报表：{name}",
+        "exportPagingTitle": "导出分页",
+        "exportPageSize": "每页人数",
+        "exportPageSizeUnit": "人 / 页",
+        "exportPageSizeHint": "只影响导出的考勤表：一页最多排这么多人，超出的自动克隆新页；填 -1 表示按模板一页能放几个就放几个。"
       },
       "template": {
         "title": "导出模板",

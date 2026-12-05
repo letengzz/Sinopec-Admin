@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { useStorage } from '@vueuse/core';
 import {
   ElButton,
   ElButtonGroup,
@@ -40,6 +41,12 @@ import {
   type AttendanceTemplateItem,
 } from '../../../services/attendance';
 import { saveBase64File } from '../../../utils/download';
+import {
+  ATTENDANCE_EXPORT_PAGE_SIZE_KEY,
+  MAX_EXPORT_PAGE_SIZE,
+  NO_PAGE_LIMIT,
+  normalizeExportPageSize,
+} from '../../../utils/attendance-settings';
 import type { DepartmentItem } from '../../../types/permission';
 import {
   deductionHoursOf,
@@ -97,17 +104,24 @@ const {
 /** 当前查看月份生效的规则：判定日历、展示标准时间都用它，别拿默认时间去算整月。 */
 const monthSettings = computed(() => settingsForMonth(activeSettings.value, currentMonthKey()));
 
+// 导出分页：只管导出的考勤表，页面上的日历不分页。
+const exportPageSize = useStorage<number>(ATTENDANCE_EXPORT_PAGE_SIZE_KEY, NO_PAGE_LIMIT);
+const draftExportPageSize = ref<number>(NO_PAGE_LIMIT);
+
 function openSettings(): void {
   // 停在正在看的那个月：从日历翻到 9 月再点设置，改的就是 9 月的时间。
+  draftExportPageSize.value = normalizeExportPageSize(exportPageSize.value);
   openSettingsDrawer(currentMonthKey());
 }
 
 function saveSettings(): void {
+  exportPageSize.value = normalizeExportPageSize(draftExportPageSize.value);
   saveSettingsDraft();
   ElMessage.success(t('layout.attendance.settings.saved'));
 }
 
 function resetSettings(): void {
+  draftExportPageSize.value = NO_PAGE_LIMIT;
   resetSettingsDraft();
 }
 
@@ -1238,6 +1252,7 @@ async function submitExport(): Promise<void> {
       projectId: selectedProject.value ?? 0,
       userOrders: exportOrders.value,
       settings: activeSettings.value,
+      pageSize: normalizeExportPageSize(exportPageSize.value),
     });
     saveBase64File(file);
     exportVisible.value = false;
@@ -1738,7 +1753,7 @@ watch(selectedProject, () => {
     </ElDialog>
 
     <!--
-      设置从右侧展开，和日志详情同一个路数：三块内容（时间规则 / 判定规则 / 导出模板）
+      设置从右侧展开，和日志详情同一个路数：四块内容（时间规则 / 判定规则 / 导出分页 / 导出模板）
       竖着叠起来比一屏还高，做成居中弹窗就得在弹窗里再套一根滚动条，上下留白还被啃掉。
       抽屉的高度就是视口高度，内容自己滚，底部「重置 / 取消 / 保存」始终钉在底边。
     -->
@@ -1861,6 +1876,24 @@ watch(selectedProject, () => {
             </span>
           </ElCheckbox>
         </div>
+      </div>
+
+      <!-- 只影响导出的考勤表：一页排几个人。日历本身不分页。 -->
+      <div class="attendance-settings-section">
+        <h3 class="settings-section-title">{{ t('layout.attendance.settings.exportPagingTitle') }}</h3>
+        <div class="export-page-row">
+          <span class="export-page-label">{{ t('layout.attendance.settings.exportPageSize') }}</span>
+          <ElInputNumber
+            v-model="draftExportPageSize"
+            class="export-page-number"
+            :min="-1"
+            :max="MAX_EXPORT_PAGE_SIZE"
+            :step="1"
+            :controls="false"
+          />
+          <span class="export-page-unit">{{ t('layout.attendance.settings.exportPageSizeUnit') }}</span>
+        </div>
+        <p class="time-hint">{{ t('layout.attendance.settings.exportPageSizeHint') }}</p>
       </div>
 
       <div class="attendance-settings-section">
@@ -3071,6 +3104,27 @@ watch(selectedProject, () => {
   font-size: 12px;
   line-height: 1.5;
   border-top: 1px dashed var(--nomi-border);
+}
+
+/* 导出分页：一行放「标签 + 人数 + 单位」，和上面的时间规则不抢宽度。 */
+.export-page-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.export-page-label {
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+
+.export-page-number {
+  width: 96px;
+}
+
+.export-page-unit {
+  color: var(--fg-muted);
+  font-size: 12px;
 }
 
 .time-rule-label {

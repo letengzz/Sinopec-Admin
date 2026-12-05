@@ -50,6 +50,11 @@ export interface AttendanceRenderOptions {
    * 不传则沿用模板公式里的数字（保持老调用方的行为）。
    */
   dayDivisor?: number;
+  /**
+   * 每页最多几个人：一页只用前 N 个人员块，剩下的留空，多出来的人克隆新页。
+   * 不传 / ≤0 = 按模板一页能放几个就放几个（不分页）。
+   */
+  pageSize?: number;
 }
 
 interface ColumnRoles {
@@ -589,8 +594,13 @@ function fillSheet(
   // 渲染层只管按数组顺序往下填，绝不再排一次 —— 一排序，手工调的顺序就废了。
   const people = [...sheet.people];
 
+  // 「每页最多 N 人」：一页只用前 N 个块，剩下的留空；N 大于模板一页的块数时按模板来。
+  const pageSize = normalizePageSize(options.pageSize);
+  const blocksOf = (layout: SheetLayout): number =>
+    pageSize > 0 ? Math.min(pageSize, layout.blocks.length) : layout.blocks.length;
+
   // 人数超过模板容量：按最后一页的版式往后克隆，宁可多一页也不丢人。
-  let capacity = layouts.reduce((sum, layout) => sum + layout.blocks.length, 0);
+  let capacity = layouts.reduce((sum, layout) => sum + blocksOf(layout), 0);
   let nextRow = Math.max(worksheet.rowCount, ...layouts.map((layout) => layout.endRow)) + 1;
   for (let pages = 0; people.length > capacity && pages < MAX_CLONED_PAGES; pages += 1) {
     const last = layouts[layouts.length - 1]!;
@@ -598,7 +608,7 @@ function fillSheet(
     clonePage(worksheet, last, nextRow);
     nextRow += height;
     layouts = readLayouts(worksheet);
-    capacity = layouts.reduce((sum, layout) => sum + layout.blocks.length, 0);
+    capacity = layouts.reduce((sum, layout) => sum + blocksOf(layout), 0);
   }
 
   for (const layout of layouts) {
@@ -620,12 +630,28 @@ function fillSheet(
       normalizeDayDivisor(sheet.dayDivisor) ??
       normalizeDayDivisor(options.dayDivisor) ??
       prototype.divisor;
-    for (const block of layout.blocks) {
+    layout.blocks.forEach((block, position) => {
+      // 超出一页人数上限的块留空：空白行也保留，模板版式不能缺行。
+      if (position >= blocksOf(layout)) {
+        clearBlock(worksheet, layout, block);
+        return;
+      }
       const person = people[index];
       index += 1;
       writeBlock(worksheet, layout, prototype, block, person, index, dayDivisor);
-    }
+    });
   }
+}
+
+/**
+ * 每页人数：≤0 / 空 / 非数字 = 不分页（按模板一页能放几个就放几个）。
+ * 上限 500 与工资导出同一个口径，再大就没有分页的意义了。
+ */
+function normalizePageSize(value: unknown): number {
+  if (value === null || value === undefined || value === '') return -1;
+  const size = Math.round(Number(value));
+  if (!Number.isFinite(size) || size <= 0) return -1;
+  return Math.min(500, size);
 }
 
 /**
