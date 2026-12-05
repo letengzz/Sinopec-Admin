@@ -82,10 +82,43 @@ export interface TemplateHeader {
   columns: TemplateColumn[];
 }
 
-/** 人工配置的列对应关系：列号 → 系统字段（没配的列导出时保持原样）。 */
+/**
+ * 一列填什么：系统字段，或者一条 Excel 公式。
+ *
+ * 公式里的 `{I}` 表示「本行的 I 列」，导出时按数据实际所在行换成 `I30`、`I40`，
+ * 所以 `=ROUND({I}*{J},0)` 填到第 30 行就是 `=ROUND(I30*J30,0)`。
+ */
+export type TemplateColumnValue = SalaryTemplateField | { formula: string };
+
+/** 人工配置的列对应关系：列号 → 系统字段 / 公式（没配的列导出时保持原样）。 */
 export interface TemplateColumnMapping {
   headerRow: number;
-  columns: Partial<Record<number, SalaryTemplateField>>;
+  columns: Partial<Record<number, TemplateColumnValue>>;
+}
+
+/** 公式里 `{A}`、`{AB}` 这类「列字母占位」，行号由导出时补。 */
+const FORMULA_PLACEHOLDER = /\{([A-Za-z]{1,3})\}/gu;
+const MAX_TEMPLATE_FORMULA_LENGTH = 500;
+
+/**
+ * 归一一条公式：去掉开头的 `=`（exceljs 存公式不带等号），
+ * 占位符之外的 `{` / `}` 一律判坏，避免写进文件后 Excel 报公式错误。
+ */
+export function normalizeTemplateFormula(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let text = raw.trim();
+  if (!text) return null;
+  if (text.startsWith('=')) text = text.slice(1).trim();
+  if (!text || text.length > MAX_TEMPLATE_FORMULA_LENGTH) return null;
+  if (/[\r\n]/u.test(text)) return null;
+  // 去掉合法占位符后还剩花括号：说明写漏了列字母或有多余括号。
+  if (/[{}]/u.test(text.replace(FORMULA_PLACEHOLDER, ''))) return null;
+  return text;
+}
+
+/** 把 `{I}` 换成 `I{rowNumber}`：同一份公式按行复制，引用自然跟着走。 */
+export function expandTemplateFormula(formula: string, rowNumber: number): string {
+  return formula.replace(FORMULA_PLACEHOLDER, (_match, letters: string) => `${letters.toUpperCase()}${rowNumber}`);
 }
 
 
@@ -107,6 +140,8 @@ interface RenderedLayout {
   headerRow: number;
   /** 「扣除工资」在哪一列；没配对应关系、表头也没认出来时为空。 */
   deductionColumn?: number;
+  /** 人工配了公式的列：这些列的值是管理员写的公式，不再自动补扣除工资。 */
+  formulaColumns?: number[];
   /** 列号 → 可求和的系统字段（monthDays / 工资类） */
   sumColumns: Array<{ column: number; field: keyof SalarySheetRow }>;
 }
@@ -621,14 +656,21 @@ export function normalizeTemplateMapping(raw: unknown): TemplateColumnMapping | 
   const headerRow = Math.round(Number(value.headerRow ?? 0));
   if (!Number.isInteger(headerRow) || headerRow <= 0 || headerRow > 1000) return null;
 
-  const columns: Partial<Record<number, SalaryTemplateField>> = {};
+  const columns: Partial<Record<number, TemplateColumnValue>> = {};
   if (value.columns && typeof value.columns === 'object') {
     for (const [key, field] of Object.entries(value.columns as Record<string, unknown>)) {
       const column = Number(key);
       if (!Number.isInteger(column) || column <= 0 || column > 200) continue;
-      if (typeof field !== 'string') continue;
-      if (!(SALARY_TEMPLATE_FIELDS as readonly string[]).includes(field)) continue;
-      columns[column] = field as SalaryTemplateField;
+      if (typeof field === 'string') {
+        if (!(SALARY_TEMPLATE_FIELDS as readonly string[]).includes(field)) continue;
+        columns[column] = field as SalaryTemplateField;
+        continue;
+      }
+      // 旧数据只有字段；公式是后加的，按 {formula: '...'} 存。
+      if (!field || typeof field !== 'object') continue;
+      const formula = normalizeTemplateFormula((field as { formula?: unknown }).formula);
+      if (!formula) continue;
+      columns[column] = { formula };
     }
   }
   return Object.keys(columns).length > 0 ? { headerRow, columns } : null;
@@ -681,8 +723,13 @@ function renderByMapping(
   mapping: TemplateColumnMapping,
 ): RenderedLayout {
   const columns = Object.entries(mapping.columns)
-    .map(([key, field]) => ({ column: Number(key), field: field as SalaryTemplateField }))
+    .map(([key, value]) => ({ column: Number(key), value }))
+    .filter((item): item is { column: number; value: TemplateColumnValue } => item.value !== undefined)
     .sort((left, right) => left.column - right.column);
+  const fieldColumns = columns.filter(
+    (item): item is { column: number; value: SalaryTemplateField } => typeof item.value === 'string',
+  );
+  const formulaColumns = columns.filter((item) => typeof item.value !== 'string').map(({ column }) => column);
 
   const dataStartRow = mapping.headerRow + headerSpanRows(worksheet, mapping.headerRow);
   expandTemplateRows(worksheet, {
@@ -703,9 +750,15 @@ function renderByMapping(
         `模板只留了 ${rowNumber - dataStartRow} 行，本次要填 ${rows.length} 人；请换一份行数够的模板`,
       );
     }
-    for (const { column, field } of columns) {
-      const value = mappedValue(item, field, index);
-      row.getCell(column).value = value === null || value === undefined ? '' : value;
+    for (const { column, value } of columns) {
+      const cell = row.getCell(column);
+      if (typeof value === 'string') {
+        const fieldValue = mappedValue(item, value, index);
+        cell.value = fieldValue === null || fieldValue === undefined ? '' : fieldValue;
+      } else {
+        // 公式列：占位符按这一行的实际行号展开，模板行不够扩出来的行也一样。
+        cell.value = { formula: expandTemplateFormula(value.formula, rowNumber) };
+      }
     }
     rowNumber += 1;
   }
@@ -720,10 +773,11 @@ function renderByMapping(
   return {
     dataStartRow,
     headerRow: mapping.headerRow,
-    deductionColumn: columns.find(({ field }) => field === 'deductionSalary')?.column,
-    sumColumns: columns
-      .filter(({ field }) => sumFields.includes(field))
-      .map(({ column, field }) => ({ column, field: field as keyof SalarySheetRow })),
+    deductionColumn: fieldColumns.find(({ value }) => value === 'deductionSalary')?.column,
+    formulaColumns,
+    sumColumns: fieldColumns
+      .filter(({ value }) => sumFields.includes(value))
+      .map(({ column, value }) => ({ column, field: value as keyof SalarySheetRow })),
   };
 }
 
@@ -808,6 +862,8 @@ function applyDeductionToFinalFormulas(
       : null;
 
     for (const targetColumn of targets) {
+      // 管理员自己写了公式的列，按他的写法来，不再自动追加「- 扣除工资」。
+      if (layout.formulaColumns?.includes(targetColumn)) continue;
       const cell = row.getCell(targetColumn);
       const formula = formulaOf(cell);
       if (!formula) continue;

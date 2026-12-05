@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1397 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1399 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -930,6 +930,8 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.settings.mapping', module: 'layout', zh: '对应关系', en: 'Column mapping' },
   { key: 'layout.salary.settings.mappingDays', module: 'layout', zh: '考勤工日', en: 'Attendance days' },
   { key: 'layout.salary.settings.mappingEmpty', module: 'layout', zh: '模板里没读到表头文字', en: 'No header text found in this template' },
+  { key: 'layout.salary.settings.mappingFormulaHint', module: 'layout', zh: '也可以在下拉右侧直接写 Excel 公式：{\'{\'}列字母{\'}\'} 代表本行的这一列，行号会按数据实际所在行自动替换。例如 =ROUND({\'{\'}I{\'}\'}*{\'{\'}J{\'}\'},0) 填到第 30 行就是 =ROUND(I30*J30,0)；公式只按人数逐行生成，不会多写。', en: 'You can also type an Excel formula on the right of the dropdown: {\'{\'}COLUMN{\'}\'} refers to this column on the current row, and the row number is filled in automatically. For example =ROUND({\'{\'}I{\'}\'}*{\'{\'}J{\'}\'},0) becomes =ROUND(I30*J30,0) on row 30; formulas are generated row by row only for the people exported.' },
+  { key: 'layout.salary.settings.mappingFormulaPlaceholder', module: 'layout', zh: '=ROUND({\'{\'}I{\'}\'}*{\'{\'}J{\'}\'},0)', en: '=ROUND({\'{\'}I{\'}\'}*{\'{\'}J{\'}\'},0)' },
   { key: 'layout.salary.settings.mappingHint', module: 'layout', zh: '左侧是「{name}」的表头文字，右侧选择这一列要填写的内容；选「不填写」的列导出时保持原样。', en: 'The left side lists the header text read from “{name}”. Pick what each column should contain; columns left as “Leave blank” stay untouched on export.' },
   { key: 'layout.salary.settings.mappingNone', module: 'layout', zh: '不填写', en: 'Leave blank' },
   { key: 'layout.salary.settings.mappingRequired', module: 'layout', zh: '至少要给一列选择填写内容', en: 'Map at least one column' },

@@ -731,6 +731,8 @@
         "mapping": "Column mapping",
         "mappingTitle": "Template column mapping",
         "mappingHint": "The left side lists the header text read from “{name}”. Pick what each column should contain; columns left as “Leave blank” stay untouched on export.",
+        "mappingFormulaHint": "You can also type an Excel formula on the right of the dropdown: {'{'}COLUMN{'}'} refers to this column on the current row, and the row number is filled in automatically. For example =ROUND({'{'}I{'}'}*{'{'}J{'}'},0) becomes =ROUND(I30*J30,0) on row 30; formulas are generated row by row only for the people exported.",
+        "mappingFormulaPlaceholder": "=ROUND({'{'}I{'}'}*{'{'}J{'}'},0)",
         "mappingNone": "Leave blank",
         "mappingEmpty": "No header text found in this template",
         "mappingRequired": "Map at least one column",

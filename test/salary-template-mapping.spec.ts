@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import {
+  expandTemplateFormula,
   extractTemplateHeader,
   normalizeTemplateMapping,
   renderSalaryWorkbook,
@@ -35,8 +36,21 @@ async function buildTemplateFromRows(rows: string[][]): Promise<Buffer> {
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
-async function readBack(buffer: Buffer): Promise<string[][]> {
+async function loadSheet(buffer: Buffer): Promise<ExcelJS.Worksheet> {
   const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buffer as Parameters<ExcelJS.Xlsx['load']>[0]);
+  return workbook.worksheets[0]!;
+}
+
+/** 单元格里的公式文本（exceljs 不带等号）；不是公式返回 null。 */
+function cellFormula(cell: ExcelJS.Cell): string | null {
+  const value = cell.value;
+  if (!value || typeof value !== 'object' || !('formula' in value)) return null;
+  const formula = (value as { formula?: unknown }).formula;
+  return typeof formula === 'string' ? formula : null;
+}
+
+async function readBack(buffer: Buffer): Promise<string[][]> {  const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as Parameters<ExcelJS.Xlsx['load']>[0]);
   const sheet = workbook.worksheets[0]!;
   const rows: string[][] = [];
@@ -168,6 +182,28 @@ describe('normalizeTemplateMapping', () => {
     expect(normalizeTemplateMapping({ headerRow: 0, columns: { 1: 'name' } })).toBeNull();
     expect(normalizeTemplateMapping({ headerRow: 2, columns: {} })).toBeNull();
     expect(normalizeTemplateMapping(null)).toBeNull();
+  });
+
+  it('公式列去掉开头的等号后原样保留，占位符写坏的整列丢弃', () => {
+    const mapping = normalizeTemplateMapping({
+      headerRow: 1,
+      columns: {
+        1: 'name',
+        5: { formula: '=ROUND({I}*{J},0)' },
+        6: { formula: '{I}+{J' },
+        7: { formula: 42 },
+        8: 'notAField',
+      },
+    });
+    expect(mapping).toEqual({
+      headerRow: 1,
+      columns: { 1: 'name', 5: { formula: 'ROUND({I}*{J},0)' } },
+    });
+  });
+
+  it('占位符按行号展开：{I} → I30，列字母大小写都认', () => {
+    expect(expandTemplateFormula('ROUND({I}*{J},0)', 30)).toBe('ROUND(I30*J30,0)');
+    expect(expandTemplateFormula('SUM({ab}:{ab})', 40)).toBe('SUM(AB40:AB40)');
   });
 });
 
@@ -473,6 +509,60 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     const rows = await readBack(buffer);
     // 模板原有合计行仍在（buildTemplate 留了 4 行 + 合计），没有多插行。
     expect(rows[4]?.[0]).toBe('合计');
+  });
+
+  it('公式列按数据所在行展开，模板里没填人的空行不写公式', async () => {
+    const template = await buildTemplate(['序号', '姓名', '天数', '日工资', '合计'], 4);
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [
+        person({ monthDays: 21, attendanceSalary: 300 }),
+        person({ name: '李四', monthDays: 22, attendanceSalary: 320 }),
+      ],
+      {
+        mapping: {
+          headerRow: 1,
+          columns: {
+            1: 'serialNumber',
+            2: 'name',
+            3: 'monthDays',
+            4: 'attendanceSalary',
+            5: { formula: '=ROUND({C}*{D},0)' },
+          },
+        },
+      },
+    );
+    const sheet = await loadSheet(buffer);
+
+    // 数据从第 2 行开始：公式里的 {C}/{D} 换成这一行的 C2/C3…
+    expect(cellFormula(sheet.getCell('E2'))).toBe('ROUND(C2*D2,0)');
+    expect(cellFormula(sheet.getCell('E3'))).toBe('ROUND(C3*D3,0)');
+    // 模板还有两行空数据位；没人就不该冒出公式 —— 只为导出的人逐行生成。
+    expect(cellFormula(sheet.getCell('E4'))).toBeNull();
+    expect(cellFormula(sheet.getCell('E5'))).toBeNull();
+  });
+
+  it('公式列写了「考勤最终工资」也不自动再减扣除工资，按管理员的公式为准', async () => {
+    const template = await buildTemplate(['姓名', '天数', '日工资', '考勤最终工资', '扣除工资'], 1);
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [person({ monthDays: 21, attendanceSalary: 300, deductionSalary: 200 })],
+      {
+        mapping: {
+          headerRow: 1,
+          columns: {
+            1: 'name',
+            2: 'monthDays',
+            3: 'attendanceSalary',
+            4: { formula: '=ROUND({C}*{D},0)' },
+            5: 'deductionSalary',
+          },
+        },
+      },
+    );
+    const sheet = await loadSheet(buffer);
+
+    expect(cellFormula(sheet.getCell('D2'))).toBe('ROUND(C2*D2,0)');
   });
 
   it('没传 mapping 时仍走表头自动识别，老模板不受影响', async () => {

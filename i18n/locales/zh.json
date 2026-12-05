@@ -731,6 +731,8 @@
         "mapping": "对应关系",
         "mappingTitle": "模板列对应关系",
         "mappingHint": "左侧是「{name}」的表头文字，右侧选择这一列要填写的内容；选「不填写」的列导出时保持原样。",
+        "mappingFormulaHint": "也可以在下拉右侧直接写 Excel 公式：{'{'}列字母{'}'} 代表本行的这一列，行号会按数据实际所在行自动替换。例如 =ROUND({'{'}I{'}'}*{'{'}J{'}'},0) 填到第 30 行就是 =ROUND(I30*J30,0)；公式只按人数逐行生成，不会多写。",
+        "mappingFormulaPlaceholder": "=ROUND({'{'}I{'}'}*{'{'}J{'}'},0)",
         "mappingNone": "不填写",
         "mappingEmpty": "模板里没读到表头文字",
         "mappingRequired": "至少要给一列选择填写内容",

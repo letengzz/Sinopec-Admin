@@ -210,11 +210,13 @@ async function loadTemplate(id: number): Promise<LoadedTemplate> {
   };
 }
 
-/** 「对应关系」弹窗的一行：模板列 + 已配 / 建议的字段。 */
+/** 「对应关系」弹窗的一行：模板列 + 已配的字段，或者一条公式。 */
 export interface SalaryTemplateMappingColumn {
   column: number;
   label: string;
   field: SalaryTemplateField | null;
+  /** 公式列：`{I}` 这类占位符导出时换成当前行，如 `=ROUND({I}*{J},0)` */
+  formula: string | null;
 }
 
 export interface SalaryTemplateMappingView {
@@ -235,11 +237,17 @@ export async function getSalaryTemplateMapping(id: number): Promise<SalaryTempla
   const { content, mapping } = await loadTemplate(id);
   const header = await extractTemplateHeader(content);
 
-  const columns = header.columns.map((item) => ({
-    column: item.column,
-    label: item.label,
-    field: mapping?.columns[item.column] ?? suggestTemplateField(item.label),
-  }));
+  const columns = header.columns.map((item) => {
+    const saved = mapping?.columns[item.column];
+    // 公式列不再给字段建议：这一列已经不是「填哪个字段」了。
+    const formula = saved && typeof saved === 'object' ? saved.formula : null;
+    return {
+      column: item.column,
+      label: item.label,
+      field: formula ? null : typeof saved === 'string' ? saved : suggestTemplateField(item.label),
+      formula,
+    };
+  });
 
   return { id, headerRow: header.headerRow, columns, saved: Boolean(mapping) };
 }
@@ -264,8 +272,11 @@ export async function saveSalaryTemplateMapping(
   const mapping = normalizeTemplateMapping({ headerRow, columns: input.columns });
   if (!mapping) throw new ApiError('至少要给一列选择填写内容');
 
-  // 字段重复会让同一列的数被写进两列，先拦住，避免导出后才发现对不上。
-  const fields = Object.values(mapping.columns);
+  // 字段重复会让同一列的数被写进两列，先拦住，避免导出后才发现对不上；
+  // 公式列不参与这条校验（公式本来就可以重复引用同一列）。
+  const fields = Object.values(mapping.columns).filter(
+    (value): value is SalaryTemplateField => typeof value === 'string',
+  );
   if (new Set(fields).size !== fields.length) {
     throw new ApiError('同一项内容不能对应到多列，请检查后重试');
   }
@@ -328,7 +339,7 @@ export async function buildSalaryTemplateExport(
   const needsExtras =
     template.mapping !== null &&
     Object.values(template.mapping.columns).some(
-      (field) => field !== undefined && EXTRA_FIELDS.includes(field),
+      (field) => typeof field === 'string' && EXTRA_FIELDS.includes(field),
     );
   const extras = needsExtras ? await loadSalaryExtras(rows.map((row) => row.id)) : new Map();
 

@@ -52,6 +52,7 @@ import {
   uploadSalaryTemplate,
   type SalaryTemplateField,
   type SalaryTemplateItem,
+  type SalaryTemplateMappingValue,
 } from '../../../services/salary';
 import type { DepartmentItem } from '../../../types/permission';
 import type {
@@ -328,6 +329,11 @@ interface MappingRow {
   label: string;
   /** 空串 = 不填写（这一列导出时保持原样） */
   field: SalaryTemplateField | '';
+  /**
+   * 公式列：`{I}` 表示本行的 I 列，导出时按行号展开成 `I30`、`I40`。
+   * 与 field 互斥：填了公式就不再选字段。
+   */
+  formula: string;
 }
 
 const mappingVisible = ref(false);
@@ -362,6 +368,7 @@ async function openMapping(item: SalaryTemplateItem): Promise<void> {
       column: column.column,
       label: column.label,
       field: column.field ?? '',
+      formula: column.formula ?? '',
     }));
   } catch (error) {
     // 读不到表头就没法配（多半是模板结构特殊）：说清楚并关掉，不留一个空弹窗。
@@ -377,9 +384,12 @@ async function saveMapping(): Promise<void> {
   const target = mappingTarget.value;
   if (!target || mappingSaving.value) return;
 
-  const columns: Record<number, SalaryTemplateField> = {};
+  const columns: Record<number, SalaryTemplateMappingValue> = {};
   for (const row of mappingRows.value) {
-    if (row.field) columns[row.column] = row.field;
+    const formula = row.formula.trim();
+    // 公式优先：一列只能填一种，输入框里有内容就忽略下拉。
+    if (formula) columns[row.column] = { formula };
+    else if (row.field) columns[row.column] = row.field;
   }
   if (Object.keys(columns).length === 0) {
     ElMessage.error(t('layout.salary.settings.mappingRequired'));
@@ -1210,19 +1220,27 @@ onMounted(() => {
       v-model="mappingVisible"
       class="nomi-salary-mapping"
       :title="t('layout.salary.settings.mappingTitle')"
-      :width="isMobile ? '94%' : '620px'"
+      :width="isMobile ? '94%' : '760px'"
       append-to-body
       align-center
     >
       <p class="settings-hint mapping-hint">
         {{ t('layout.salary.settings.mappingHint', { name: mappingTarget?.name ?? '' }) }}
       </p>
+      <p class="settings-hint mapping-formula-hint">
+        {{ t('layout.salary.settings.mappingFormulaHint') }}
+      </p>
 
       <div v-loading="mappingLoading" class="mapping-list">
         <div v-for="row in mappingRows" :key="row.column" class="mapping-row">
           <span class="mapping-column">{{ columnLetter(row.column) }}</span>
           <span class="mapping-label" :title="row.label">{{ row.label }}</span>
-          <ElSelect v-model="row.field" class="mapping-select">
+          <ElSelect
+            v-model="row.field"
+            class="mapping-select"
+            :disabled="Boolean(row.formula.trim())"
+            @change="row.formula = ''"
+          >
             <ElOption :label="t('layout.salary.settings.mappingNone')" value="" />
             <ElOption
               v-for="option in mappingFieldOptions"
@@ -1231,6 +1249,13 @@ onMounted(() => {
               :value="option.value"
             />
           </ElSelect>
+          <ElInput
+            v-model="row.formula"
+            class="mapping-formula"
+            :placeholder="t('layout.salary.settings.mappingFormulaPlaceholder')"
+            clearable
+            @input="row.field = ''"
+          />
         </div>
         <p v-if="!mappingLoading && mappingRows.length === 0" class="settings-hint">
           {{ t('layout.salary.settings.mappingEmpty') }}
@@ -1881,7 +1906,14 @@ onMounted(() => {
 
 /* --- 模板列对应关系 --------------------------------------------------------- */
 .mapping-hint {
+  margin: 0 0 4px;
+}
+
+.mapping-formula-hint {
   margin: 0 0 12px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .mapping-list {
@@ -1895,6 +1927,7 @@ onMounted(() => {
 
 .mapping-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
@@ -1910,7 +1943,8 @@ onMounted(() => {
 }
 
 .mapping-label {
-  flex: 1;
+  flex: 1 1 120px;
+  min-width: 0;
   overflow: hidden;
   font-size: 13px;
   text-overflow: ellipsis;
@@ -1919,7 +1953,13 @@ onMounted(() => {
 
 .mapping-select {
   flex: none;
-  width: 180px;
+  width: 150px;
+}
+
+/* 下拉右侧的公式输入：填了公式就代替下拉，按行号展开后写进单元格 */
+.mapping-formula {
+  flex: 1 1 190px;
+  min-width: 150px;
 }
 
 /* --- 工资设置弹窗 ----------------------------------------------------------- */

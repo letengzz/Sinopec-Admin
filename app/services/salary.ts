@@ -130,6 +130,8 @@ export interface SalaryTemplateMappingColumn {
   column: number;
   label: string;
   field: SalaryTemplateField | null;
+  /** 公式列：`{I}` 这类占位符在导出时换成当前行，如 `=ROUND({I}*{J},0)` */
+  formula: string | null;
 }
 
 export interface SalaryTemplateMappingResult {
@@ -156,11 +158,14 @@ export function fetchSalaryTemplateMapping(id: number): Promise<SalaryTemplateMa
   });
 }
 
+/** 一列要填的内容：系统字段，或者一条带 `{列字母}` 占位符的公式。 */
+export type SalaryTemplateMappingValue = SalaryTemplateField | { formula: string };
+
 /** 保存整表的列对应关系：key 是列号（1 起）。 */
 export function saveSalaryTemplateMapping(
   id: number,
   headerRow: number,
-  columns: Record<number, SalaryTemplateField>,
+  columns: Record<number, SalaryTemplateMappingValue>,
 ): Promise<{ id: number; columns: number }> {
   return apiFetch<{ id: number; columns: number }>('/api/admin/salary/templates/mapping', {
     method: 'POST',

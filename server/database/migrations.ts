@@ -2139,6 +2139,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-05-salary-template-department', run: addSalaryTemplateDepartment },
   // 模板按项目区分的说明与「通用」标签文案（纯新增，INSERT IGNORE 即可）。
   { name: '2026-12-05-sync-salary-template-scope-entries', run: syncLanguageSeedEntries },
+  // 模板对应关系新增「Excel 公式」输入：同步说明与示例文案（纯新增，INSERT IGNORE 即可）。
+  { name: '2026-12-05-sync-salary-template-formula-entries', run: syncLanguageSeedEntries },
 ];
 
 /**
