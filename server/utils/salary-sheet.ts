@@ -355,6 +355,25 @@ function rewriteFormulaRows(
   );
 }
 
+/**
+ * 合计行的 SUM 区间要跟着扩到新的最后一行数据行。
+ *
+ * 模板合计通常写 `SUM(K2:K8)`，8 正好是模板最后一行数据行。
+ * 插行后这一行已经移到 `sourceRow + missing`，若只按「插入点之后的引用顺延」
+ * 处理，区间结束行 8 不动，合计就漏掉新填的人。
+ * 这里只认结束行恰好等于原最后数据行的区间，别的写法不擅自改。
+ */
+function expandSummarySumRanges(formula: string, sourceRow: number, missing: number): string {
+  if (missing <= 0) return formula;
+  return formula.replace(
+    /(\bSUM\s*\(\s*\$?[A-Z]{1,3}\$?\d+\s*:\s*\$?[A-Z]{1,3}\$?)(\d+)(\s*\))/gi,
+    (match, head: string, endRowText: string, tail: string) => {
+      if (Number(endRowText) !== sourceRow) return match;
+      return `${head}${sourceRow + missing}${tail}`;
+    },
+  );
+}
+
 interface RowExpansionOptions {
   /** 表头行号（1 起） */
   headerRow: number;
@@ -438,14 +457,16 @@ function expandTemplateRows(
     }
   }
 
-  // 原合计行等下方内容被挤到后面，公式里指向插入点之后的行也要顺延。
+  // 原合计行等下方内容被挤到后面，公式里指向插入点之后的行也要顺延；
+  // SUM 区间的结束行原本停在最后一行数据行上，要单独扩到新的末行。
   for (const { row, column, formula } of shiftedFormulas) {
+    const shifted = rewriteFormulaRows(
+      formula,
+      (cellRow) => (cellRow >= sourceRow + 1 ? cellRow + missing : cellRow),
+      true,
+    );
     worksheet.getRow(row).getCell(column).value = {
-      formula: rewriteFormulaRows(
-        formula,
-        (cellRow) => (cellRow >= sourceRow + 1 ? cellRow + missing : cellRow),
-        true,
-      ),
+      formula: expandSummarySumRanges(shifted, sourceRow, missing),
       result: undefined,
     };
   }

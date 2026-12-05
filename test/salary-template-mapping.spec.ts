@@ -359,6 +359,45 @@ describe('renderSalaryWorkbook（按对应关系填）', () => {
     expect(rows[3]?.[0]).toBe('合计');
   });
 
+  it('合计行的 SUM 公式随扩行扩展到最后一行数据，区间外引用不动', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('工资表');
+    sheet.addRow(['序号', '姓名', '考勤最终工资']);
+    sheet.addRow(['', '', '']);
+    sheet.addRow(['', '', '']);
+    sheet.addRow([
+      '合计',
+      { formula: 'SUM(C2:C3)', result: 0 },
+      { formula: 'ROUND(SUM(C2:C3)/2,0)', result: 0 },
+    ]);
+    const template = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    const buffer = await renderSalaryWorkbook(
+      template,
+      [person(), person({ name: '李四' }), person({ name: '王五' }), person({ name: '赵六' })],
+      {
+        mapping: {
+          headerRow: 1,
+          columns: { 1: 'serialNumber', 2: 'name', 3: 'finalSalary' },
+        },
+      },
+    );
+    const result = new ExcelJS.Workbook();
+    await result.xlsx.load(buffer as Parameters<ExcelJS.Xlsx['load']>[0]);
+    const resultSheet = result.worksheets[0]!;
+    const formulaAt = (row: number, column: number): string => {
+      const value = resultSheet.getRow(row).getCell(column).value;
+      return value && typeof value === 'object' && 'formula' in value
+        ? String((value as { formula?: unknown }).formula ?? '')
+        : '';
+    };
+
+    // 4 人填满第 2~5 行，合计行顺延到第 6 行，SUM 区间扩到 C5。
+    expect(resultSheet.getRow(6).getCell(1).value).toBe('合计');
+    expect(formulaAt(6, 2)).toBe('SUM(C2:C5)');
+    expect(formulaAt(6, 3)).toBe('ROUND(SUM(C2:C5)/2,0)');
+  });
+
   it('没传 mapping 时仍走表头自动识别，老模板不受影响', async () => {
     const template = await buildTemplate(['姓名', '考勤工资'], 2);
     const buffer = await renderSalaryWorkbook(template, [person()]);
