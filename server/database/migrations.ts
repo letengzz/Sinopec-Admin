@@ -2206,6 +2206,8 @@ const MIGRATIONS: readonly Migration[] = [
   { name: '2026-12-05-refresh-salary-template-formula-entries', run: refreshSalaryTemplateFormulaEntries },
   // 公式要带 = 才算公式、不带 = 按文本填（可写 {你好{5}} 限定行数）：说明与占位按旧值刷新。
   { name: '2026-12-05-refresh-salary-template-text-entries', run: refreshSalaryTemplateTextEntries },
+  // 映射弹窗新增「写法速查」表格：标题、表头与各行说明（纯新增，INSERT IGNORE 即可）。
+  { name: '2026-12-05-sync-salary-formula-help-entries', run: syncLanguageSeedEntries },
 ];
 
 /**

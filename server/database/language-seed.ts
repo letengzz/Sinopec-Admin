@@ -1,6 +1,6 @@
 /**
  * 由 scripts/sync-language-seed.mjs 生成，请勿手改。
- * 来源：i18n/locales/zh.json + en.json（共 1399 个词条）。
+ * 来源：i18n/locales/zh.json + en.json（共 1421 个词条）。
  * 运行 `pnpm lang:sync` 重新生成。
  */
 export interface LanguageEntrySeed {
@@ -924,6 +924,28 @@ export const LANGUAGE_ENTRY_SEEDS: readonly LanguageEntrySeed[] = [
   { key: 'layout.salary.settings.deleted', module: 'layout', zh: '模板已删除', en: 'Template deleted' },
   { key: 'layout.salary.settings.early', module: 'layout', zh: '允许早退（分钟）', en: 'Early tolerance (min)' },
   { key: 'layout.salary.settings.formats', module: 'layout', zh: '仅支持 .xlsx，单个文件不超过 5MB', en: '.xlsx only, up to 5MB each' },
+  { key: 'layout.salary.settings.formulaHelpBlankEffect', module: 'layout', zh: '保持模板原样', en: 'Template content kept' },
+  { key: 'layout.salary.settings.formulaHelpBlankMeaning', module: 'layout', zh: '这一列不动，模板里原来是什么就还是什么。', en: 'The column is left untouched — whatever the template has stays.' },
+  { key: 'layout.salary.settings.formulaHelpBlankSyntax', module: 'layout', zh: '不填写', en: 'Leave blank' },
+  { key: 'layout.salary.settings.formulaHelpEffect', module: 'layout', zh: '导出效果', en: 'Export result' },
+  { key: 'layout.salary.settings.formulaHelpFieldEffect', module: 'layout', zh: '张三', en: '张三' },
+  { key: 'layout.salary.settings.formulaHelpFieldMeaning', module: 'layout', zh: '直接填这一列对应的系统字段。', en: 'Fills the value of that system field.' },
+  { key: 'layout.salary.settings.formulaHelpFieldSyntax', module: 'layout', zh: '下拉选「姓名」', en: 'Pick “Name” in the dropdown' },
+  { key: 'layout.salary.settings.formulaHelpFieldTextEffect', module: 'layout', zh: '张三的考勤 / 李四的考勤', en: '张三的考勤 / 李四的考勤' },
+  { key: 'layout.salary.settings.formulaHelpFieldTextMeaning', module: 'layout', zh: '文本里也能嵌字段名，按人替换成各自的值。', en: 'Text may contain field names; each row gets that person\'s value.' },
+  { key: 'layout.salary.settings.formulaHelpFormulaMeaning', module: 'layout', zh: 'Excel 公式。花括号里的列字母指本行的那一格，行号导出时自动补上，不用自己写数字。', en: 'Excel formula. A column letter in braces refers to this cell on the current row; the row number is filled in automatically, so no need to type numbers.' },
+  { key: 'layout.salary.settings.formulaHelpIfMeaning', module: 'layout', zh: '公式里按条件扣款：条件成立才减，else 可省略（不写就按 0）。', en: 'Deduct conditionally inside a formula: only subtracts when the condition holds; else can be omitted (defaults to 0).' },
+  { key: 'layout.salary.settings.formulaHelpIntro', module: 'layout', zh: '下表按「写法 → 说明 → 导出效果」列出各种写法，照着抄即可。公式以 = 开头写入 Excel；不以 = 开头的按文本写入表格。', en: 'Each row shows the syntax, what it does, and what the export looks like. Text starting with = is written as an Excel formula; anything else is written as plain text.' },
+  { key: 'layout.salary.settings.formulaHelpLimitEffect', module: 'layout', zh: '前 5 行「你好」，其余留空', en: 'First 5 rows “Hello”, the rest blank' },
+  { key: 'layout.salary.settings.formulaHelpLimitMeaning', module: 'layout', zh: '文本后面跟一个花括号数字：只填前 5 行，第 6 个人起留空。', en: 'Put a number in braces after the text to fill only the first 5 rows; the 6th person onward stays blank.' },
+  { key: 'layout.salary.settings.formulaHelpLink', module: 'layout', zh: '查看公式与文本写法（表格速查）', en: 'How formulas and text work (quick table)' },
+  { key: 'layout.salary.settings.formulaHelpMeaning', module: 'layout', zh: '说明', en: 'What it does' },
+  { key: 'layout.salary.settings.formulaHelpNote', module: 'layout', zh: '公式列和文本列都不会再自动追加减「扣除工资」，需要在公式里自己写。公式必须带 =，否则会被当成文字填进格子。', en: 'Formula and text columns never get an automatic “− deduction”; write it into the formula yourself. A formula must start with =, otherwise it is written as plain text.' },
+  { key: 'layout.salary.settings.formulaHelpSyntax', module: 'layout', zh: '写法', en: 'Syntax' },
+  { key: 'layout.salary.settings.formulaHelpTextEffect', module: 'layout', zh: '每行都是「你好」', en: 'Every row shows “Hello”' },
+  { key: 'layout.salary.settings.formulaHelpTextMeaning', module: 'layout', zh: '文本。每个人那一行都填这段文字。', en: 'Plain text. The same text goes on every person\'s row.' },
+  { key: 'layout.salary.settings.formulaHelpTextSyntax', module: 'layout', zh: '你好', en: 'Hello' },
+  { key: 'layout.salary.settings.formulaHelpTitle', module: 'layout', zh: '公式与文本写法', en: 'Formula and text syntax' },
   { key: 'layout.salary.settings.late', module: 'layout', zh: '允许迟到（分钟）', en: 'Late tolerance (min)' },
   { key: 'layout.salary.settings.lateStay', module: 'layout', zh: '加班晚走也算一天', en: 'Staying late counts as a full day' },
   { key: 'layout.salary.settings.lateStayHint', module: 'layout', zh: '最后一次打卡比「下午下班」晚 30 分钟以上时，即使中间缺一段卡，也按一天计算，工时按整天补足，晚出部分照常计入加班。', en: 'If the last punch is 30 minutes or more after the standard clock-out, the day counts as full even with a missing middle punch; the late part is still overtime.' },

@@ -345,6 +345,75 @@ const mappingTarget = ref<SalaryTemplateItem | null>(null);
 const mappingHeaderRow = ref(0);
 const mappingRows = ref<MappingRow[]>([]);
 
+/** 写法速查弹窗：示例里的花括号是普通文本，不用 i18n 插值，也就不必转义。 */
+const formulaHelpVisible = ref(false);
+
+interface FormulaHelpRow {
+  key: string;
+  /** 这一列怎么写 */
+  syntax: string;
+  /** 写出来是什么效果 */
+  meaning: string;
+  /** 导出到 Excel 里长什么样 */
+  effect: string;
+  /** effect 是代码（等宽字体展示） */
+  code?: boolean;
+}
+
+/**
+ * 写法速查的内容：写法直接用字符串写字面量（花括号不经过 vue-i18n），
+ * 说明与效果走文案，换语言时表格跟着变。
+ */
+const formulaHelpRows = computed<FormulaHelpRow[]>(() => {
+  const t2 = (key: string): string => t(`layout.salary.settings.${key}`);
+  return [
+    {
+      key: 'field',
+      syntax: t2('formulaHelpFieldSyntax'),
+      meaning: t2('formulaHelpFieldMeaning'),
+      effect: t2('formulaHelpFieldEffect'),
+    },
+    {
+      key: 'formula',
+      syntax: '=ROUND({D}*{E},0)',
+      meaning: t2('formulaHelpFormulaMeaning'),
+      effect: '=ROUND(D2*E2,0)',
+      code: true,
+    },
+    {
+      key: 'if',
+      syntax: '={if(扣除工资>0){-{扣除工资}}}',
+      meaning: t2('formulaHelpIfMeaning'),
+      effect: '=IF(F2>0,-F2,0)',
+      code: true,
+    },
+    {
+      key: 'text',
+      syntax: t2('formulaHelpTextSyntax'),
+      meaning: t2('formulaHelpTextMeaning'),
+      effect: t2('formulaHelpTextEffect'),
+    },
+    {
+      key: 'limit',
+      syntax: '{你好{5}}',
+      meaning: t2('formulaHelpLimitMeaning'),
+      effect: t2('formulaHelpLimitEffect'),
+    },
+    {
+      key: 'fieldText',
+      syntax: '{姓名}的考勤',
+      meaning: t2('formulaHelpFieldTextMeaning'),
+      effect: t2('formulaHelpFieldTextEffect'),
+    },
+    {
+      key: 'blank',
+      syntax: t2('formulaHelpBlankSyntax'),
+      meaning: t2('formulaHelpBlankMeaning'),
+      effect: t2('formulaHelpBlankEffect'),
+    },
+  ];
+});
+
 /** 列号转 Excel 列名：1 → A，27 → AA。 */
 function columnLetter(column: number): string {
   let value = column;
@@ -1234,15 +1303,13 @@ onMounted(() => {
       <p class="settings-hint mapping-hint">
         {{ t('layout.salary.settings.mappingHint', { name: mappingTarget?.name ?? '' }) }}
       </p>
+      <!-- 写法速查：表格里把「写法 → 说明 → 导出效果」摆一起，比一段说明好查 -->
+      <ElButton link type="primary" class="mapping-formula-help" @click="formulaHelpVisible = true">
+        {{ t('layout.salary.settings.formulaHelpLink') }}
+      </ElButton>
       <p class="settings-hint mapping-formula-hint">
         {{ t('layout.salary.settings.mappingFormulaHint') }}
       </p>
-      <!-- 示例原样展示（v-pre）：花括号不能被 Vue 当模板解析；字段名用服务端认的中文写法 -->
-      <div v-pre class="mapping-formula-example">
-        <code>=ROUND({I}*{J},0)</code>
-        <code>={if(扣除工资&gt;0){-{扣除工资}}}</code>
-        <code>{你好{5}}</code>
-      </div>
 
       <div v-loading="mappingLoading" class="mapping-list">
         <div v-for="row in mappingRows" :key="row.column" class="mapping-row">
@@ -1282,6 +1349,45 @@ onMounted(() => {
           {{ t('auth.common.save') }}
         </ElButton>
       </template>
+    </ElDialog>
+
+    <!--
+      写法速查：映射弹窗里点一行小字打开。
+      表格三列「写法 / 说明 / 导出效果」，把公式、if 判断、文本、限定行数都摆在一起，
+      比在说明段落里翻花括号好查；示例里的花括号是普通字符串，不参与模板取值。
+    -->
+    <ElDialog
+      v-model="formulaHelpVisible"
+      class="nomi-salary-formula-help"
+      :title="t('layout.salary.settings.formulaHelpTitle')"
+      :width="isMobile ? '94%' : '760px'"
+      append-to-body
+      align-center
+    >
+      <p class="settings-hint formula-help-intro">
+        {{ t('layout.salary.settings.formulaHelpIntro') }}
+      </p>
+      <div class="formula-help-scroll">
+        <table class="formula-help-table">
+          <thead>
+            <tr>
+              <th>{{ t('layout.salary.settings.formulaHelpSyntax') }}</th>
+              <th>{{ t('layout.salary.settings.formulaHelpMeaning') }}</th>
+              <th>{{ t('layout.salary.settings.formulaHelpEffect') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in formulaHelpRows" :key="row.key">
+              <td><code>{{ row.syntax }}</code></td>
+              <td>{{ row.meaning }}</td>
+              <td><code v-if="row.code">{{ row.effect }}</code><template v-else>{{ row.effect }}</template></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="settings-hint formula-help-note">
+        {{ t('layout.salary.settings.formulaHelpNote') }}
+      </p>
     </ElDialog>
 
     <!--
@@ -1930,25 +2036,71 @@ onMounted(() => {
   line-height: 1.5;
 }
 
-/* 公式示例：原始花括号直接展示，等宽字体便于照着抄 */
-.mapping-formula-example {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0 0 12px;
-  padding: 8px 10px;
-  border: 1px dashed var(--nomi-border);
-  border-radius: 6px;
-  background: var(--nomi-bg-soft, transparent);
-}
-
-.mapping-formula-example code {
-  color: var(--fg-muted);
-  font-family: var(--nomi-font-mono, monospace);
+/* 写法速查入口：说明下面的一行小字，点开就是表格 */
+.mapping-formula-help {
+  margin: 0 0 8px;
+  padding: 0;
   font-size: 12px;
   line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-all;
+}
+
+.formula-help-intro {
+  margin: 0 0 10px;
+}
+
+/* 三列都不宽，手机上整表横向滚动，别把数字挤成两行 */
+.formula-help-scroll {
+  max-height: 48vh;
+  overflow: auto;
+  border: 1px solid var(--nomi-border);
+  border-radius: 6px;
+}
+
+.formula-help-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.formula-help-table th,
+.formula-help-table td {
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--nomi-border);
+}
+
+.formula-help-table th {
+  position: sticky;
+  top: 0;
+  color: var(--fg-muted);
+  font-weight: 500;
+  white-space: nowrap;
+  /* 表头滚动时压住下面的行，得用实色，不能是 transparent */
+  background: var(--el-bg-color-overlay, var(--bg-subtle));
+}
+
+.formula-help-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.formula-help-table td:first-child,
+.formula-help-table td:last-child {
+  white-space: nowrap;
+}
+
+.formula-help-table code {
+  font-family: var(--nomi-font-mono, monospace);
+  font-size: 12px;
+  word-break: keep-all;
+}
+
+.formula-help-note {
+  margin: 10px 0 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .mapping-list {
